@@ -474,9 +474,10 @@ without Firebase serves every channel.
 1. **Framework**: Capacitor 9 (recommended) - confirm.
 2. **App id**: `sh.brf.filex` (Android package and iOS bundle id; permanent
    once a store has it). The desktop is `sh.brf.filex.desktop`.
-3. **Publisher**: which legal entity appears as the seller (BRF Tech's legal
-   form decides organization vs individual enrollment at Apple), and whether
-   it already has a D-U-N-S number.
+3. **Publisher**: which legal entity appears as the seller, and whether it
+   already has a D-U-N-S number. Known: the company is BRF TEKNOLOJİ LİMİTED
+   ŞİRKETİ, a limited company and so a legal entity: it can enroll at Apple
+   as an **organization**, and the stores show the company as the seller.
 4. **Store name**: "filex" (availability to be checked at listing time), or
    "filex - files on your server".
 5. **iOS build path**: rented Mac by the day + GitHub Actions once public
@@ -503,9 +504,29 @@ without Firebase serves every channel.
 
 None of these can be done by an agent.
 
-1. Check whether the legal entity has a D-U-N-S number (Apple's free lookup
-   tool [S22]); request one if not (free, up to 30 days; D&B sells an
-   expedited route [S59]).
+1. Check whether the legal entity has a D-U-N-S number, and request one if
+   not. Both are free:
+   - **Apple's D-U-N-S lookup tool** [S22][S60]: sign in with an Apple
+     Account, enter the legal name exactly as registered (BRF TEKNOLOJİ
+     LİMİTED ŞİRKETİ) and the Bursa head-office address. A number already on
+     file shows at once; if there is none, the same page sends a free request
+     to D&B (Apple: about 5 business days; Google and D&B: up to 30 days
+     [S2]).
+   - In Turkey D&B's only authorised D-U-N-S provider is **CRIF Türkiye**
+     (it bought Dun & Bradstreet Turkey) [S61][S62]: request form on its
+     site or e-mail `dunstalep@crif.com`. The form is a pre-application; the
+     process starts when the company documents arrive (tax plate, trade
+     registry gazette or chamber certificate), and the delivery date comes by
+     e-mail. Standard processing is free; a faster route is paid (price for
+     Turkey not confirmed, ask CRIF) [S59].
+   - Order: Apple's tool first; if nothing has come in about 5 business
+     days, ask CRIF about that request instead of filing a second one. Do
+     not pay third-party "D-U-N-S services" [S2].
+   - The same number serves Google Play. The legal name and address on the
+     Google payments profile must match D&B's record exactly; a mismatch
+     gives 28 days to fix before the account and apps are removed [S2].
+   - The free route at its slowest (30 business days from 10 December) ends
+     around 21 January and moves phase 1 by about two weeks.
 2. Open the **Google Play Console organization account** (US$25) and pass its
    verification; create the app `sh.brf.filex`.
 3. Enroll in the **Apple Developer Program as an organization** (US$99/year);
@@ -529,7 +550,7 @@ None of these can be done by an agent.
 |---|---|---|---|
 | Google Play developer account | once | US$25 | [S1] |
 | Apple Developer Program | yearly | US$99 (1,029 TRY reported, Aug 2026) | [S20][S23] |
-| D-U-N-S number | once | free (paid expedite available) | [S2][S22][S59] |
+| D-U-N-S number | once | free (paid expedite available; in Turkey via CRIF Türkiye) | [S2][S22][S59][S61] |
 | GitHub Actions macOS, public repository | - | free (standard runners) | [S41] |
 | Codemagic, personal | monthly | 500 free M2 minutes; then $0.095/min | [S45] |
 | Xcode Cloud | monthly | 25 h included; 100 h $49.99 | [S44] |
@@ -601,3 +622,6 @@ Accessed 2026-12-09 unless a date is given. [F*n*] numbers point to
 - S57. https://accrescent.app/docs/guide/publish/requirements.html
 - S58. https://github.com/ImranR98/Obtainium
 - S59. https://www.dnb.com/duns/get-a-duns.html
+- S60. https://developer.apple.com/support/D-U-N-S/
+- S61. https://www.crif.com.tr/duns-numarasi/
+- S62. https://www.crif.com/news-events/press/crif-acquires-dun-bradstreet-turkey-finar-and-kompass-turkey/
