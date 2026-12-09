@@ -1,8 +1,8 @@
 # filex for Android and iOS: plan
 
-*Written 2026-12-09. Dates are Istanbul time (TSİ, UTC+3). Facts about stores
-and prices carry a source number; the list is at the bottom. What could not be
-verified says so.*
+*Written 2026-12-09; the owner's decisions taken the same day (§11). Dates
+are Istanbul time (TSİ, UTC+3). Facts about stores and prices carry a source
+number; the list is at the bottom. What could not be verified says so.*
 
 The app answers [Discussion #119](https://github.com/BRF-Tech/filex/discussions/119),
 the most-voted idea: filex on a phone, built on the same interface as the web
@@ -23,7 +23,7 @@ Contents:
 8. [Outside Google Play](#8-outside-google-play)
 9. [Versions and the filex release process](#9-versions-and-the-filex-release-process)
 10. [Updates and rollback](#10-updates-and-rollback)
-11. [Decisions for the owner](#11-decisions-for-the-owner)
+11. [Decisions](#11-decisions)
 12. [Human steps](#12-human-steps)
 13. [Costs](#13-costs)
 14. [Sources](#14-sources)
@@ -32,11 +32,11 @@ Contents:
 
 ## 1. Decision
 
-**Capacitor 9**, the explorer bundled unchanged, the native work as local
-plugins and app extensions in the committed `android/` and `ios/` projects.
-The comparison with Tauri 2, React Native / Expo, Flutter, Kotlin / Compose
-Multiplatform, .NET MAUI, NativeScript and the rest is in
-[FRAMEWORK.md](FRAMEWORK.md). In one line each:
+**Capacitor 9** (confirmed 2026-12-09), the explorer bundled unchanged, the
+native work as local plugins and app extensions in the committed `android/`
+and `ios/` projects. The comparison with Tauri 2, React Native / Expo,
+Flutter, Kotlin / Compose Multiplatform, .NET MAUI, NativeScript and the rest
+is in [FRAMEWORK.md](FRAMEWORK.md). In one line each:
 
 - **Tauri 2**: runs the explorer too, but no mobile push / share / background
   plugins and a regenerated `gen/` directory where our extensions would live.
@@ -47,13 +47,16 @@ Multiplatform, .NET MAUI, NativeScript and the rest is in
 - **Hotwire Native, Ionic Portals, TWA / PWABuilder**: wrong shape, no longer
   sold, or Android-only.
 
+Android comes first: it is built, tested on real phones and taken to a beta
+before any iOS work starts (§4).
+
 ## 2. What the PoC proves
 
 Measured on 2026-12-09 between 06:41 and 07:01 TSİ against a throwaway filex
-0.66.0 on our Linux build machine, in an Android 16 (API 36, Google Play, x86_64) emulator,
-the server reached over `adb reverse` as `http://localhost:5212`. Screenshots
-are not in this repository; the report that came with this plan lists where
-they are.
+0.66.0 on our Linux build machine, in an Android 16 (API 36, Google Play,
+x86_64) emulator, the server reached over `adb reverse` as
+`http://localhost:5212`. Screenshots are not in this repository; the report
+that came with this plan lists where they are.
 
 | What | Result |
 |---|---|
@@ -74,9 +77,9 @@ upload, the app being killed while the browser is open (the pending attempt
 is kept for 10 minutes for that case), the Turkish strings, dark mode, a
 server older than 0.66.
 
-Emulator note for the build machine: a 4 GB container limit OOM-killed the emulator with
-2.5 GB of guest memory (software rendering adds about 1.5 GB); 2 GB of guest
-memory in a 5 GB container worked.
+Emulator note for the build machine: a 4 GB container limit OOM-killed the
+emulator with 2.5 GB of guest memory (software rendering adds about 1.5 GB);
+2 GB of guest memory in a 5 GB container worked.
 
 ## 3. Architecture
 
@@ -104,26 +107,46 @@ into this repository. What is platform-specific:
 | Camera-roll backup | periodic WorkManager work over MediaStore | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
 | Uploads in the background | user-initiated data transfer job (API 34+) | background `URLSession` |
 | Unlock | BiometricPrompt gating the Keystore key | Face ID / Touch ID gating the Keychain item |
-| Push | UnifiedPush (no Firebase) | APNs through a relay (see below) |
+| Push | UnifiedPush (no Firebase) | APNs through a relay run by BRF Tech, encrypted end to end (below) |
 | Downloads, "open in" | `DownloadManager`, `ACTION_VIEW` | share sheet / `UIDocumentInteractionController` |
+
+### Privacy rule
+
+Decided 2026-12-09: **the app sends nothing to BRF Tech or to any third
+party.** What it sends goes to the server the person signed in to, and
+nowhere else:
+
+- no analytics, no usage statistics;
+- no crash reports to us (§10), no crash or error SDK;
+- no Firebase, no Google Play Services, no advertising identifier.
+
+The store answers follow from the rule and are only true while it holds:
+Google Play "No data collected", App Store "Data Not Collected" (§5, §6).
+A change that would send anything anywhere else changes those answers, so it
+needs the owner's decision before it is written.
+
+What is outside the app's reach and not collection by us: the system browser
+showing the person's own server's sign-in page; the UnifiedPush distributor
+the person installed (it carries Web Push messages encrypted end to end,
+RFC 8291); and Apple's APNs on iOS, reached through the relay below, which
+keeps nothing.
 
 ### Which explorer the app runs
 
-The app ships the explorer of the filex release it was built with. A
-self-hosted server may be older or newer, and the explorer reads what a server
-can do from `/api/files/capabilities` ("`@brftech/filex` 0.55 needs a filex
-0.55 server": against an older server some actions are simply not offered).
-Store review means the app always lags filex's daily release train by days or
-weeks.
+The app ships the explorer of the filex release it was built with (decided).
+A self-hosted server may be older or newer, and the explorer reads what a
+server can do from `/api/files/capabilities` ("`@brftech/filex` 0.55 needs a
+filex 0.55 server": against an older server some actions are simply not
+offered). Store review means the app always lags filex's weekly release
+train by days or weeks.
 
 Two ways, both kept measurable in the PoC (Connect → Advanced):
 
-- **Bundled (default, recommended).** What the store reviewed is what runs;
-  it works offline; App Review guideline 2.5.2 asks bundles to be
-  self-contained. The cost: a server far ahead of the app offers features the
-  app's explorer does not draw yet, and a server behind it misses some. The
-  app states a minimum server version and says so on connect when a server is
-  below it.
+- **Bundled (the default).** What the store reviewed is what runs; it works
+  offline; App Review guideline 2.5.2 asks bundles to be self-contained. The
+  cost: a server far ahead of the app offers features the app's explorer
+  does not draw yet, and a server behind it misses some. The app states a
+  minimum server version and says so on connect when a server is below it.
 - **The server's own explorer** (`<server>/embed/filex.js`, which every full
   filex image serves). Always the server's version. Kept as an experiment:
   it is code fetched at run time (2.5.2 / 4.7 risk), and it breaks offline
@@ -145,18 +168,40 @@ back. The token is a personal `user` token with the desktop's scopes.
   2026-11-19 [F33]). Recent UnifiedPush versions take Web Push (RFC 8291)
   encrypted messages, which filex already sends for browsers
   ([NOTIFICATIONS.md → Web Push](https://github.com/BRF-Tech/filex/blob/main/docs/NOTIFICATIONS.md#web-push));
-  if that holds (to confirm in phase 3), the server side is mostly a new
-  subscription kind. One APK for Google Play and F-Droid.
-- **iOS: APNs needs the app publisher's key.** A self-hosted server cannot
-  hold BRF Tech's APNs key, so iOS push means a small relay run by BRF Tech
-  (the server sends an opaque, encrypted payload to the relay, the relay to
-  APNs), as Nextcloud and Home Assistant do. Until that exists, iOS shows
-  notifications only while the app runs. A decision (§11).
+  if that holds (to confirm in phase 2), the server side is mostly a new
+  subscription kind. One APK for Google Play, GitHub Releases and F-Droid.
+- **iOS: APNs through a relay, in 1.0 (decided).** APNs only takes pushes
+  signed with the app publisher's key, and a self-hosted server cannot hold
+  BRF Tech's key, so BRF Tech runs a small relay, as Nextcloud and Home
+  Assistant do. How it keeps the privacy rule:
+  1. The app gives its APNs device token and a public key **only to the
+     person's own server**, never to the relay.
+  2. That server encrypts each notification for that device and sends the
+     token with the ciphertext to the relay; a Notification Service
+     Extension on the phone decrypts it with the private key from the
+     Keychain. The relay never sees the content and cannot read it.
+  3. The relay forwards to APNs in real time and **keeps nothing**: no
+     database, no request log with tokens or addresses (the token travels in
+     the request body, never in the URL, and the relay's access log is off),
+     rate limits in memory only. Apple: data "sent to your servers then
+     immediately discarded after servicing the request" does not need to be
+     disclosed [S63]. "Data Not Collected" stays true as long as the relay
+     keeps nothing; logging tokens or addresses there would break it.
+  4. What the relay sees while forwarding, and drops: the sending server's
+     address, the device token, the size and time of the message. Anyone
+     holding a device token could send noise; the extension shows only a
+     generic "filex" line for what it cannot decrypt.
+
+  Until the relay is up, iOS builds show notifications only while the app
+  runs.
 
 ### Shared code to move into filex
 
 The PoC copies or works around these; each belongs in filex itself so the
-desktop app and the phone app share one implementation:
+desktop app and the phone app share one implementation. Points 1-4 and the
+UnifiedPush half of 6 are wanted before phase 2, point 5 and the relay half
+of 6 before phase 4; the filex release each lands in is decided in filex's
+own weekly release rounds.
 
 1. **Mounting the explorer for an account.** Given no `storages`, the
    explorer opens an adapter called `brf` and a server without one answers
@@ -187,15 +232,18 @@ desktop app and the phone app share one implementation:
    (`OPTIONS` with `Upload-Limit`, a `104` response) [F15]; filex's staged
    protocol (`/api/files/upload/*`) is close in spirit but not that wire
    format.
-6. **Push subscriptions for UnifiedPush endpoints**, and the APNs relay if
-   chosen.
+6. **Push subscriptions for UnifiedPush endpoints**, and for iOS devices
+   through the relay (device token + the app's public key; the server
+   encrypts, §3 "Push without Firebase").
 7. **Office editor and print frames from an app origin.** The explorer frames
    filex's print page and the ONLYOFFICE editor; in the app the page's origin
    is `https://localhost` (Android) or `capacitor://localhost` (iOS), which
-   `FILEX_FRAME_ANCESTORS` does not list. To be measured and, if needed,
-   allowed by default for the app's two origins.
+   `FILEX_FRAME_ANCESTORS` does not list. To be measured in phase 1 and, if
+   needed, allowed by default for the app's two origins.
 
 ### The camera-roll backup, concretely
+
+In 1.0 on both platforms (decided).
 
 - A per-device folder chosen in the app (default
   `<home>/Camera/<device name>`), files named as the phone names them.
@@ -206,26 +254,46 @@ desktop app and the phone app share one implementation:
   default, switchable), a notification while it runs. Not a `dataSync`
   foreground service: Play refuses those for fully automatic backup (§5).
 - iOS: the PhotoKit background upload extension where available (iOS 26.1+,
-  needs the server door in shared code point 5), `BGContinuedProcessingTask` for
-  "Back up now", and the honest fallback Immich documents: backup is most
+  needs the server door in shared code point 5), `BGContinuedProcessingTask`
+  for "Back up now", and the honest fallback Immich documents: backup is most
   reliable while the app is open.
 
 ## 4. Phases and dates
 
+Two tracks. The **build track** needs no store account and has dates. The
+**distribution track** waits for the store accounts, which wait for the
+company's D-U-N-S number; that has no date we control, so the distribution
+dates count from the day each account is ready. Android goes first; iOS
+starts when the Android beta goes out and this repository becomes public
+(§7). Android 1.0 does not wait for iOS.
+
+No builds or emulator runs on the build machine on 12-14 December; phase 1
+starts on 2026-12-15.
+
+### Build track
+
 | Phase | What | Needs | Target (TSİ) |
 |---|---|---|---|
 | 0. PoC | This repository: shell, sign-in, browse, upload, Android share target, Keystore token, iOS project | - | **2026-12-09, done** |
-| 1. Android internal test | Release signing + AAB, Play internal testing track, sign-in polish (Custom Tabs return, manual code), biometric lock, downloads / "open in", app icon and name, minimum server version check | Play Console organization account (D-U-N-S); filex: explorer finds its storages, token name and revocation, `uploadFiles` (§3, shared code points 1, 4, 3) | **2027-01-08** |
-| 2. iOS TestFlight (internal) | Compile and fix the iOS half, ASWebAuthenticationSession, Share Extension + App Group, Keychain + Face ID, TestFlight internal testers | Apple Developer organization membership (D-U-N-S); a macOS build path (§7) | **2027-01-22** |
-| 3. The native features | Android: WorkManager backup, DocumentsProvider, UnifiedPush. iOS: File Provider extension, backup (`BGContinuedProcessingTask`; PhotoKit extension once the server door exists), APNs (relay decision). filex: resumable-upload door, push subscriptions, shared sign-in package | Phase 1 and 2 accounts; filex releases carrying the server parts | **2027-02-12** |
-| 4. Wider testing | Play closed testing; TestFlight external testing (Beta App Review); review demo server live; store listings, screenshots, privacy answers | Review server (§11); listing assets | **2027-02-26** |
-| 5. Store release | Play production (staged rollout); App Store submission with review notes | Phase 4 green, no open crash | **2027-03-12** |
-| 6. Outside Play | GitHub / GitLab release APKs for Obtainium; F-Droid if decided (§8) | The repository public | after phase 5 |
+| 1. Android release candidate | Release signing (upload key and direct key) with AAB and APK, R8; minimum server version check; sign-in polish (typed code, "signed out", browsers other than Chrome); sign-out revokes the token; biometric lock; downloads and "open in"; icon, name, dark mode, strings; unit tests, lint and an emulator smoke run; a direct-signed APK on a real phone through a filex share link | nothing outside this repository; the filex parts (§3 points 1, 3, 4, 7) land in parallel | 2026-12-15 → **2026-12-30** |
+| 2. Android native features | Camera-roll backup (WorkManager), uploads that continue in the background (user-initiated data transfer jobs), DocumentsProvider, UnifiedPush; the explorer moved to the filex release carrying §3 points 1-4 | filex: §3 points 1-4 and the UnifiedPush half of 6 | 2027-01-04 → **2027-01-29** |
+| 3. Android beta | This repository made public (the owner is asked first) and GitHub Actions turned on; signed release APKs on GitHub Releases (Obtainium); F-Droid metadata and its merge request, with the explorer buildable from source (§8); the review server live (§5); English store listing and screenshots, looked at | the owner's go-ahead to make the repository public | 2027-02-01 → **2027-02-12** |
+| 4. iOS | Compile and fix on GitHub Actions `macos-26`; extension targets added by script (Share, File Provider, Notification Service, PhotoKit upload); `ASWebAuthenticationSession`; Keychain + Face ID; backup; the APNs relay and end-to-end encrypted push | phase 3 (public repository); filex: §3 point 5 and the relay half of 6; the relay service running | 2027-02-15 → **2027-03-26** |
 
-The dates assume the D-U-N-S number and both developer accounts are in hand by
-**2026-12-31**. D-U-N-S alone can take up to 30 days [S2]; every week it is
-late moves phases 1-5 by a week. The build machine runs no emulator
-on 12-14 December; phase 1 work starts on 2026-12-15.
+### Distribution track
+
+**P** = the day the Google Play Console organization account is verified;
+**A** = the day the Apple Developer organization membership is active. Both
+wait for the D-U-N-S number (§12).
+
+| Step | When | Needs |
+|---|---|---|
+| Play internal testing | P + 2 working days (the signed AAB exists from phase 1) | the app `sh.brf.filex` created in Play Console; the Play service account for uploads |
+| Play closed testing | P + 5 working days, not before phase 3 | Data safety "No data collected", the photo and video permission declaration, content rating, target audience, app access (review server) |
+| **Android 1.0**: Play production (staged), GitHub Releases, F-Droid | the later of P + 15 working days and two weeks of beta with no open crash | phase 3; F-Droid's own review time; Android developer verification registration (§8) |
+| TestFlight internal | A + 2 working days, not before phase 4 compiles in CI | App Store Connect API key |
+| TestFlight external | A + 5 working days, after phase 4 | Beta App Review |
+| **iOS 1.0** on the App Store | after phase 4 and two weeks of external testing | privacy labels "Data Not Collected", export compliance; the France storefront opens when the French encryption declaration is approved (§6) |
 
 ## 5. Google Play
 
@@ -247,24 +315,27 @@ accounts created after 2023-11-13 [S3][S1].
 3. **Open testing** is skipped.
 4. **Production**, as a staged rollout (§10).
 
+Until the account exists, real phones get a release APK signed with the
+direct key (§8) through a filex share link.
+
 **Target API.** Since 2026-08-31 new apps and updates must target Android 16
 (API 36) [S5]. Capacitor 9 targets API 37: already above.
 
 **Signing.** Play App Signing: Google holds the app signing key, we sign
-uploads with an **upload key** [S6]. The upload key is generated once and
-stored in the team's password vault (machine-only, with a second copy kept
-offline); the CI job signs with it. A lost upload key can be reset from Play
-Console ("Request upload key reset", admin only) [S6]. The release keystore is
-never in this repository (`.gitignore` already refuses `*.jks`, `*.keystore`,
-`keystore.properties`).
+uploads with an **upload key** [S6]. The upload key is generated once on the
+build machine and goes straight into the project's vault as a machine-only
+secret, with a second copy kept offline; release builds sign with it there.
+A lost upload key can be reset from Play Console ("Request upload key reset",
+admin only) [S6]. The release keystore is never in this repository
+(`.gitignore` already refuses `*.jks`, `*.keystore`, `keystore.properties`).
 
 **Data safety form** (required even when nothing is collected [S7]).
-"Collect" means sending data off the device; data a person sends to their own
-storage that the developer never reaches is the closest exception the help
-page names [S7]. A self-hosted server is not named there (unverified). Two
-comparable apps answer differently: Nextcloud "No data collected", Immich
-"Photos and videos collected (optional), for app functionality, encrypted in
-transit" [S8]. Recommendation: Immich's conservative answer; a decision (§11).
+**Decided: "No data collected"**, which the privacy rule (§3) makes true.
+"Collect" means sending data off the device; data a person sends to their
+own storage that the developer never reaches is the closest exception the
+help page names [S7]; a self-hosted server is not named there (unverified).
+Nextcloud answers the same way [S8]; Immich declares photos and videos
+collected [S8].
 
 **Photo and video permissions.** `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` are
 allowed only to apps whose core function needs broad photo access, with a
@@ -281,7 +352,10 @@ for uploads a person starts [S13]; the `dataSync` type is not declared.
 
 **App access for review.** A demo server URL, user and password in the
 sign-in instructions, in English, always reachable and not expiring [S14].
-The demo account must be able to upload (filex's public demo is read-only).
+The demo account must be able to upload (filex's public demo is read-only),
+so the review server is a permanent writable instance, `review.filex.sh`,
+whose account is reset every night (decided). The same server serves Apple's
+review.
 
 **Account deletion.** Required when a person can create an account in the app
 or is sent to a sign-up flow [S15]. filex's own login page shows sign-up only
@@ -293,7 +367,7 @@ to the person's own server.
 certified Android devices will require the app to be registered to a verified
 developer: Brazil, Indonesia, Singapore and Thailand since 2026-09-30, all
 countries during 2027 [S16]. Play-distributed apps are registered
-automatically. See §8 for what it means for F-Droid.
+automatically. See §8 for the APKs outside Play.
 
 ## 6. Apple App Store
 
@@ -304,8 +378,8 @@ Turkish cards declined). Requirements: a legal entity (trade names and
 branches are not accepted), a D-U-N-S number, a person with authority to bind
 the company, a work e-mail and a public website on the company's domain, and
 an Apple Account with two-factor authentication in the person's legal name
-[S20]. ⚠ A sole proprietorship enrolls as an **individual**, and the store
-then shows the person's name as the seller.
+[S20]. The publisher is BRF TEKNOLOJİ LİMİTED ŞİRKETİ, a limited company, so
+it enrolls as an organization and the store shows the company as the seller.
 
 **TestFlight** [S24][S25]:
 
@@ -317,20 +391,22 @@ then shows the person's name as the seller.
 
 - **2.1**: demo account information "and turn on your back-end service" when
   the app has a login; the demo account must not expire [S28]. Same review
-  server as Play.
+  server as Play (`review.filex.sh`).
 - **4.2 / 4.2.2**: minimum functionality. The answer is the native feature set
-  (FRAMEWORK.md → "Guideline 4.2 and WebView apps"); **the first App Store
-  submission waits for phase 3**.
+  (FRAMEWORK.md → "Guideline 4.2 and WebView apps"): share extension, Files
+  app, camera-roll backup, Face ID lock and push, all in 1.0; **the first App
+  Store submission waits for phase 4 to be complete**.
 - **2.5.4**: background modes only for their intended purpose. Backup uses
   PhotoKit's background upload extension and `BGContinuedProcessingTask`, not
   a background mode used as a timer.
 - **5.1.1(v)**: account deletion in the app when it supports account
   creation, including sign-up through a browser [S27]: as for Play.
 
-**Privacy labels.** "Collect" = data sent off the device in a way the
-developer or partners can access [S29]. Nextcloud and Immich both show "Data
-Not Collected" [S30], which is defensible for filex: BRF Tech never reaches
-the person's server. A decision (§11).
+**Privacy labels.** **Decided: "Data Not Collected."** "Collect" = data sent
+off the device in a way the developer or partners can access for longer than
+it takes to service the request [S29][S63]; under the privacy rule (§3) the
+app sends nothing to BRF Tech, and the push relay discards what it forwards.
+Nextcloud and Immich both show "Data Not Collected" [S30].
 
 **Privacy manifest** (`PrivacyInfo.xcprivacy`, required since 2024-05-01 for
 "required reason" APIs [S31]): declare UserDefaults (`CA92.1`, used by
@@ -344,10 +420,11 @@ provided by the OS. Apple's table puts that in the middle row: no CCATS, but a
 **French encryption declaration** if the app is offered in France. US annual
 self-classification reports for mass-market items were dropped in 2021 [S35]
 (whether filex's code counts as mass market or as published open source is a
-legal reading to confirm). So: `ITSAppUsesNonExemptEncryption = true` with the
-documentation uploaded, and either the French declaration or no French
-storefront. A decision (§11). The PoC's `Info.plist` deliberately does not set
-the key yet.
+legal reading to confirm). **Decided:** `ITSAppUsesNonExemptEncryption =
+true` with the documentation uploaded, the French declaration filed, and the
+France storefront off until it is approved; then it opens, without waiting
+for an app update. The PoC's `Info.plist` deliberately does not set the key
+yet.
 
 **Toolchain.** Since 2026-04-28 uploads need Xcode 26 / the iOS 26 SDK; from
 April 2027 the iOS 27 SDK [S36][S37]. Capacitor 9 already builds with Xcode 27.
@@ -362,77 +439,108 @@ submission).
 iOS apps are built, signed and uploaded only on macOS with Xcode. What can be
 done without it, and was done here: `npx cap add ios` (Capacitor 9 with Swift
 Package Manager) generates the Xcode project on Linux; the Swift code is
-written; nothing is compiled, signed, run in a simulator or uploaded. The
-extension targets (Share, File Provider, Photos upload) are added in Xcode's
-target editor, which also needs a Mac.
+written; nothing is compiled, signed, run in a simulator or uploaded.
+
+**Decided (2026-12-09): no Mac of our own and no rented Mac.** iOS work starts
+with phase 4, when the Android beta goes out and this repository becomes
+public, and runs on GitHub Actions `macos-26` runners, free for public
+repositories [S41][S43]:
+
+- Extension targets (Share, File Provider, Notification Service, PhotoKit
+  upload) are added by a script in this repository rather than in Xcode's
+  target editor - the `xcodeproj` Ruby library that CocoaPods and fastlane use
+  edits `project.pbxproj` without Xcode (that it runs on Linux is to be
+  confirmed in phase 4) - so each change is a reviewable diff.
+- CI compiles, runs the unit tests and a simulator run (XCUITest, with
+  screenshots kept as artifacts) on every push; fastlane uploads to TestFlight
+  headless with an App Store Connect API key (key id, issuer id, `.p8` in the
+  vault and as an Actions secret) [S54].
+- Real iPhones test through TestFlight internal testing.
+- If something can only be solved interactively in Xcode, a Mac rented by
+  the day is the fallback, and the owner is asked first.
+
+The options that were compared:
 
 | Option | Price | Fits for |
 |---|---|---|
-| GitHub Actions `macos-26`, public repository | free on standard runners [S41][S43] | **CI builds, TestFlight uploads** once the repository is public. Private: $0.062/min [S40] - and our rule is no CI on private repositories at all. |
+| GitHub Actions `macos-26`, public repository | free on standard runners [S41][S43] | **chosen**: CI builds and TestFlight uploads once the repository is public. Private: $0.062/min [S40] - and our rule is no CI on private repositories at all. |
 | Xcode Cloud | 25 compute hours a month with the membership; 100 h $49.99/month [S44] | CI alternative tied to Apple; no Linux steps. |
-| Codemagic | personal accounts 500 free M2 minutes a month; M2 $0.095/min [S45] | CI while the repository is still private (a personal account, not the team plan). |
+| Codemagic | personal accounts 500 free M2 minutes a month; M2 $0.095/min [S45] | CI while a repository is private (a personal account, not the team plan). |
 | Expo EAS | free 15 iOS builds a month; $19 Starter [S46] | not designed for Capacitor (unverified, needs custom config). |
 | Ionic Appflow | new sales ended February 2025 [S47] | not an option. |
-| Scaleway Mac mini M4 | €0.22/hour, 24-hour minimum (about €5.3 a day), €149/month, before VAT [S49] | **interactive work**: adding the extension targets, debugging on the simulator and a device. |
+| Scaleway Mac mini M4 | €0.22/hour, 24-hour minimum (about €5.3 a day), €149/month, before VAT [S49] | the fallback for interactive work, asked first. |
 | AWS EC2 `mac-m4.metal` | $1.23/hour, 24-hour minimum [S50] | expensive for this. |
 | MacStadium M4.S | $149/month [S51] | as Scaleway, pricier. |
-| Mac mini (M6, the base model since 2026-08-25) | $899 US; 62,499 TL in Türkiye [S52][S53] | owning it pays off after about 10-12 months of the cloud monthly rate. |
-
-**Recommendation.**
-
-1. **Phase 2 interactive work on a rented Mac**: Scaleway Mac mini M4 by the
-   day for the first sessions (create the extension targets, fix the first
-   compile, set up signing), monthly only if iOS work turns continuous.
-   Access the same way as the build machine (SSH + VNC), credentials in the vault.
-2. **Builds on GitHub Actions `macos-26`** once the repository is public:
-   free, and fastlane uploads to TestFlight headless with an App Store Connect
-   API key (key id, issuer id, `.p8` in the vault and as an Actions secret)
-   [S54]. Until it is public: Codemagic's personal free minutes, or the rented
-   Mac.
-3. **Buy a Mac mini** only if iOS work stays continuous after the store
-   release: 62,499 TL against about €149 a month.
+| Mac mini (M6, the base model since 2026-08-25) | $899 US; 62,499 TL in Türkiye [S52][S53] | not bought. |
 
 ## 8. Outside Google Play
 
 The 2026-09-12 decision: phones without Google Play get the app too. One APK
-without Firebase serves every channel.
+without Firebase serves every channel. **Decided 2026-12-09: GitHub Releases
+for Obtainium and F-Droid, both in 1.0, and the package registered under
+Android developer verification.**
 
-- **GitHub / GitLab release APKs + Obtainium.** No inclusion process: people
-  add the releases URL to Obtainium, which polls it [S58]. The APK must be
-  signed with one key every time (the upload key's sibling, a separate
-  "direct" key in the vault). From 2027 a certified device will want the
-  package registered to a verified developer [S16]; registering the package
-  and its certificate in the Android Developer Console keeps it installable.
+- **GitHub Releases + Obtainium.** No inclusion process: people add the
+  releases URL to Obtainium, which polls it [S58]. It needs the repository
+  public, so it starts with the beta (phase 3). The APK is signed with one
+  key every time: the **direct key**, separate from the Play upload key,
+  generated on the build machine and kept in the vault as a machine-only
+  secret. The same key signs the test APKs for real phones before the beta,
+  so testers can update in place.
 - **F-Droid**: builds from source with a fully free toolchain, no Firebase or
   Google Play Services [S55]; the app has none (the PoC already removed the
-  template's `google-services` plugin). Signs with its own key unless the
-  build is reproducible. ⚠ F-Droid advises developers against the developer
-  verification program [S18]; an F-Droid-signed build is registered only by
-  adding F-Droid's certificate fingerprint [S17]. Whether F-Droid's build
-  servers fetch npm packages for the web part is unverified.
+  template's `google-services` plugin), and Capacitor's Android code is Java
+  source compiled in the Gradle build. Read on 2026-12-09:
+  - **AI-written code**: the inclusion policy has no rule about it [S55]. An
+    interim contributor policy adapted from Debian's is proposed: it "neither
+    endorses nor prohibits" generative AI and encourages disclosure [S64]; a
+    separate proposal would label apps that *use* AI with an anti-feature
+    [S65] (this app uses none). The merge request says plainly that the code
+    is written with an AI agent and reviewed. Nothing found that blocks 1.0;
+    to read again before submitting.
+  - **Build from source**: "Library dependencies must be built from source or
+    provided in a trusted Maven repo" [S55]. F-Droid's own guide for
+    JavaScript apps installs npm dependencies in an `init` step and leaves the
+    vetting of each one to the packager [S67]; whether npm packages must be
+    built from source is unsettled [S66]. The explorer is a built, minified
+    bundle copied from npm, so F-Droid may ask for it to be built from
+    filex's source (public, MIT) at the matching tag. Phase 3 therefore gives
+    `copy-explorer.mjs` a from-source path and checks that it yields the same
+    files.
+  - **Signing**: F-Droid signs with its own key unless the build is
+    reproducible; then it can ship our signature, and F-Droid and GitHub APKs
+    update each other. Reproducible builds are the goal; without them the two
+    channels are separate installs.
+  - ⚠ F-Droid advises developers against the developer verification program
+    [S18]; an F-Droid-signed build is registered only by adding F-Droid's
+    certificate fingerprint [S17].
+- **Android developer verification**: `sh.brf.filex` is registered in the
+  Android Developer Console with the direct key's certificate, and with
+  F-Droid's if F-Droid signs its own builds, so the APKs outside Play stay
+  installable on certified phones from 2027 [S16][S17].
 - **IzzyOnDroid**: takes APKs from upstream releases, about 30 MB per APK, no
   trackers [S56]. ⚠ **Its policy rejects apps "fully or in part created by
   generative AI tools"** and asks the code to be free of it [S56]; this app's
   code is written with an AI agent. Not applicable unless that changes.
 - **Accrescent**: developer-signed split APKs, follows Play's target SDK
   rules, manual review for camera or storage permissions; onboarding appears
-  to be by allowlist (unverified) [S57].
+  to be by allowlist (unverified) [S57]. Not planned.
 
 ## 9. Versions and the filex release process
 
 - **The app has its own version**, `0.x` until the first store release, then
-  `1.x`. filex ships a minor every morning
-  ([CONTRIBUTING.md → Release process](https://github.com/BRF-Tech/filex/blob/main/docs/CONTRIBUTING.md#release-process));
-  each store release is reviewed, and an app update every day would be noise
-  for people and reviewers alike. The release notes name the explorer inside
-  ("filex explorer 0.66.0").
+  `1.x`. filex ships a minor every week and patch releases when a fix needs
+  one ([CONTRIBUTING.md → Release process](https://github.com/BRF-Tech/filex/blob/main/docs/CONTRIBUTING.md#release-process));
+  each store release is reviewed, and an app update for every filex minor
+  would be noise for people and reviewers alike. The release notes name the
+  explorer inside ("filex explorer 0.66.0").
 - **`@brftech/filex` is pinned exactly** (`"0.66.0"`). Moving it is a commit
   of its own (`chore(explorer): 0.66.0 -> 0.67.0`), the same pattern the
   vendored embeds already follow elsewhere.
 - **When the explorer moves**: on a filex minor that changes something a phone
-  shows, not every day. filex's release step "every release updates every
-  packaged deployment target" gains one line: the mobile bump is *considered*,
-  and done when the change is visible on a phone.
+  shows, not every week. filex's release step "every release updates every
+  packaged deployment target" gains one line: the mobile bump is
+  *considered*, and done when the change is visible on a phone.
 - **Android `versionCode`** = a monotonic number derived from the app version
   (e.g. `1.4.2` → `10402`, plus a build counter if needed); iOS
   `CFBundleVersion` the same number.
@@ -442,10 +550,12 @@ without Firebase serves every channel.
   (`backend/internal/compat/windows.json`: 6 minors or 12 months, whichever
   is longer), so a store app keeps working with servers that update slowly.
 - **Gates** for an app release: typecheck + build, Android lint and unit
-  tests, an emulator smoke run (sign in, list, upload, share) on the build machine under
-  the heavy-work lock, the iOS build on macOS CI, and the screenshot check the
-  filex release process already demands (English store screenshots, looked
-  at before they are uploaded).
+  tests, an emulator smoke run (sign in, list, upload, share) on our Linux
+  build machine under its heavy-work lock, the iOS build on macOS CI, and
+  the screenshot check the filex release process already demands (English
+  store screenshots, looked at before they are uploaded). While this
+  repository is private no CI runs on it; the gates run on the build machine
+  and their record (run name, exit code, test count) goes into the merge.
 
 ## 10. Updates and rollback
 
@@ -465,40 +575,41 @@ without Firebase serves every channel.
 - **Server-side safety**: features follow what `/api/files/capabilities`
   says, never a version number guessed by the app, so a server ahead of or
   behind the app degrades rather than breaks.
-- **Crash reports**: filex's GlitchTip is self-hosted and
-  could take the app's reports, but any reporting is **off by default** and
-  declared in the privacy answers if enabled.
+- **Crash reports**: none are sent to us (privacy rule, §3): no crash SDK,
+  no reporting to filex's own error tracker. Crashes are seen in the stores'
+  own consoles, which the operating system feeds when the person has allowed
+  it, and in the reports people file.
 
-## 11. Decisions for the owner
+## 11. Decisions
 
-1. **Framework**: Capacitor 9 (recommended) - confirm.
+All taken by the owner on 2026-12-09.
+
+1. **Framework**: Capacitor 9.
 2. **App id**: `sh.brf.filex` (Android package and iOS bundle id; permanent
    once a store has it). The desktop is `sh.brf.filex.desktop`.
-3. **Publisher**: which legal entity appears as the seller, and whether it
-   already has a D-U-N-S number. Known: the company is BRF TEKNOLOJİ LİMİTED
-   ŞİRKETİ, a limited company and so a legal entity: it can enroll at Apple
-   as an **organization**, and the stores show the company as the seller.
-4. **Store name**: "filex" (availability to be checked at listing time), or
-   "filex - files on your server".
-5. **iOS build path**: rented Mac by the day + GitHub Actions once public
-   (recommended), or buy a Mac mini now.
-6. **iOS push**: run a small APNs relay at BRF Tech, or ship iOS without push
-   in 1.0.
-7. **Which explorer**: bundled (recommended) or the server's own.
-8. **Camera-roll backup in 1.0**: yes on Android (needs the Play photo
-   permission declaration) and on iOS 26.1+ (needs the server's
-   resumable-upload door), or 1.1.
-9. **Privacy answers**: Play "collected for app functionality" (Immich) or
-   "no data collected" (Nextcloud); Apple "Data Not Collected".
-10. **Encryption**: file the French declaration, or leave France out of the App
-    Store storefronts.
-11. **Review demo server**: a permanent writable instance (e.g.
-    `review.filex.sh`) with an account reset every night.
-12. **Distribution outside Play**: Obtainium-ready release APKs (recommended);
-    F-Droid yes / no; whether to register the direct APK under Android
-    developer verification.
-13. **Repository**: `BRF-Tech/filex-mobile` on GitHub (public), GitLab mirror
-    like filex, MIT.
+3. **Publisher**: BRF TEKNOLOJİ LİMİTED ŞİRKETİ, enrolled as an
+   **organization** at both stores; the stores show the company as the
+   seller. The D-U-N-S number is being arranged by the owner, with no date
+   assumed (§4).
+4. **Name**: "filex" on the home screen; the store title is set at listing
+   time, after checking which names are free.
+5. **iOS build path**: GitHub Actions `macos-26` once the repository is
+   public, starting with the Android beta; no Mac bought or rented (§7).
+6. **iOS push**: in 1.0, through an APNs relay run by BRF Tech that keeps
+   nothing and cannot read the messages (§3).
+7. **Which explorer**: bundled.
+8. **Camera-roll backup**: in 1.0 on both platforms.
+9. **Privacy**: the app collects nothing, and the forms say so: Play "No data
+   collected", Apple "Data Not Collected" (§3 privacy rule).
+10. **Encryption**: file the French declaration; the App Store's France
+    storefront stays off until it is approved.
+11. **Review demo server**: `review.filex.sh`, a permanent writable instance
+    with an account reset every night.
+12. **Outside Play**: GitHub Releases for Obtainium and F-Droid, both in 1.0;
+    the package registered under Android developer verification.
+13. **Repository**: `BRF-Tech/filex-mobile` on GitHub, **private** for now
+    (GitHub Actions off), with a private GitLab twin; made public when the
+    Android beta goes out, after asking the owner again. MIT.
 
 ## 12. Human steps
 
@@ -525,24 +636,31 @@ None of these can be done by an agent.
    - The same number serves Google Play. The legal name and address on the
      Google payments profile must match D&B's record exactly; a mismatch
      gives 28 days to fix before the account and apps are removed [S2].
-   - The free route at its slowest (30 business days from 10 December) ends
-     around 21 January and moves phase 1 by about two weeks.
+   - However long it takes, only the distribution track waits (§4).
 2. Open the **Google Play Console organization account** (US$25) and pass its
-   verification; create the app `sh.brf.filex`.
+   verification; create the app `sh.brf.filex`; create the Play service
+   account for uploads and hand its JSON to the vault.
 3. Enroll in the **Apple Developer Program as an organization** (US$99/year);
    accept the agreements; create the app record and an **App Store Connect API
-   key** for CI.
-4. Pay for the macOS option chosen (Scaleway day rental or a Mac mini).
-5. Put the secrets in the vault: Play upload keystore and its password, the
-   direct-APK keystore, the App Store Connect `.p8`, the Play service account
-   JSON for CI uploads.
-6. Provide the store listing: privacy policy and support URLs, icon approval,
-   descriptions (English first), screenshots looked at before upload.
-7. Fill in the Play forms: Data safety, photo and video permissions
-   declaration, content rating, target audience, app access (demo server);
-   Apple: privacy labels, age rating, export compliance.
-8. File the French encryption declaration, if chosen.
-9. Make the repository public; only then turn GitHub Actions on for it.
+   key** (`.p8`) for CI, handed to the vault.
+4. Install the direct-signed test APK on an Android phone from the share link
+   and go through the phase 1 checklist (phase 1).
+5. Say yes (or not yet) to making the repository public when the Android beta
+   is ready (phase 3); only then does GitHub Actions go on for it.
+6. Provide the store listing: privacy policy (it states the privacy rule) and
+   support URLs, icon approval, descriptions (English first), screenshots
+   looked at before upload.
+7. Fill in the Play forms: Data safety ("No data collected"), photo and video
+   permissions declaration, content rating, target audience, app access
+   (review server); Apple: privacy labels ("Data Not Collected"), age rating,
+   export compliance.
+8. File the French encryption declaration; it does not need the Apple
+   account and can go in early.
+9. Register `sh.brf.filex` under Android developer verification in the
+   Android Developer Console (§8).
+
+The signing keys (Play upload key, direct key) are not human steps: the build
+machine generates them and writes them straight into the vault.
 
 ## 13. Costs
 
@@ -552,14 +670,10 @@ None of these can be done by an agent.
 | Apple Developer Program | yearly | US$99 (1,029 TRY reported, Aug 2026) | [S20][S23] |
 | D-U-N-S number | once | free (paid expedite available; in Turkey via CRIF Türkiye) | [S2][S22][S59][S61] |
 | GitHub Actions macOS, public repository | - | free (standard runners) | [S41] |
-| Codemagic, personal | monthly | 500 free M2 minutes; then $0.095/min | [S45] |
-| Xcode Cloud | monthly | 25 h included; 100 h $49.99 | [S44] |
-| Scaleway Mac mini M4 | per day / month | €0.22/h with a 24 h minimum (≈ €5.3/day), €149/month, before VAT | [S49] |
-| Mac mini M6 (base) | once | US$899 / 62,499 TL | [S52][S53] |
-| Review demo server | monthly | runs on existing BRF hardware: no new cost | - |
+| APNs relay, review server | monthly | run on existing BRF hardware: no new cost | - |
+| French encryption declaration | once | not checked yet | - |
 
-First year, recommended path: **US$25 + US$99 + a few Scaleway days
-(≈ €5-30)**, the rest free.
+First year: **US$25 + US$99**, the rest free.
 
 ## 14. Sources
 
@@ -625,3 +739,8 @@ Accessed 2026-12-09 unless a date is given. [F*n*] numbers point to
 - S60. https://developer.apple.com/support/D-U-N-S/
 - S61. https://www.crif.com.tr/duns-numarasi/
 - S62. https://www.crif.com/news-events/press/crif-acquires-dun-bradstreet-turkey-finar-and-kompass-turkey/
+- S63. https://developer.apple.com/app-store/app-privacy-details/ ("if data is sent to your servers then immediately discarded after servicing the request, you do not need to disclose this")
+- S64. https://gitlab.com/fdroid/admin/-/issues/699 (proposal; adoption not confirmed)
+- S65. https://gitlab.com/fdroid/admin/-/issues/641 (proposal; no decision shown)
+- S66. https://forum.f-droid.org/t/build-infrastructure-for-javascript-based-apps/774
+- S67. https://f-droid.org/en/2020/10/14/adding-react-native-app-to-f-droid.html (2020-10-14)

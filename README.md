@@ -2,7 +2,9 @@
 
 # filex for Android and iOS
 
-**Status: proof of concept.** Not in any store yet; nothing here is a release.
+**Status: proof of concept.** Not in any store and no release yet. Android
+comes first; iOS work starts when the Android beta goes out
+([PLAN.md → Phases and dates](docs/PLAN.md#4-phases-and-dates)).
 
 The [filex](https://github.com/BRF-Tech/filex) file manager on a phone, built
 on the same interface as the web and desktop apps - the `<filex-explorer>`
@@ -20,7 +22,11 @@ unchanged - plus what a browser tab cannot do on a phone. It answers
 | filex in the phone's Files app | planned | planned |
 | Uploads that continue in the background | planned | planned |
 | Fingerprint / face unlock | planned | planned |
-| Push notifications (no Firebase) | planned (UnifiedPush) | planned (APNs) |
+| Push notifications (no Firebase) | planned (UnifiedPush) | planned (APNs, encrypted end to end, through a relay that keeps nothing) |
+
+**What the app sends, and to whom:** only to the filex server you sign in to.
+No analytics, no crash reports to us, no Firebase or Google Play Services
+([PLAN.md → Privacy rule](docs/PLAN.md#privacy-rule)).
 
 - [docs/PLAN.md](docs/PLAN.md) - architecture, phases and dates, Google Play
   and App Store plan, the iOS build environment, versions and rollback, the
@@ -72,4 +78,4 @@ newer server behaves with the bundled explorer is not measured yet
 
 ## License
 
-MIT, like filex.
+MIT, like filex: see [LICENSE](LICENSE).
