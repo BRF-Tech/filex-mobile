@@ -21,6 +21,9 @@ import { s } from './strings';
 import './style.css';
 
 type FilexExplorerElement = HTMLElement & { config?: Record<string, unknown> };
+type ExplorerModule = {
+  loadLocales?: (opts: { base: string; timeoutMs?: number }) => Promise<unknown>;
+};
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const EXPLORER_SOURCE_KEY = 'filex.mobile.explorerSource';
@@ -55,36 +58,77 @@ function fillStrings(): void {
  * server serves at /embed/filex.js instead, which always matches that
  * server's version (docs/PLAN.md → "Which explorer the app runs").
  */
-function loadExplorer(server: string): Promise<unknown> {
-  if (explorerLoaded) return explorerLoaded;
+function loadExplorer(server: string): Promise<ExplorerModule> {
+  if (explorerLoaded) return explorerLoaded as Promise<ExplorerModule>;
   const fromServer = localStorage.getItem(EXPLORER_SOURCE_KEY) === 'server';
   const url = fromServer
     ? serverUrl(server, '/embed/filex.js').toString()
     : new URL('./explorer/filex.js', document.baseURI).toString();
   explorerLoaded = import(/* @vite-ignore */ url);
-  return explorerLoaded;
+  return explorerLoaded as Promise<ExplorerModule>;
+}
+
+/**
+ * The storages this account sees, as the desktop app asks for them
+ * (desktop/src/main.ts `remote:storages`). ⚠ The explorer does not find them
+ * itself: without `storages` it opens an adapter called "brf", which a fresh
+ * server does not have, and shows an empty folder (measured 2026-12-09). The
+ * web app, the desktop app and this one each carry this step; it belongs in
+ * the explorer (docs/PLAN.md → "Shared code to move into filex").
+ */
+async function listStorages(account: Account, token: string): Promise<Response | { name: string }[]> {
+  const url = serverUrl(account.serverUrl, '/api/files/manager');
+  url.searchParams.set('action', 'index');
+  const res = await fetch(url.toString(), {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  if (!res.ok) return res;
+  const body = (await res.json()) as { storages?: string[] };
+  return (body.storages ?? []).map((name) => ({ name }));
 }
 
 async function openExplorer(account: Account, token: string): Promise<void> {
   // The token is checked first so a revoked one lands on "signed out", not
   // on a file list that cannot load.
-  const me = await fetch(serverUrl(account.serverUrl, '/api/auth/me').toString(), {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-  }).catch(() => null);
-  if (me && (me.status === 401 || me.status === 403)) {
-    show('signedout');
+  let storages: Response | { name: string }[];
+  try {
+    storages = await listStorages(account, token);
+  } catch (err) {
+    show('connect');
+    sayError('connect', err);
     return;
   }
-  const el = $<FilexExplorerElement>('#fx');
-  // ⚠ config BEFORE the element is registered: registering mounts it and the
+  if (storages instanceof Response) {
+    if (storages.status === 401 || storages.status === 403) {
+      show('signedout');
+      return;
+    }
+    show('connect');
+    sayError('connect', new Error(`${account.serverUrl}: HTTP ${storages.status}`));
+    return;
+  }
+  const mod = await loadExplorer(account.serverUrl);
+  // Server-side language packs, with a limit, as the desktop app does.
+  await mod.loadLocales?.({ base: account.serverUrl, timeoutMs: 10000 }).catch(() => undefined);
+  const slot = $('#fx');
+  slot.replaceChildren();
+  const el = document.createElement('filex-explorer') as FilexExplorerElement;
+  el.style.cssText = 'display:block;height:100%';
+  // ⚠ config BEFORE the element is attached: attaching mounts it and the
   // first listing goes out with whatever config is there (webcomponent README).
+  // The same choices as the desktop app (desktop/ui/app.html mountExplorer).
   el.config = {
     apiBase: account.serverUrl,
     auth: { kind: 'bearer', token },
+    storages,
+    multiStorageRoot: storages.length > 1,
+    initialPath: storages.length === 1 ? `${storages[0].name}://` : undefined,
+    pathPersist: 'none',
+    trashVisible: true,
     theme: 'auto',
   };
+  slot.append(el);
   show('explorer');
-  await loadExplorer(account.serverUrl);
 }
 
 async function finish(state: string, code: string): Promise<void> {
