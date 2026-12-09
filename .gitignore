@@ -1,0 +1,32 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+
+# Android
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/capacitor-cordova-android-plugins/
+*.jks
+*.keystore
+keystore.properties
+
+# iOS
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/DerivedData/
+ios/App/Pods/
+ios/App/build/
+xcuserdata/
+
+# The explorer, copied from node_modules/@brftech/filex by scripts/copy-explorer.mjs
+public/explorer/
+
+# Recreated by `cap sync` (links into node_modules)
+ios/App/CapApp-SPM/symlinks/
