@@ -30,3 +30,6 @@ public/explorer/
 
 # Recreated by `cap sync` (links into node_modules)
 ios/App/CapApp-SPM/symlinks/
+
+# Agent worktrees and local tool state
+.claude/
