@@ -31,8 +31,10 @@ certificate. Check a downloaded APK with
 `apksigner verify --print-certs filex-<version>.apk`, or pin the fingerprint in
 Obtainium:
 
-- Subject: `CN=filex, O=BRF Tech`
-- SHA-256: *added with the first signed build*
+- Subject: `CN=filex, O=BRF Tech, C=TR` (RSA 4096, valid until 2059-10-23)
+- SHA-256: `E4:37:1F:8E:E3:D3:C2:B6:87:0C:59:E3:99:C2:94:4B:3D:C2:3C:0A:F4:45:15:E6:D8:1A:6E:87:33:EB:53:07`
+- The same digest without colons, as `apksigner` prints it:
+  `e4371f8ee3d3c2b6870c59e399c2944b3dc23c0af44515e6d81a6e8733eb5307`
 
 ## 1. Organization and D-U-N-S
 
@@ -121,8 +123,7 @@ before the D-U-N-S number arrives and after.
   - [ ] the release `v<version>` carries `filex-<version>.apk`, signed with the
     direct key, and its SHA-256 in the notes; betas are marked pre-release
     (Obtainium installs them when "Include prereleases" is on);
-  - [ ] the certificate fingerprint above filled in, and the same line in the
-    release notes.
+  - [ ] the certificate fingerprint above in the release notes.
 - [ ] **Android developer verification.** From 2027 installs from outside Play
   on certified phones need the package registered to a verified developer.
   Register `sh.brf.filex` with the direct key's certificate in the Android

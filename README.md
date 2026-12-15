@@ -98,6 +98,10 @@ forms fail the build. To release, change the version with
 The app needs a filex server of **0.54.0 or later** and says so on connect
 when the server is older.
 
+Every release APK is signed with the same key; its certificate's SHA-256 is
+`E4:37:1F:8E:E3:D3:C2:B6:87:0C:59:E3:99:C2:94:4B:3D:C2:3C:0A:F4:45:15:E6:D8:1A:6E:87:33:EB:53:07`
+([docs/store → Signing certificate](docs/store/README.md#signing-certificate)).
+
 ## Try it
 
 1. Install the debug APK and open it.

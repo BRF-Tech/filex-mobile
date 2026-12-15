@@ -348,8 +348,8 @@ direct key through a closed link, then from GitHub Releases (§4).
 (API 36) [S5]. Capacitor 9 targets API 37: already above.
 
 **Signing (decided 2026-12-16).** **One app signing key for every channel**:
-the **direct key** (RSA 4096, alias `filex`, certificate subject `O=BRF Tech`,
-valid 30 years). It is generated once on the build machine and goes straight
+the **direct key** (RSA 4096, alias `filex`, certificate subject
+`CN=filex, O=BRF Tech, C=TR`, valid until 2059). It is generated once on the build machine and goes straight
 into the project's vault, where the build machine and agents can read it;
 the owner keeps a second copy offline. It signs the APKs outside Play from
 the first closed-link beta on (§8). When the Play account exists, Play App
