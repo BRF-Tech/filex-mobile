@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Resources no code of this app names, which the app still needs (kept by the
+  release resource shrinker, and not reported as unused by lint):
+  - raw/filex_android_license: the MIT notice of the code OfflineFiles.java
+    ports. The license asks for it in every copy.
+  - style/AppTheme.NoActionBar: replaces Capacitor's style of that name;
+    Capacitor's BridgeActivity sets it by id.
+-->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/filex_android_license,@style/AppTheme.NoActionBar" />

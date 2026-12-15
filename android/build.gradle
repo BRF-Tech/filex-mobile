@@ -10,7 +10,7 @@ buildscript {
         classpath 'com.android.tools.build:gradle:9.4.1'
         // No com.google.gms:google-services: the app has no Firebase / FCM at
         // all (push on Android is UnifiedPush, docs/PLAN.md), so one APK can go
-        // to Google Play and to F-Droid / IzzyOnDroid unchanged.
+        // to Google Play, GitHub Releases and F-Droid unchanged.
 
         // NOTE: Do not place your application dependencies here; they belong
         // in the individual module build.gradle files
