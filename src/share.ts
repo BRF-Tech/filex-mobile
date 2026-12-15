@@ -17,6 +17,7 @@ import { s } from './strings';
 
 let pending: SharedFile[] = [];
 let skipped = 0;
+let uploading = false;
 
 export async function initShare(explorer: () => HTMLElement | null): Promise<void> {
   if (!hasNative()) return;
@@ -34,8 +35,15 @@ function bar(): HTMLElement {
 
 function offer(files: SharedFile[], nSkipped: number, explorer: () => HTMLElement | null): void {
   if (!files.length && !nSkipped) return;
+  // Keep incoming files on the local side, even while a site is open.
+  const fallback = document.getElementById('fallback') as HTMLDetailsElement | null;
+  if (fallback) fallback.open = true;
   pending = pending.concat(files);
   skipped += nSkipped;
+  render(explorer);
+}
+
+function render(explorer: () => HTMLElement | null): void {
   const el = bar();
   (el.querySelector('[data-share-title]') as HTMLElement).textContent = s.shareTitle(pending.length);
   (el.querySelector('[data-share-body]') as HTMLElement).textContent =
@@ -44,10 +52,11 @@ function offer(files: SharedFile[], nSkipped: number, explorer: () => HTMLElemen
   const no = el.querySelector('[data-share-dismiss]') as HTMLButtonElement;
   up.textContent = s.uploadHere;
   no.textContent = s.dismiss;
-  up.disabled = pending.length === 0;
-  up.onclick = () => void uploadHere(explorer());
-  no.onclick = () => void clear();
-  el.hidden = false;
+  up.disabled = uploading || pending.length === 0;
+  no.disabled = uploading;
+  up.onclick = () => void uploadHere(explorer);
+  no.onclick = () => { if (!uploading) void clear(); };
+  el.hidden = !pending.length && !skipped;
 }
 
 async function clear(): Promise<void> {
@@ -65,15 +74,28 @@ async function asFile(f: SharedFile): Promise<File> {
   return new File([blob], f.name, { type: f.mime || blob.type || 'application/octet-stream' });
 }
 
-async function uploadHere(explorer: HTMLElement | null): Promise<void> {
-  const root = explorer?.querySelector('.fe');
-  if (!root || !pending.length) return;
-  const files = await Promise.all(pending.map(asFile));
-  const dt = new DataTransfer();
-  for (const file of files) dt.items.add(file);
-  // The explorer reads the DataTransfer synchronously inside its drop
-  // handler (takeDrop), uploads into the folder it shows and reports
-  // progress in its own toasts.
-  root.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
-  await clear();
+async function uploadHere(explorer: () => HTMLElement | null): Promise<void> {
+  const root = explorer()?.querySelector('.fe');
+  if (uploading || !root || !pending.length) return;
+  uploading = true;
+  // offer() appends to a new array. Only the confirmed prefix may be consumed.
+  const batch = pending;
+  const unreadable = skipped;
+  render(explorer);
+  try {
+    const files = await Promise.all(batch.map(asFile));
+    // Do not deliver to a different account if the view changed during the read.
+    if (explorer()?.querySelector('.fe') !== root) return;
+    const dt = new DataTransfer();
+    for (const file of files) dt.items.add(file);
+    root.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    pending = pending.slice(batch.length);
+    skipped -= unreadable;
+    await FilexNative.releaseShared({ paths: batch.map((item) => item.path) }).catch(() => undefined);
+  } catch {
+    alert(s.fileFailed);
+  } finally {
+    uploading = false;
+    render(explorer);
+  }
 }

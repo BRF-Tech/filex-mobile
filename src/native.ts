@@ -15,6 +15,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 
 /** One file another app handed over, copied into the app's cache by the native side. */
 export interface SharedFile {
+  fileId?: string;
   /** Absolute path of the cached copy (read it through Capacitor.convertFileSrc). */
   path: string;
   name: string;
@@ -23,6 +24,14 @@ export interface SharedFile {
 }
 
 export interface FilexNativePlugin {
+  /** iOS: ASWebAuthenticationSession hands completion to App.appUrlOpen. */
+  openAuth(options: { url: string }): Promise<void>;
+  closeAuth(): Promise<void>;
+  authenticate(options: { reason: string }): Promise<{ verified: boolean }>;
+  /** Only an app-owned opaque identifier; never a path or URL. */
+  openFile(options: { fileId: string }): Promise<{ shown: boolean }>;
+  /** Isolated, bridge-free surface. Never pass the account's persistent token. */
+  openExplorer(options: { serverUrl: string }): Promise<{ shown: boolean }>;
   /** The files shared since the last call (and how many items could not be read); each is handed out once. */
   takeShared(): Promise<{ files: SharedFile[]; skipped: number }>;
   /** Deletes the cached copies once they are uploaded or dismissed. */
@@ -31,7 +40,10 @@ export interface FilexNativePlugin {
   addListener(event: 'shared', fn: () => void): Promise<PluginListenerHandle>;
 
   /** Stores the token under the platform keystore. Rejects when the keystore is unavailable. */
-  saveToken(options: { account: string; token: string }): Promise<void>;
+  saveToken(options: { account: string; serverUrl: string; token: string; biometric?: boolean }): Promise<void>;
+  download(options: { account: string; serverUrl: string; token: string; path: string; name: string; pin?: boolean }): Promise<{ fileId: string }>;
+  listPins(options: { account: string }): Promise<{ files: { fileId: string; path: string; name: string; size: number }[] }>;
+  removePin(options: { account: string; fileId: string }): Promise<void>;
   loadToken(options: { account: string }): Promise<{ token: string | null }>;
   deleteToken(options: { account: string }): Promise<void>;
 }

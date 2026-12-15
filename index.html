@@ -14,17 +14,21 @@
         <h1 data-s="title"></h1>
         <form id="connect-form" autocomplete="off">
           <label for="server" data-s="serverLabel"></label>
-          <input id="server" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />
-          <button class="primary" type="submit" data-s="continue"></button>
-          <p class="hint" data-s="hint"></p>
-          <details>
-            <summary data-s="advanced"></summary>
-            <label><input id="server-ui" type="checkbox" /> <span data-s="serverUi"></span></label>
+          <input id="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />
+          <button class="primary" id="live" type="submit" data-s="live"></button>
+          <p class="hint" data-s="liveHint" id="live-hint"></p>
+          <details id="fallback">
+            <summary data-s="fallback"></summary>
+            <div id="accounts"></div>
+            <label id="biometric-choice" hidden><input id="biometric" type="checkbox" /> <span data-s="biometric"></span></label>
+            <button type="submit" id="pair" data-s="continue"></button>
+            <p class="hint" data-s="hint"></p>
           </details>
         </form>
         <p class="error" data-error></p>
       </section>
 
+      <section id="loading" hidden role="status" data-s="loading"></section>
       <section id="waiting" hidden>
         <h1 data-s="waitingTitle"></h1>
         <p class="muted" id="waiting-server"></p>
@@ -38,7 +42,6 @@
           <button id="open-again" type="button" data-s="openAgain"></button>
           <button id="cancel" type="button" data-s="cancel"></button>
         </div>
-        <p class="muted" data-busy></p>
         <p class="error" data-error></p>
       </section>
 
@@ -51,7 +54,11 @@
       </section>
     </main>
 
-    <div id="fx" hidden></div>
+    <div id="workspace" hidden>
+      <button type="button" id="switch-account" data-s="switchAccount"></button>
+      <div id="offline-tools"></div>
+      <div id="fx"></div>
+    </div>
 
     <p id="memory-note" class="hint" hidden data-s="memoryOnly"></p>
 

@@ -29,6 +29,7 @@ export interface PendingSignIn {
   authUrl: string;
   /** ms epoch; the server forgets a pending authorization after 10 minutes. */
   startedAt: number;
+  biometric?: boolean;
 }
 
 export interface ExchangeResult {
@@ -65,7 +66,11 @@ export function savePending(p: PendingSignIn | null): void {
 export function loadPending(): PendingSignIn | null {
   try {
     const p = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null') as PendingSignIn | null;
-    if (!p || Date.now() - p.startedAt > PENDING_TTL_MS) return null;
+    if (!p || !Number.isFinite(p.startedAt) || Date.now() - p.startedAt > PENDING_TTL_MS ||
+        !p.verifier || !p.state || !p.serverUrl) {
+      savePending(null);
+      return null;
+    }
     return p;
   } catch {
     return null;
@@ -73,7 +78,7 @@ export function loadPending(): PendingSignIn | null {
 }
 
 /** Opens the server's own sign-in page in the system browser. */
-export async function beginSignIn(input: string): Promise<PendingSignIn> {
+export async function beginSignIn(input: string, biometric = false, launch = openBrowser): Promise<PendingSignIn> {
   const server = normalizeServerUrl(input);
   const state = randomB64url(24);
   const verifier = randomB64url(32);
@@ -82,9 +87,9 @@ export async function beginSignIn(input: string): Promise<PendingSignIn> {
   const url = serverUrl(server, '/admin/login');
   url.searchParams.set('desktop_state', state);
   url.searchParams.set('desktop_challenge', challenge);
-  const pending: PendingSignIn = { state, verifier, serverUrl: server, authUrl: url.toString(), startedAt: Date.now() };
+  const pending: PendingSignIn = { biometric, state, verifier, serverUrl: server, authUrl: url.toString(), startedAt: Date.now() };
   savePending(pending);
-  await openBrowser(pending.authUrl);
+  await launch(pending.authUrl);
   return pending;
 }
 
@@ -92,6 +97,10 @@ export async function openBrowser(url: string): Promise<void> {
   // The SYSTEM browser, never the app's WebView: that is where the person's
   // SSO session and passkeys live and where the real address bar is.
   await Browser.open({ url, presentationStyle: 'popover' });
+}
+
+export async function closeBrowser(): Promise<void> {
+  return Browser.close();
 }
 
 /** `filex://auth?state=…&code=…`; null for anything else, so a stray link cannot drive the flow. */

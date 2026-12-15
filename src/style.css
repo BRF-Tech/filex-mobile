@@ -43,7 +43,7 @@ h1 {
   font-size: 1.35rem;
   margin: 1rem 0 1.25rem;
 }
-label {
+label:not([hidden]) {
   display: block;
   font-size: 0.9rem;
   color: var(--muted);
@@ -93,23 +93,21 @@ button.primary {
   min-height: 1.2em;
   margin-top: 0.75rem;
 }
-details {
-  margin-top: 1.25rem;
-  font-size: 0.9rem;
-}
-details label {
+#workspace:not([hidden]) {
   display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  margin-top: 0.5rem;
-}
-#fx {
-  display: block;
+  flex-direction: column;
   height: 100%;
 }
-#fx[hidden] {
-  display: none;
-}
+#switch-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-shrink: 0; }
+#fx { flex: 1; min-height: 0; }
+details { margin-top: 1rem; }
+summary { padding: .75rem 0; cursor: pointer; }
+#biometric-choice { margin-top: 1rem; }
+#offline-tools { max-height: 42%; overflow: auto; }
+#offline-tools .row { flex-wrap: wrap; }
+#offline-tools button { overflow-wrap: anywhere; }
+#accounts .row { margin-bottom: 1rem; }
+#accounts button:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #share-bar {
   position: fixed;
   left: 0.75rem;
@@ -131,3 +129,6 @@ details label {
   border-color: var(--accent);
   color: #fff;
 }
+
+/* Do not cover Connect or the live site's handoff with a pending device share. */
+#workspace[hidden] ~ #share-bar { display: none; }
