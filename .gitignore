@@ -33,3 +33,6 @@ ios/App/CapApp-SPM/symlinks/
 
 # Agent worktrees and local tool state
 .claude/
+
+# Local Swift syntax-check tooling (vendored Python packages), never committed
+ios/.check/
