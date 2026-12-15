@@ -1,40 +1,191 @@
-# filex — Play açık test ve TestFlight harici beta
+# filex: beta channels and store preparation
 
-Hazırlık listesi · Resmî sayfalar 14 Aralık 2026'da kontrol edildi. Kutular yapılacak işleri gösterir; hesap, onay veya çalışan sürüm kanıtı değildir. [Açıklama taslakları](copy.md) ayrı. [Önceki plan](../PLAN.md) Play kapalı testi de ele alır; buradaki hedef **açık** testtir.
+A checklist. Official pages checked on 2026-12-14, the channels outside Google
+Play on 2026-12-16. A box is work to do; it is not proof of an account, an
+approval or a working build. Listing drafts are in [copy.md](copy.md); the
+whole plan, with dates and sources, is [PLAN.md](../PLAN.md).
 
-## 1. Kuruluş ve D‑U‑N‑S
+## Decided on 2026-12-16
 
-- [ ] Yayıncı tüzel kişiyi ve imza yetkilisini belirle. Ticaret sicilindeki tam unvan, merkez adresi, posta adresi, telefon ve kuruluş alan adını karşılaştır. Marka adıyla yasal unvanı karıştırma.
-- [ ] Yetkili, önce mevcut dokuz haneli D‑U‑N‑S kaydını kontrol etsin. Aynı tüzel kişi için iki mağazada aynı doğru kaydı kullan. Uyuşmazlık varsa yeni numara yerine D&B kaydını düzelt; eşitleme sonrası tekrar kontrol et. Yoksa ücretsiz başvuru yolunu planla. Belgeleri, numarayı ve kişisel bilgileri bu depoya koyma.
-- [ ] Takvim: [Google](https://support.google.com/googleplay/android-developer/answer/13628312?hl=en) doğrudan D&B yolunda 30 güne kadar süre öngörür. [Apple](https://developer.apple.com/support/D-U-N-S/) kendi yolunda düzenleme için en çok 5 iş günü, Apple'a aktarım için 2 iş günü daha belirtir. Bunlar farklı yollar; üyelik ve uygulama incelemesi dahil değil.
-- [ ] **Play — Organization:** ödeme profili ile D&B unvan/adres eşleşmesi, kuruluş ve yetkili kimlik belgeleri, web sitesi ve sahiplik doğrulaması, kuruluş telefonu, doğrulanabilir özel iletişim ve herkese açık geliştirici e-posta/telefonu, ücret ve varsa tacir beyanı hazır mı? Yayın öncesi herkese görünecek yasal bilgileri yetkili kontrol etsin.
-- [ ] **Apple — Organization:** [üyelik şartları](https://developer.apple.com/programs/enroll/) uyarınca şube veya marka değil tüzel kişi; kuruluşu bağlayabilen Account Holder, gerçek adla iki faktörlü Apple Account, kurumsal e-posta ve çalışan herkese açık kuruluş sitesi gerekli. Yetki teyidi, sözleşme ve yıllık ücret için sorumluyu belirle.
+1. **Scope and dates.** An early beta with phase 1's content, so that the store
+   work starts the day the D-U-N-S number arrives. About **2026-12-24**: the APK
+   to testers through a closed link. About **2027-01-13**: the open beta.
+   Camera-roll backup, DocumentsProvider and UnifiedPush come in later betas.
+   The day the D-U-N-S number arrives: Play internal testing and the package's
+   registration in the Android Developer Console.
+2. **Open beta channel:** GitHub Releases + Obtainium. `BRF-Tech/filex-mobile`
+   is made public on the beta day, after a gitleaks run over its whole history
+   and a scan for internal names. Huawei AppGallery is optional; F-Droid comes
+   in phase 3 (before 1.0).
+3. **Signing:** one **direct key** (RSA 4096) signs every channel. When the app
+   moves to Play, Play App Signing gets a copy of that key and Play gets a
+   separate upload key, so nobody reinstalls when switching channel
+   ([PLAN.md → Google Play](../PLAN.md#5-google-play)).
+4. **Publisher:** BRF Tech. The privacy policy is a mobile page under
+   docs.filex.sh.
 
-## 2. Dağıtımı durduran teknik koşullar
+## Signing certificate
 
-**Güncel karar:** Uyumlu HTTPS sunucusunun `/drive/` sitesi ayrı, köprüsüz bir görünümde önceliklidir. Kullanıcı doğrudan sitede oturum açar. Paketli Vue yalnız yedektir; cihaz paylaşımı, çevrimdışı dosyalar ve sistem tarayıcısında ayrı hesap eşleştirmesi buradadır. [Teknik sınırlar](../PLAN.md#which-explorer-the-app-runs). Bu değişiklik mağaza onayı değildir.
+Every APK outside Play, and later Play's copies too, carries the direct key's
+certificate. Check a downloaded APK with
+`apksigner verify --print-certs filex-<version>.apk`, or pin the fingerprint in
+Obtainium:
 
-| Resmî kural | Bu beta için karar |
+- Subject: `CN=filex, O=BRF Tech`
+- SHA-256: *added with the first signed build*
+
+## 1. Organization and D-U-N-S
+
+- [ ] Fix the publishing legal entity and the person who signs for it. Compare
+  the full legal name, registered address, postal address, phone and the
+  organization's domain with the trade registry. Do not mix up the brand name
+  and the legal name.
+- [ ] The authorized person first checks for an existing nine-digit D-U-N-S
+  record. Both stores use the same correct record for the same entity. On a
+  mismatch, correct the D&B record rather than requesting a new number, and
+  check again after it syncs. If there is none, plan the free application. No
+  documents, numbers or personal details go into this repository.
+- [ ] Timing: [Google](https://support.google.com/googleplay/android-developer/answer/13628312?hl=en)
+  allows up to 30 days on the direct D&B route.
+  [Apple](https://developer.apple.com/support/D-U-N-S/) gives up to 5 business
+  days for changes on its own route plus 2 business days for the transfer to
+  Apple. They are different routes, and neither includes membership or app
+  review.
+- [ ] **Play, organization:** does the payments profile match D&B's legal name
+  and address? Are the organization's and the authorized person's identity
+  documents, the website and its ownership verification, the organization's
+  phone, a verifiable private contact and the public developer e-mail and
+  phone, the fee and, where it applies, the trader declaration ready? The
+  authorized person checks the legal details that will be public before
+  release.
+- [ ] **Apple, organization:** under the
+  [membership terms](https://developer.apple.com/programs/enroll/) a legal
+  entity, not a branch or a brand; an Account Holder who can bind the
+  organization; an Apple Account with two-factor authentication in the
+  person's legal name; an organization e-mail and a working public website.
+  Name who confirms authority, accepts the agreements and pays the yearly fee.
+
+## 2. Technical conditions that stop distribution
+
+**Current design:** a compatible HTTPS server's `/drive/` site comes first, in
+a separate view with no bridge. The person signs in directly on the site. The
+bundled Vue explorer is only the backup: device sharing, offline files and a
+separate account paired in the system browser live there
+([technical limits](../PLAN.md#which-explorer-the-app-runs)). This design is
+not a store approval.
+
+| Official rule | Decision for this beta |
 | --- | --- |
-| [Google Play — Device and Network Abuse](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en): Play dışından kendini güncelleme ve DEX/JAR/.so gibi çalıştırılabilir kod indirme yasak. Android API'lerine dolaylı erişen yorumlanmış WebView JavaScript'i için istisna var; dinamik kod da politikalara tabi. JS arayüzü ekli WebView'da güvenilmeyen içerik veya doğrulanmamış URL yükleme ihlal örneği. | Vue adı tek başına yasak veya izin ölçütü değil. Kullanıcının belirttiği HTTPS sunucusu yerel köprüye erişebilecek güvenilir kod kaynağı sayılmaz. Sunucudan eklenti, güncelleme ya da `/embed/filex.js` çalıştırma. |
-| [Apple 2.2, 2.5.2 ve 4.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements): TestFlight da kurallara tabi. İşlev ekleyen/değiştiren kod indirilemez; basit web sitesi sarmalayıcısı yeterli değil. | Değişen siteyi açıkça beyan et; 2.5.2 ve 4.2 uygunluk değerlendirmesi tamamlanmadan dağıtma. İncelemeye paketteki gerçek cihaz işlevlerini göster. Yalnızca köprüyü kaldırmak 2.5.2 sorununu çözmez. |
-| [Apple 4.7–4.7.5](https://developer.apple.com/app-store/review/guidelines/#mini-apps-mini-games-streaming-games-chatbots-plug-ins-and-game-emulators): belirli gömülü olmayan yazılımlara koşullu izin. 4.7.2 kapsamında bunlara Apple'ın önceden izni olmadan yerel API veya teknolojiler açılamaz. | Paketteki kendi kodunun kendi yerel eklentisini çağırması ile indirilen yazılıma API sunmak farklıdır. 4.7 genel bir uzaktan güncelleme izni değildir. Bu model düşünülürse ayrıca içerik denetimi, ödeme, her veri/izin paylaşımında açık rıza, dizin ve universal link'ler ile yaş denetimi değerlendirilmeden açma. |
+| [Google Play, Device and Network Abuse](https://support.google.com/googleplay/android-developer/answer/16559646?hl=en): no self-updating from outside Play and no downloading executable code such as DEX, JAR or .so. Interpreted JavaScript in a WebView that reaches Android APIs only indirectly is an exception; dynamic code is still subject to the policies. Loading untrusted content or unverified URLs into a WebView with a JavaScript interface attached is an example of a violation. | The name Vue is neither a reason to refuse nor a permission. The HTTPS server a person enters is not a trusted code source that may reach the native bridge. No plugins, updates or `/embed/filex.js` are run from the server. |
+| [Apple 2.2, 2.5.2 and 4.2](https://developer.apple.com/app-store/review/guidelines/#software-requirements): TestFlight follows the guidelines too. Code that adds or changes features may not be downloaded; a simple website wrapper is not enough. | Declare the changing site plainly; do not distribute before the 2.5.2 and 4.2 assessment is complete. Show review the real device features in the package. Removing the bridge alone does not settle 2.5.2. |
+| [Apple 4.7 to 4.7.5](https://developer.apple.com/app-store/review/guidelines/#mini-apps-mini-games-streaming-games-chatbots-plug-ins-and-game-emulators): conditional permission for certain software that is not embedded. Under 4.7.2 native APIs or technologies may not be opened to it without Apple's prior permission. | The package's own code calling its own native plugin is different from offering APIs to downloaded software. 4.7 is not a general permission for remote updates. If this model is ever considered, content moderation, payments, explicit consent for every data or permission share, an index and universal links, and age checks are assessed first. |
 
-- [ ] Her iki aday pakette başlangıç, giriş dönüşü, önizleme ve sunucu eklentilerinin yüklediği betikleri kontrol et. Uzak kodun köprüye ulaşmadığını, web görünümünün ayrı veri deposu kullandığını, uygulama kimliği almadığını ve paketli köprüde uzak kod çalışmadığını doğrula. Belirsizlik varsa dağıtımı durdur.
-- [ ] Her platform için sürüm/yapı, cihaz, işletim sistemi, sunucu uyumluluğu ve sonuçları kaydet. Giriş, klasör gezinme, örnek yükleme, cihaz paylaşımı, oturum kapatma ve bağlantı kaybını dene. Çalışmayan özelliği metinden çıkar; temel akış bozuksa testi açma.
-- [ ] İnceleme için sürekli erişilebilir, üretimden ayrı, örnek dosyalı ve yazılabilir sunucu ile süresi dolmayan sınırlı demo erişimi hazırla. Kişisel MFA, özel ağ veya insan müdahalesi gerekmesin. Bilgiler yalnız mağazanın özel inceleme alanlarına; herkese açık testte ayrı erişim kullan.
-- [ ] Hesap, sunucu, dosya aktarımı, yerel saklama, SDK ve tanılama veri akışlarını çıkar. Gizlilik politikası, uygulama içi bağlantı, izin gerekçeleri, Play Data safety ve Apple App Privacy metinlerini gerçek paketle karşılaştır. Kendi sunucusuna bağlanıyor diye otomatik olarak “veri toplanmaz” seçme.
+- [ ] In both candidate packages, check the scripts loaded at start, on the
+  sign-in return, in previews and by server plugins. Verify that remote code
+  does not reach the bridge, that the web view uses a separate data store and
+  receives no app identity, and that no remote code runs in the bundled
+  bridge. Stop distribution on any doubt.
+- [ ] For each platform record the version and build, device, OS, server
+  compatibility and results. Try sign-in, folder navigation, a sample upload,
+  device sharing, sign-out and a lost connection. Remove a feature that does
+  not work from the text; if the core flow is broken, do not open the test.
+- [ ] For review, prepare an always reachable server separate from production,
+  with sample files and write access, and limited demo access that does not
+  expire. No personal MFA, private network or human step may be needed. The
+  details go only into the stores' private review fields; a public test uses
+  separate access.
+- [ ] Map the data flows of the account, the server, file transfers, local
+  storage, SDKs and diagnostics. Compare the privacy policy, the in-app link,
+  the permission reasons, Play Data safety and Apple App Privacy with the real
+  package. Do not pick "no data collected" just because the app connects to
+  the person's own server.
 
-## 3. Google Play — açık test
+## 3. Channels outside Google Play
 
-- [ ] Kuruluş doğrulamasını ve kanal uygunluğunu kontrol et. [12 testçi / kesintisiz 14 gün](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en) şartı 13 Kasım 2023'ten sonra açılmış **kişisel** hesapların kapalı testten üretim erişimi başvurusuna geçişi içindir. Bu hesaplarda açık test de üretim erişimini bekler; bunu kuruluş hesabına genelleme.
-- [ ] Kalıcı paket kimliği, artan `versionCode`, güncel hedef API, Play App Signing ve imzalı AAB'yi doğrula. Herkese görünür liste için simge, özellik grafiği, gerçek ekran görüntüleri, destek, açıklama, ülkeler ve ücret durumunu hazırla.
-- [ ] App content: App access, reklamlar, içerik derecesi, hedef kitle, ilgili izin beyanları ve [Data safety + gizlilik URL'si](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en) hazır olsun. Son ikisi veri toplanmasa dahi açık test için gerekir.
-- [ ] [Open testing](https://support.google.com/googleplay/android-developer/answer/9845334?hl=en): tek açık kanal; sınırsız veya en az 1.000 kişilik üst sınır (katılım hedefi değil). Geri bildirim adresi/URL'si ve sürüm notlarını belirle. Yetkili onayı sonrası inceleme ve yayılım tamamlanınca katılım bağlantısını harici Google hesabıyla doğrula. İç testçiler önce iç testten ayrılmalı.
+What a phone without Google Play, or a person who does not want it, can use
+before the D-U-N-S number arrives and after.
 
-## 4. TestFlight — harici beta
+- [ ] **Closed link (about 2026-12-24).** The direct-signed release APK and its
+  SHA-256 shared with named testers through an expiring filex share link. No
+  account anywhere is needed. Testers keep the same installation up to 1.0,
+  because every later APK carries the same certificate.
+- [ ] **GitHub Releases + Obtainium (open beta, about 2027-01-13).** No
+  inclusion process: people add the repository's releases page to
+  [Obtainium](https://obtainium.imranr.dev/), which polls it. It needs the
+  repository public. Before the switch:
+  - [ ] gitleaks over the whole history, zero findings;
+  - [ ] a scan for internal names (hosts, internal services, people) over the
+    whole history, zero findings. A history rewritten and force-pushed is not
+    enough on GitHub: the old commits stay readable by SHA, so a repository
+    with such a history is recreated, not rewritten;
+  - [ ] the release `v<version>` carries `filex-<version>.apk`, signed with the
+    direct key, and its SHA-256 in the notes; betas are marked pre-release
+    (Obtainium installs them when "Include prereleases" is on);
+  - [ ] the certificate fingerprint above filled in, and the same line in the
+    release notes.
+- [ ] **Android developer verification.** From 2027 installs from outside Play
+  on certified phones need the package registered to a verified developer.
+  Register `sh.brf.filex` with the direct key's certificate in the Android
+  Developer Console the day the D-U-N-S number arrives.
+- [ ] **Huawei AppGallery (optional).** For Huawei phones without Google Play;
+  the same APK. Its developer account needs identity verification as an
+  individual or an enterprise, and the account type cannot be changed later:
+  open it as BRF Tech. It does not hold up any other channel.
+- [ ] **F-Droid (phase 3, before 1.0).** Builds from source with a fully free
+  toolchain; the explorer bundle may have to be built from filex's source
+  ([PLAN.md → Outside Google Play](../PLAN.md#8-outside-google-play)).
 
-- [ ] Bundle ID, artan build numarası, dağıtım imzası, varsa paylaşım uzantısı ve yetkiler, gizlilik manifestleri, dışa aktarma/şifreleme soruları ve fiziksel cihaz sonucunu kontrol et. `TestFlight Internal Only` yapısı harici gruba uygun değil.
-- [ ] [Önce iç grup, sonra harici grup](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/). Beta App Description, Feedback Email, inceleme iletişimi, demo erişimi, notlar ve yapıya özgü What to Test hazır mı?
-- [ ] Yetkili onayından sonra ilk harici yapı için TestFlight App Review gerekir. Sonraki yapılar da incelemeye girebilir; önemli değişiklikleri yeniden incelet. Onaydan sonra e-posta veya herkese açık bağlantı, grup sınırı ve bildirim yöntemini doğrula.
-- [ ] Uygulama başına en çok 10.000 harici testçi; [yapı başına en çok 90 gün](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/). Yenileme sorumlusunu belirle. Sorunda bağlantıyı kapatmak mevcut yüklemeleri durdurmaz; gerekirse yapıyı erken sonlandır. Beta onayı App Store yayını değildir.
+Not channels for this app:
+
+- **IzzyOnDroid**: its inclusion policy is "strongly opposed to apps which are
+  fully or in part created by generative AI tools"; this app's code is written
+  with an AI agent.
+- **Samsung Galaxy Store**: free apps need commercial seller status too, and
+  its business verification is in practice a D-U-N-S number, so it helps
+  nothing before the number arrives.
+- **Amazon Appstore**: gone from Android phones since 2025-08-20 (Fire devices
+  only).
+
+## 4. Google Play: internal and closed testing
+
+The open beta is on GitHub Releases; Play's open testing track is not used.
+
+- [ ] Check the organization's verification and which tracks it may use. The
+  [12 testers for 14 days](https://support.google.com/googleplay/android-developer/answer/14151465?hl=en)
+  rule applies to **personal** accounts opened after 2023-11-13 moving from
+  closed testing to production access. Do not apply it to an organization
+  account.
+- [ ] Permanent package id, increasing `versionCode`
+  ([README → Versions](../../README.md#versions)), a current target API and a
+  signed AAB. **Play App Signing with a copy of the direct key** ("Use a
+  different key", Play Console's encrypted export), not a key Google
+  generates; a separate **upload key** for uploads.
+- [ ] **Internal testing** (up to 100 testers, available within minutes) as
+  soon as the app exists in Play Console.
+- [ ] App content: app access, ads, content rating, target audience, the
+  permission declarations that apply, and
+  [Data safety + the privacy policy URL](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en)
+  (the mobile page under docs.filex.sh). The last two are needed even when no
+  data is collected.
+- [ ] **Closed testing** before production: e-mail lists or a Google Group,
+  a feedback address and release notes. For the public listing: icon, feature
+  graphic, real screenshots, support, description, countries and price.
+
+## 5. TestFlight: external beta
+
+- [ ] Check the bundle id, an increasing build number, distribution signing,
+  the share extension and its entitlements if present, privacy manifests, the
+  export and encryption questions, and the result on a physical device. A
+  `TestFlight Internal Only` build is not eligible for an external group.
+- [ ] [Internal group first, then an external one](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/).
+  Are the Beta App Description, Feedback Email, review contact, demo access,
+  notes and the build's What to Test ready?
+- [ ] After the authorized person's approval, the first external build goes
+  through TestFlight App Review. Later builds may be reviewed as well; send
+  significant changes for review again. After approval check e-mail or public
+  link invitations, the group limit and how testers are notified.
+- [ ] At most 10,000 external testers per app;
+  [each build lasts at most 90 days](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/).
+  Name who renews them. Closing the link on a problem does not stop existing
+  installs; end the build early if needed. Beta approval is not an App Store
+  release.

@@ -1,6 +1,7 @@
 # filex for Android and iOS: plan
 
-*Written 2026-12-09; the owner's decisions taken the same day (§11). Dates
+*Written 2026-12-09; the owner's decisions taken the same day, the beta's on
+2026-12-16 (§11). Dates
 are Istanbul time (TSİ, UTC+3). Facts about stores and prices carry a source
 number; the list is at the bottom. What could not be verified says so.*
 
@@ -272,32 +273,48 @@ Two tracks. The **build track** needs no store account and has dates. The
 **distribution track** waits for the store accounts, which wait for the
 company's D-U-N-S number; that has no date we control, so the distribution
 dates count from the day each account is ready. Android goes first; iOS
-starts when the Android beta goes out and this repository becomes public
-(§7). Android 1.0 does not wait for iOS.
+starts after the Android open beta, once this repository is public (§7).
+Android 1.0 does not wait for iOS.
 
 No builds or emulator runs on the build machine on 12-14 December; phase 1
 starts on 2026-12-15.
+
+**Decided 2026-12-16: an early beta with phase 1's content**, so that the
+store work can start the day the D-U-N-S number arrives:
+
+- about **2026-12-24**: `0.2.0-beta.1`, a release APK signed with the direct
+  key (§5), to testers through a closed link;
+- about **2027-01-13**: the **open beta** on GitHub Releases + Obtainium (§8).
+  This repository is made public that day, after a gitleaks run over its
+  whole history and a scan for internal names both come back clean;
+- phase 2 (camera-roll backup, DocumentsProvider, UnifiedPush) arrives in
+  later betas;
+- the day the D-U-N-S number arrives: Play internal testing and the package's
+  registration in the Android Developer Console, both at once.
 
 ### Build track
 
 | Phase | What | Needs | Target (TSİ) |
 |---|---|---|---|
 | 0. PoC | This repository: shell, sign-in, browse, upload, Android share target, Keystore token, iOS project | - | **2026-12-09, done** |
-| 1. Android release candidate | Release signing (upload key and direct key) with AAB and APK, R8; minimum server version check; sign-in polish (typed code, "signed out", browsers other than Chrome); sign-out revokes the token; biometric lock; downloads and "open in"; icon, name, dark mode, strings; unit tests, lint and an emulator smoke run; a direct-signed APK on a real phone through a filex share link | nothing outside this repository; the filex parts (§3 points 1, 3, 4, 7) land in parallel | 2026-12-15 → **2026-12-30** |
-| 2. Android native features | Camera-roll backup (WorkManager), uploads that continue in the background (user-initiated data transfer jobs), DocumentsProvider, UnifiedPush; the explorer moved to the filex release carrying §3 points 1-4 | filex: §3 points 1-4 and the UnifiedPush half of 6 | 2027-01-04 → **2027-01-29** |
-| 3. Android beta | This repository made public (the owner is asked first) and GitHub Actions turned on; signed release APKs on GitHub Releases (Obtainium); F-Droid metadata and its merge request, with the explorer buildable from source (§8); the review server live (§5); English store listing and screenshots, looked at | the owner's go-ahead to make the repository public | 2027-02-01 → **2027-02-12** |
-| 4. iOS | Compile and fix on GitHub Actions `macos-26`; extension targets added by script (Share, File Provider, Notification Service, PhotoKit upload); `ASWebAuthenticationSession`; Keychain + Face ID; backup; the APNs relay and end-to-end encrypted push | phase 3 (public repository); filex: §3 point 5 and the relay half of 6; the relay service running | 2027-02-15 → **2027-03-26** |
+| 1. Android release candidate | Release signing (upload key and direct key) with AAB and APK, R8; minimum server version check; sign-in polish (typed code, "signed out", browsers other than Chrome); sign-out revokes the token; biometric lock; downloads and "open in"; icon, name, dark mode, strings; unit tests, lint and an emulator smoke run; a direct-signed APK on a real phone through a filex share link | nothing outside this repository; the filex parts (§3 points 1, 3, 4, 7) land in parallel | 2026-12-15 → **2026-12-30**; the closed-link beta `0.2.0-beta.1` about **2026-12-24** |
+| Open beta | Phase 1's content as signed APKs on GitHub Releases (Obtainium); this repository made public after a gitleaks run and an internal-name scan, GitHub Actions turned on | phase 1; both scans clean | about **2027-01-13** |
+| 2. Android native features | Camera-roll backup (WorkManager), uploads that continue in the background (user-initiated data transfer jobs), DocumentsProvider, UnifiedPush; the explorer moved to the filex release carrying §3 points 1-4; each piece ships in the next beta when it is ready | filex: §3 points 1-4 and the UnifiedPush half of 6 | 2027-01-04 → **2027-01-29** |
+| 3. Android 1.0 preparation | F-Droid metadata and its merge request, with the explorer buildable from source (§8); the review server live (§5); English store listing and screenshots, looked at; the privacy policy page on docs.filex.sh | the open beta | 2027-02-01 → **2027-02-12** |
+| 4. iOS | Compile and fix on GitHub Actions `macos-26`; extension targets added by script (Share, File Provider, Notification Service, PhotoKit upload); `ASWebAuthenticationSession`; Keychain + Face ID; backup; the APNs relay and end-to-end encrypted push | the open beta (public repository); filex: §3 point 5 and the relay half of 6; the relay service running | 2027-02-15 → **2027-03-26** |
 
 ### Distribution track
 
+**D** = the day the D-U-N-S number arrives;
 **P** = the day the Google Play Console organization account is verified;
 **A** = the day the Apple Developer organization membership is active. Both
 wait for the D-U-N-S number (§12).
 
 | Step | When | Needs |
 |---|---|---|
+| Android Developer Console: `sh.brf.filex` registered with the direct key's certificate (§8) | D | the organization's verification there |
 | Play internal testing | P + 2 working days (the signed AAB exists from phase 1) | the app `sh.brf.filex` created in Play Console; the Play service account for uploads |
-| Play closed testing | P + 5 working days, not before phase 3 | Data safety "No data collected", the photo and video permission declaration, content rating, target audience, app access (review server) |
+| Play closed testing | P + 5 working days | Data safety "No data collected", the photo and video permission declaration, content rating, target audience, app access (review server) |
 | **Android 1.0**: Play production (staged), GitHub Releases, F-Droid | the later of P + 15 working days and two weeks of beta with no open crash | phase 3; F-Droid's own review time; Android developer verification registration (§8) |
 | TestFlight internal | A + 2 working days, not before phase 4 compiles in CI | App Store Connect API key |
 | TestFlight external | A + 5 working days, after phase 4 | Beta App Review |
@@ -320,22 +337,33 @@ accounts created after 2023-11-13 [S3][S1].
    here.
 2. **Closed testing**: e-mail lists of up to 2,000 testers each or a Google
    Group; for the first wider test.
-3. **Open testing** is skipped.
+3. **Open testing** is not used: the open beta runs on GitHub Releases +
+   Obtainium (§4, §8; decided 2026-12-16).
 4. **Production**, as a staged rollout (§10).
 
 Until the account exists, real phones get a release APK signed with the
-direct key (§8) through a filex share link.
+direct key through a closed link, then from GitHub Releases (§4).
 
 **Target API.** Since 2026-08-31 new apps and updates must target Android 16
 (API 36) [S5]. Capacitor 9 targets API 37: already above.
 
-**Signing.** Play App Signing: Google holds the app signing key, we sign
-uploads with an **upload key** [S6]. The upload key is generated once on the
-build machine and goes straight into the project's vault as a machine-only
-secret, with a second copy kept offline; release builds sign with it there.
-A lost upload key can be reset from Play Console ("Request upload key reset",
-admin only) [S6]. The release keystore is never in this repository
-(`.gitignore` already refuses `*.jks`, `*.keystore`, `keystore.properties`).
+**Signing (decided 2026-12-16).** **One app signing key for every channel**:
+the **direct key** (RSA 4096, alias `filex`, certificate subject `O=BRF Tech`,
+valid 30 years). It is generated once on the build machine and goes straight
+into the project's vault, where the build machine and agents can read it;
+the owner keeps a second copy offline. It signs the APKs outside Play from
+the first closed-link beta on (§8). When the Play account exists, Play App
+Signing gets **a copy of this key** ("Use a different key", the encrypted
+export Play Console asks for) instead of a key Google generates, and Play
+gets its own **upload key**, generated and stored the same way, which signs
+only what is uploaded to Play [S6]. Copies from Play, GitHub Releases and,
+when its build is reproducible, F-Droid are then the same app with the same
+signature: a person can switch channel without reinstalling. A lost upload
+key can be reset from Play Console ("Request upload key reset", admin only)
+[S6]; the direct key cannot be replaced without every installation
+reinstalling, hence the offline copy. No keystore is ever in this
+repository (`.gitignore` refuses `*.jks`, `*.keystore`, `*.p12`,
+`keystore.properties`).
 
 **Data safety form** (required even when nothing is collected [S7]).
 **Decided: "No data collected"**, which the privacy rule (§3) makes true.
@@ -431,8 +459,7 @@ self-classification reports for mass-market items were dropped in 2021 [S35]
 legal reading to confirm). **Decided:** `ITSAppUsesNonExemptEncryption =
 true` with the documentation uploaded, the French declaration filed, and the
 France storefront off until it is approved; then it opens, without waiting
-for an app update. The PoC's `Info.plist` deliberately does not set the key
-yet.
+for an app update. `ios/App/App/Info.plist` sets the key to `true`.
 
 **Toolchain.** Since 2026-04-28 uploads need Xcode 26 / the iOS 26 SDK; from
 April 2027 the iOS 27 SDK [S36][S37]. Capacitor 9 already builds with Xcode 27.
@@ -450,8 +477,8 @@ Package Manager) generates the Xcode project on Linux; the Swift code is
 written; nothing is compiled, signed, run in a simulator or uploaded.
 
 **Decided (2026-12-09): no Mac of our own and no rented Mac.** iOS work starts
-with phase 4, when the Android beta goes out and this repository becomes
-public, and runs on GitHub Actions `macos-26` runners, free for public
+with phase 4, after the Android open beta has made this repository public,
+and runs on GitHub Actions `macos-26` runners, free for public
 repositories [S41][S43]:
 
 - Extension targets (Share, File Provider, Notification Service, PhotoKit
@@ -486,15 +513,22 @@ The options that were compared:
 The 2026-09-12 decision: phones without Google Play get the app too. One APK
 without Firebase serves every channel. **Decided 2026-12-09: GitHub Releases
 for Obtainium and F-Droid, both in 1.0, and the package registered under
-Android developer verification.**
+Android developer verification.** **Decided 2026-12-16: GitHub Releases +
+Obtainium is the open beta's channel (about 2027-01-13); Huawei AppGallery is
+optional; F-Droid follows in phase 3.**
 
 - **GitHub Releases + Obtainium.** No inclusion process: people add the
   releases URL to Obtainium, which polls it [S58]. It needs the repository
-  public, so it starts with the beta (phase 3). The APK is signed with one
-  key every time: the **direct key**, separate from the Play upload key,
-  generated on the build machine and kept in the vault as a machine-only
-  secret. The same key signs the test APKs for real phones before the beta,
-  so testers can update in place.
+  public, so it starts with the open beta, the day the repository is made
+  public after a gitleaks run and an internal-name scan. The APK is signed
+  with one key every time: the **direct key** (§5), the same key Play App
+  Signing will hold. It signs the closed-link beta APKs too, so testers
+  update in place from the first beta to 1.0. Its certificate fingerprint is
+  in [store/README.md](store/README.md#signing-certificate), for people who
+  verify the APK or pin it in Obtainium.
+- **Huawei AppGallery**: optional, for Huawei phones without Google Play; it
+  takes the same APK. Not looked at in detail yet (developer account,
+  review); it does not hold up any other channel.
 - **F-Droid**: builds from source with a fully free toolchain, no Firebase or
   Google Play Services [S55]; the app has none (the PoC already removed the
   template's `google-services` plugin), and Capacitor's Android code is Java
@@ -529,7 +563,7 @@ Android developer verification.**
 - **IzzyOnDroid**: takes APKs from upstream releases, about 30 MB per APK, no
   trackers [S56]. ⚠ **Its policy rejects apps "fully or in part created by
   generative AI tools"** and asks the code to be free of it [S56]; this app's
-  code is written with an AI agent. Not applicable unless that changes.
+  code is written with an AI agent. Not a channel unless that changes.
 - **Accrescent**: developer-signed split APKs, follows Play's target SDK
   rules, manual review for camera or storage permissions; onboarding appears
   to be by allowlist (unverified) [S57]. Not planned.
@@ -549,14 +583,31 @@ Android developer verification.**
   shows, not every week. filex's release step "every release updates every
   packaged deployment target" gains one line: the mobile bump is
   *considered*, and done when the change is visible on a phone.
-- **Android `versionCode`** = a monotonic number derived from the app version
-  (e.g. `1.4.2` → `10402`, plus a build counter if needed); iOS
-  `CFBundleVersion` the same number.
-- **Minimum server version**: the app reads `release` from
-  `/api/files/capabilities` and says so plainly below its floor. The floor
-  moves only with filex's compatibility window
-  (`backend/internal/compat/windows.json`: 6 minors or 12 months, whichever
-  is longer), so a store app keeps working with servers that update slowly.
+- **The version lives in `package.json`** and nowhere else: Android's
+  `versionName` is that string, and `versionCode` is computed from it by
+  `android/app/build.gradle`:
+  `((major × 100 + minor) × 100 + patch) × 1000 + stage`, where `stage` is
+  `100 + N` for `-alpha.N`, `200 + N` for `-beta.N`, `300 + N` for `-rc.N`
+  and `999` for the release. `0.2.0-beta.1` → `200201`, `0.2.0` → `200999`,
+  `1.4.2` → `10402999`. Every later version gets a higher code; minor and
+  patch stay below 100, `N` from 1 to 99, and any other form fails the
+  build. `VersionTest` checks the built app against the rule. iOS
+  `CFBundleVersion` will take the same number.
+- **A release** is one commit that changes `package.json`'s version (and the
+  two copies `npm install` writes into `package-lock.json`); its tag is
+  `v<version>`.
+- **Minimum server version: filex 0.54.0** (`src/server-version.ts`). Before
+  pairing, and before a saved account opens, the app reads `release` from
+  `/api/files/capabilities` (public, no credentials sent) and says plainly
+  when the server is older, or does not say its release at all. A saved
+  account whose server cannot be reached still opens its offline files;
+  servers built from source (`0.1.0-dev`) are not refused. Features still
+  follow capabilities, never the version (§10). 0.54.0 is the first filex
+  whose capabilities carry `release`, and it sits inside filex's
+  compatibility window (`backend/internal/compat/windows.json`: 6 minors or
+  12 months, whichever is longer), so a store app keeps working with servers
+  that update slowly. The floor moves only with that window. How the bundled
+  explorer behaves with servers older than 0.66.0 is not measured yet.
 - **Gates** for an app release: typecheck + build, Android lint and unit
   tests, an emulator smoke run (sign in, list, upload, share) on our Linux
   build machine under its heavy-work lock, the iOS build on macOS CI, and
@@ -587,12 +638,12 @@ Android developer verification.**
 
 ## 11. Decisions
 
-All taken by the owner on 2026-12-09.
+1-13 taken by the owner on 2026-12-09, 14-17 on 2026-12-16.
 
 1. **Framework**: Capacitor 9.
 2. **App id**: `sh.brf.filex` (Android package and iOS bundle id; permanent
    once a store has it). The desktop is `sh.brf.filex.desktop`.
-3. **Publisher**: BRF TEKNOLOJİ LİMİTED ŞİRKETİ, enrolled as an
+3. **Publisher**: BRF Tech (BRF TEKNOLOJİ LİMİTED ŞİRKETİ), enrolled as an
    **organization** at both stores; the stores show the company as the
    seller. The D-U-N-S number is being arranged by the owner, with no date
    assumed (§4).
@@ -613,8 +664,20 @@ All taken by the owner on 2026-12-09.
 12. **Outside Play**: GitHub Releases for Obtainium and F-Droid, both in 1.0;
     the package registered under Android developer verification.
 13. **Repository**: `BRF-Tech/filex-mobile` on GitHub, **private** for now
-    (GitHub Actions off), with a private GitLab twin; made public when the
-    Android beta goes out, after asking the owner again. MIT.
+    (GitHub Actions off), with a private GitLab twin; made public on the
+    open beta day (decision 15). MIT.
+14. **Beta scope and dates**: an early beta with phase 1's content: a
+    closed-link APK about 2026-12-24, the open beta about 2027-01-13; phase 2
+    arrives in later betas. The day the D-U-N-S number arrives, Play internal
+    testing and the Android Developer Console registration start (§4).
+15. **Open beta channel**: GitHub Releases + Obtainium; the repository is
+    made public that day, after a gitleaks run and an internal-name scan come
+    back clean. Huawei AppGallery optional; F-Droid in phase 3 (§8).
+16. **Signing**: one direct key (RSA 4096) for every channel; Play App
+    Signing gets a copy of it and Play a separate upload key, so nobody
+    reinstalls when switching channel (§5).
+17. **Publisher name and privacy policy**: BRF Tech; the privacy policy is a
+    mobile page under docs.filex.sh.
 
 ## 12. Human steps
 
@@ -648,24 +711,29 @@ None of these can be done by an agent.
 3. Enroll in the **Apple Developer Program as an organization** (US$99/year);
    accept the agreements; create the app record and an **App Store Connect API
    key** (`.p8`) for CI, handed to the vault.
-4. Install the direct-signed test APK on an Android phone from the share link
-   and go through the phase 1 checklist (phase 1).
-5. Say yes (or not yet) to making the repository public when the Android beta
-   is ready (phase 3); only then does GitHub Actions go on for it.
-6. Provide the store listing: privacy policy (it states the privacy rule) and
-   support URLs, icon approval, descriptions (English first), screenshots
-   looked at before upload.
-7. Fill in the Play forms: Data safety ("No data collected"), photo and video
+4. Install the direct-signed beta APK on an Android phone from the closed
+   link and go through the phase 1 checklist (about 2026-12-24).
+5. Take the offline copy of the direct key from the vault and keep it off
+   any connected machine (§5).
+6. On the open beta day (about 2027-01-13), once the gitleaks run and the
+   internal-name scan are clean, make the repository public; GitHub Actions
+   goes on for it then.
+7. Provide the store listing: the privacy policy page under docs.filex.sh
+   (it states the privacy rule) and support URLs, icon approval,
+   descriptions (English first), screenshots looked at before upload.
+8. Fill in the Play forms: Data safety ("No data collected"), photo and video
    permissions declaration, content rating, target audience, app access
    (review server); Apple: privacy labels ("Data Not Collected"), age rating,
    export compliance.
-8. File the French encryption declaration; it does not need the Apple
+9. File the French encryption declaration; it does not need the Apple
    account and can go in early.
-9. Register `sh.brf.filex` under Android developer verification in the
-   Android Developer Console (§8).
+10. Register `sh.brf.filex` under Android developer verification in the
+    Android Developer Console with the direct key's certificate, the day the
+    D-U-N-S number arrives (§4, §8).
 
-The signing keys (Play upload key, direct key) are not human steps: the build
-machine generates them and writes them straight into the vault.
+Generating the signing keys (direct key, Play upload key) is not a human
+step: the build machine generates them and writes them straight into the
+vault. Only the offline copy (step 5) is.
 
 ## 13. Costs
 
