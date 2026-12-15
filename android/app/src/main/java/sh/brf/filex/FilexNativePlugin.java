@@ -1,6 +1,12 @@
 package sh.brf.filex;
 
 import android.content.ClipData;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
+import android.webkit.MimeTypeMap;
+import androidx.core.content.FileProvider;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -62,9 +68,15 @@ public class FilexNativePlugin extends Plugin {
     private final Object lock = new Object();
     private final JSArray pendingFiles = new JSArray();
     private int pendingSkipped = 0;
+    private OfflineFiles offline;
+    private final ExecutorService downloads = Executors.newSingleThreadExecutor();
+    private volatile CancellationSignal prompt;
+    private volatile String server;
+    private long operation;
 
     @Override
     public void load() {
+        offline = new OfflineFiles(getContext().getFilesDir(), getContext().getCacheDir());
         handleShare(getActivity().getIntent());
     }
 
@@ -93,6 +105,10 @@ public class FilexNativePlugin extends Plugin {
             int skipped = 0;
             for (Uri uri : uris) {
                 try {
+                    if (!"content".equals(uri.getScheme()) || (getContext().getPackageName() + ".fileprovider").equals(uri.getAuthority())) {
+                        skipped++;
+                        continue;
+                    }
                     files.put(copyToCache(cr, uri, fallbackType));
                 } catch (Exception e) {
                     skipped++;
@@ -212,16 +228,18 @@ public class FilexNativePlugin extends Plugin {
 
     // ---------------------------------------------------------------- token
 
-    private SecretKey key() throws Exception {
+    private SecretKey key(boolean biometric) throws Exception {
+        String alias = biometric ? KEY_ALIAS + ".biometric" : KEY_ALIAS;
         KeyStore ks = KeyStore.getInstance(KEYSTORE);
         ks.load(null);
-        if (ks.containsAlias(KEY_ALIAS)) {
-            return ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey();
+        if (ks.containsAlias(alias)) {
+            return ((KeyStore.SecretKeyEntry) ks.getEntry(alias, null)).getSecretKey();
         }
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
-        kg.init(new KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        kg.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(biometric)
             .setKeySize(256)
             .build());
         return kg.generateKey();
@@ -236,58 +254,217 @@ public class FilexNativePlugin extends Plugin {
         return "t." + Base64.encodeToString(d, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
     }
 
-    @PluginMethod
-    public void saveToken(PluginCall call) {
-        String account = call.getString("account");
-        String token = call.getString("token");
-        if (account == null || token == null) {
-            call.reject("account and token required");
+    private interface Verified { void complete(Cipher cipher) throws Exception; }
+
+    private synchronized long invalidate() {
+        if (prompt != null) prompt.cancel();
+        prompt = null;
+        return ++operation;
+    }
+
+    private void verify(PluginCall call, Cipher cipher, long op, Verified success) {
+        if (Build.VERSION.SDK_INT < 28) {
+            call.reject("biometric unavailable");
             return;
         }
-        try {
-            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.ENCRYPT_MODE, key());
-            byte[] ct = c.doFinal(token.getBytes(StandardCharsets.UTF_8));
-            String v = Base64.encodeToString(c.getIV(), Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP);
-            if (!prefs().edit().putString(prefKey(account), v).commit()) throw new IllegalStateException("not written");
-            call.resolve();
-        } catch (Exception e) {
-            call.reject("keystore unavailable", e);
-        }
+        CancellationSignal signal = new CancellationSignal();
+        prompt = signal;
+        getActivity().runOnUiThread(() -> {
+            if (signal.isCanceled()) { call.reject("cancelled"); return; }
+            try {
+                BiometricPrompt dialog = new BiometricPrompt.Builder(getActivity())
+                    .setTitle(getContext().getString(R.string.unlock))
+                    .setDescription(call.getString("reason", getContext().getString(R.string.unlock_detail)))
+                    .setNegativeButton(getContext().getString(android.R.string.cancel), getContext().getMainExecutor(),
+                        (d, which) -> call.reject("cancelled"))
+                    .build();
+                BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationError(int code, CharSequence message) {
+                        call.reject("biometric unavailable or cancelled");
+                    }
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        synchronized (FilexNativePlugin.this) {
+                            if (operation != op) { call.reject("cancelled"); return; }
+                            prompt = null;
+                            try { success.complete(cipher == null ? null : result.getCryptoObject().getCipher()); }
+                            catch (Exception e) { call.reject("keystore unavailable"); }
+                        }
+                    }
+                };
+                if (cipher == null) dialog.authenticate(signal, getContext().getMainExecutor(), callback);
+                else dialog.authenticate(new BiometricPrompt.CryptoObject(cipher), signal, getContext().getMainExecutor(), callback);
+            } catch (Exception e) { call.reject("biometric unavailable"); }
+        });
     }
 
     @PluginMethod
-    public void loadToken(PluginCall call) {
+    public synchronized void authenticate(PluginCall call) {
+        verify(call, null, invalidate(), ignored -> {
+            JSObject result = new JSObject();
+            result.put("verified", true);
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public synchronized void saveToken(PluginCall call) {
+        String account = call.getString("account");
+        String token = call.getString("token");
+        String base = call.getString("serverUrl");
+        boolean biometric = call.getBoolean("biometric", false);
+        if (account == null || token == null || base == null) { call.reject("missing account"); return; }
+        long op = invalidate();
+        offline.activate(null);
+        try {
+            OfflineFiles.endpoint(base, "");
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, key(biometric));
+            Verified store = authorized -> {
+                authorized.updateAAD((account + "\n" + base).getBytes(StandardCharsets.UTF_8));
+                byte[] ct = authorized.doFinal(token.getBytes(StandardCharsets.UTF_8));
+                String value = (biometric ? "bio:" : "v2:") + Base64.encodeToString(authorized.getIV(), Base64.NO_WRAP)
+                    + ":" + Base64.encodeToString(ct, Base64.NO_WRAP);
+                String id = prefKey(account);
+                if (!prefs().edit().putString(id, value).putString(id + ".url", base).commit()) throw new IllegalStateException();
+                server = base;
+                offline.activate(account);
+                call.resolve();
+            };
+            if (biometric) verify(call, c, op, store);
+            else store.complete(c);
+        } catch (Exception e) { call.reject("keystore unavailable"); }
+    }
+
+    @PluginMethod
+    public synchronized void loadToken(PluginCall call) {
         String account = call.getString("account");
         JSObject ret = new JSObject();
+        long op = invalidate();
+        offline.activate(null);
         try {
-            String v = account == null ? null : prefs().getString(prefKey(account), null);
-            if (v == null) {
+            String id = prefKey(account);
+            String value = prefs().getString(id, null);
+            if (value == null) {
                 ret.put("token", JSObject.NULL);
                 call.resolve(ret);
                 return;
             }
-            String[] parts = v.split(":", 2);
+            String base = prefs().getString(id + ".url", null);
+            String[] parts = value.split(":");
+            boolean biometric = parts[0].equals("bio");
+            int start = parts.length == 2 ? 0 : 1; // existing PoC ciphertext
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
-            ret.put("token", new String(c.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
-            call.resolve(ret);
-        } catch (Exception e) {
-            // A key that no longer opens the stored value (restored from
-            // another device, keystore reset) means: sign in again.
-            ret.put("token", JSObject.NULL);
-            call.resolve(ret);
-        }
+            c.init(Cipher.DECRYPT_MODE, key(biometric), new GCMParameterSpec(128, Base64.decode(parts[start], Base64.NO_WRAP)));
+            Verified read = authorized -> {
+                if (start == 1) authorized.updateAAD((account + "\n" + base).getBytes(StandardCharsets.UTF_8));
+                ret.put("token", new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
+                server = base;
+                offline.activate(account);
+                call.resolve(ret);
+            };
+            if (biometric) verify(call, c, op, read);
+            else read.complete(c);
+        } catch (Exception e) { call.reject("keystore unavailable"); }
     }
 
     @PluginMethod
-    public void deleteToken(PluginCall call) {
-        String account = call.getString("account");
+    public synchronized void deleteToken(PluginCall call) {
         try {
-            if (account != null) prefs().edit().remove(prefKey(account)).commit();
+            invalidate();
+            String account = call.getString("account");
+            String id = prefKey(account);
+            boolean deleted = prefs().edit().remove(id).remove(id + ".url").commit();
+            offline.forget(account);
+            if (!deleted) throw new IllegalStateException();
             call.resolve();
-        } catch (Exception e) {
-            call.reject("delete failed", e);
-        }
+        } catch (Exception e) { call.reject("delete failed"); }
+    }
+
+    @PluginMethod
+    public synchronized void download(PluginCall call) {
+        String base = call.getString("serverUrl");
+        if (base == null || !base.equals(server)) { call.reject("server mismatch"); return; }
+        String account = call.getString("account");
+        long session;
+        try { session = offline.session(account); }
+        catch (Exception e) { call.reject("locked"); return; }
+        downloads.execute(() -> {
+            try {
+                OfflineFiles.Item item = offline.download(session, account, base, call.getString("token"),
+                    call.getString("path"), call.getString("name"), call.getBoolean("pin", false));
+                JSObject result = new JSObject();
+                result.put("fileId", item.fileId());
+                call.resolve(result);
+            } catch (Exception e) { call.reject("download failed"); }
+        });
+    }
+
+    @PluginMethod
+    public void listPins(PluginCall call) {
+        try {
+            JSArray files = new JSArray();
+            for (OfflineFiles.Item item : offline.list(call.getString("account"))) {
+                JSObject entry = new JSObject();
+                entry.put("fileId", item.fileId());
+                entry.put("path", item.path());
+                entry.put("name", item.file().getName());
+                entry.put("size", item.file().length());
+                files.put(entry);
+            }
+            JSObject result = new JSObject();
+            result.put("files", files);
+            call.resolve(result);
+        } catch (Exception e) { call.reject("pins unavailable"); }
+    }
+
+    @PluginMethod
+    public void removePin(PluginCall call) {
+        try {
+            offline.remove(call.getString("account"), call.getString("fileId"));
+            call.resolve();
+        } catch (Exception e) { call.reject("remove failed"); }
+    }
+
+    @PluginMethod
+    public void openFile(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            JSObject result = new JSObject();
+            try {
+                File file = offline.resolve(call.getString("fileId"));
+                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+                String name = file.getName();
+                String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
+                String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, type == null ? "application/octet-stream" : type)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                getActivity().startActivity(Intent.createChooser(view, null));
+                result.put("shown", true);
+            } catch (Exception e) { result.put("shown", false); }
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void openExplorer(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (live != null) { call.reject("busy"); return; }
+            live = new LiveSite(getActivity(), shown -> {
+                live = null;
+                JSObject result = new JSObject();
+                result.put("shown", shown);
+                call.resolve(result);
+            });
+            live.open(call.getString("serverUrl"));
+        });
+    }
+
+    private LiveSite live;
+
+    @Override protected void handleOnDestroy() {
+        if (live != null) live.dispose();
+        invalidate();
+        offline.activate(null);
+        downloads.shutdownNow();
+        super.handleOnDestroy();
     }
 }

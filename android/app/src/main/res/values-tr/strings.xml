@@ -1,4 +1,10 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="share_label">filex\'e yükle</string>
+    <string name="unlock">filex kilidini aç</string>
+    <string name="unlock_detail">Bu hesabı kullanmak için kimliğinizi doğrulayın.</string>
+    <string name="live_refresh">Yenile</string>
+    <string name="live_close">Kapat</string>
+    <string name="live_confirm">Sayfadan çıkılsın mı? Aktarımlar durabilir.</string>
+    <string name="live_error">Sunucu sayfası açılamadı. Yedek gezgini kullanmak için kapat.</string>
 </resources>

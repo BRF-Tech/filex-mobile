@@ -5,4 +5,10 @@
     <string name="package_name">sh.brf.filex</string>
     <string name="custom_url_scheme">sh.brf.filex</string>
     <string name="share_label">Upload to filex</string>
+    <string name="unlock">Unlock filex</string>
+    <string name="unlock_detail">Verify your identity to use this account.</string>
+    <string name="live_refresh">Refresh</string>
+    <string name="live_close">Close</string>
+    <string name="live_confirm">Leave this page? Active transfers may stop.</string>
+    <string name="live_error">Server page unavailable. Close to use the backup explorer.</string>
 </resources>
