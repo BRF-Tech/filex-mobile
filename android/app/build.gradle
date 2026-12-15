@@ -7,6 +7,19 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Separate invocations for the direct APK and the Play upload bundle.
+// A default checkout produces unsigned releases, never debug-signed ones.
+def channel = providers.gradleProperty('filexSigning').orNull
+if (channel != null && !(channel in ['direct', 'upload'])) {
+    throw new GradleException('filexSigning must be direct or upload')
+}
+def signingValue = { suffix ->
+    def key = "FILEX_${channel.toUpperCase(Locale.ROOT)}_${suffix}"
+    def value = providers.environmentVariable(key).orNull
+    if (!value) throw new GradleException("Missing $key")
+    value
+}
+
 android {
     namespace = "sh.brf.filex"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -23,8 +36,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (channel != null) {
+            create('distribution') {
+                storeFile = file(signingValue('KEYSTORE_FILE'))
+                storePassword = signingValue('KEYSTORE_PASSWORD')
+                keyAlias = signingValue('KEY_ALIAS')
+                keyPassword = signingValue('KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (channel != null) signingConfig = signingConfigs.getByName('distribution')
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -36,6 +60,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.webkit:webkit:${rootProject.ext.androidxWebkitVersion}"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

@@ -19,3 +19,9 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Local Capacitor entry points are called by their JavaScript names.
+-keep class sh.brf.filex.FilexNativePlugin {
+    public <init>();
+    @com.getcapacitor.PluginMethod public *;
+}
