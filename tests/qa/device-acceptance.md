@@ -13,6 +13,7 @@ For each row record `ID | device/build | actual | PASS/FAIL/BLOCKED | evidence/i
 - L1: Open the prefixed HTTPS fixture with an existing saved account. Verify no biometric unlock, no app identity on the initial site request and no Capacitor handlers. Sign in directly, close and reopen: fresh web storage, saved app account unchanged.
 - L2: Start a large transfer on release A. Deploy B, background/resume, send a device share and cancel close/refresh. Verify no forced reload, transfer completes once, bytes match. Reopen and verify B without an app update. Check rollback similarly. Share stays in the backup flow.
 - L3: Try missing SPA, blocked CORS, timeout, unsupported Android multi-profile and an external redirect. Verify no bridge navigation or automatic pairing. Confirm a usable exit and manual backup. Test cancel/accept close, OS back and refresh.
+- L4 (Android): With the live site open, kill its renderer: on a rooted test device or emulator, `adb shell ps -A` shows it as the app's `sandboxed_process` entry; `adb shell kill <pid>` as root. Verify the app stays up, the site closes, Connect shows the "stopped unexpectedly" message with Backup explorer expanded, and a second visit opens normally. Repeat with the renderer killed while the site is still loading.
 
 ## Shared paths (both platforms, select Backup explorer for pairing)
 

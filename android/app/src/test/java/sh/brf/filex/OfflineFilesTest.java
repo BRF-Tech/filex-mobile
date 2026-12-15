@@ -1,8 +1,10 @@
 package sh.brf.filex;
 
-import com.sun.net.httpserver.HttpServer;
 import java.io.*;
-import java.net.InetSocketAddress;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.*;
@@ -12,32 +14,74 @@ import static org.junit.Assert.*;
 public class OfflineFilesTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
     private final AtomicInteger hits = new AtomicInteger();
-    private HttpServer server;
+    private Server server;
     private String base;
     private OfflineFiles files;
     private File home, cache;
     private volatile int status = 200;
     private volatile String request, authorization;
 
+    /**
+     * One route over a loopback socket, one request per connection. The JDK's
+     * com.sun.net.httpserver is not on the Android unit-test classpath (test
+     * sources compile against android.jar), so the test speaks HTTP/1.1 itself.
+     */
+    private final class Server implements Closeable {
+        private final ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+
+        Server() throws IOException {
+            Thread thread = new Thread(this::serve, "offline-files-test-server");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        int port() { return socket.getLocalPort(); }
+
+        private void serve() {
+            while (!socket.isClosed()) {
+                try (Socket client = socket.accept()) {
+                    client.setSoTimeout(5000);
+                    BufferedReader in = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.ISO_8859_1));
+                    String line = in.readLine();
+                    if (line == null) continue;
+                    String auth = null;
+                    for (String header = in.readLine(); header != null && !header.isEmpty(); header = in.readLine()) {
+                        int colon = header.indexOf(':');
+                        if (colon > 0 && header.substring(0, colon).trim().equalsIgnoreCase("Authorization")) {
+                            auth = header.substring(colon + 1).trim();
+                        }
+                    }
+                    String[] parts = line.split(" ");
+                    request = parts.length > 1 ? parts[1] : "";
+                    authorization = auth;
+                    hits.incrementAndGet();
+                    int code = status;
+                    StringBuilder head = new StringBuilder("HTTP/1.1 ").append(code).append(" Test\r\n");
+                    if (code == 302) head.append("Location: ").append(base).append("/other\r\n");
+                    head.append("Content-Length: 3\r\nConnection: close\r\n\r\n");
+                    OutputStream out = client.getOutputStream();
+                    out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
+                    out.write(new byte[]{1, 2, 3});
+                    out.flush();
+                } catch (IOException closed) {
+                    // The test closed the listening socket, or a client went away.
+                }
+            }
+        }
+
+        @Override public void close() throws IOException { socket.close(); }
+    }
+
     @Before public void setup() throws Exception {
         home = tmp.newFolder("home");
         cache = tmp.newFolder("cache");
         files = new OfflineFiles(home, cache);
         files.activate("a");
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        base = "http://127.0.0.1:" + server.getAddress().getPort() + "/filex";
-        server.createContext("/", exchange -> {
-            hits.incrementAndGet();
-            request = exchange.getRequestURI().toASCIIString();
-            authorization = exchange.getRequestHeaders().getFirst("Authorization");
-            if (status == 302) exchange.getResponseHeaders().set("Location", base + "/other");
-            exchange.sendResponseHeaders(status, 3);
-            try (OutputStream out = exchange.getResponseBody()) { out.write(new byte[]{1,2,3}); }
-        });
-        server.start();
+        server = new Server();
+        base = "http://127.0.0.1:" + server.port() + "/filex";
     }
 
-    @After public void close() { server.stop(0); }
+    @After public void close() throws IOException { server.close(); }
     private OfflineFiles.Item download(boolean pin) throws Exception {
         return files.download(files.session("a"), "a", base, "test", "Files://a & b", "a & b", pin);
     }

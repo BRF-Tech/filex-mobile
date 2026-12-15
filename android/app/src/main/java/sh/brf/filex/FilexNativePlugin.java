@@ -3,7 +3,11 @@ package sh.brf.filex;
 import android.content.ClipData;
 import android.hardware.biometrics.BiometricPrompt;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.webkit.MimeTypeMap;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
 import androidx.core.content.FileProvider;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -24,6 +28,7 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
@@ -77,6 +82,7 @@ public class FilexNativePlugin extends Plugin {
     @Override
     public void load() {
         offline = new OfflineFiles(getContext().getFilesDir(), getContext().getCacheDir());
+        getBridge().addWebViewListener(new RendererWatch(this::rendererGone));
         handleShare(getActivity().getIntent());
     }
 
@@ -448,17 +454,64 @@ public class FilexNativePlugin extends Plugin {
     public void openExplorer(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (live != null) { call.reject("busy"); return; }
-            live = new LiveSite(getActivity(), shown -> {
+            live = new LiveSite(getActivity(), (shown, stopped) -> {
                 live = null;
-                JSObject result = new JSObject();
-                result.put("shown", shown);
-                call.resolve(result);
+                if (stopped) liveStopped = true;
+                // Answered on the next turn of the main loop: when the renderer
+                // the bridge shares is gone too, rendererGone() has run by then
+                // and the page that asked no longer exists.
+                main.post(() -> {
+                    if (bridgeGone) return;
+                    liveStopped = false;
+                    JSObject result = new JSObject();
+                    result.put("shown", shown);
+                    result.put("stopped", stopped);
+                    call.resolve(result);
+                });
             });
             live.open(call.getString("serverUrl"));
         });
     }
 
+    /** Read once by the page after a restart: the live site's renderer stopped while it was open. */
+    @PluginMethod
+    public void takeLiveNotice(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("stopped", liveStopped);
+        liveStopped = false;
+        call.resolve(result);
+    }
+
     private LiveSite live;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile boolean bridgeGone;
+    /** Outlives the activity, so the next page can tell the person why it started over. */
+    private static volatile boolean liveStopped;
+
+    /**
+     * Every WebView of the app shares one renderer process: when it crashes
+     * or the system kills it for memory, the bridge's WebView is lost with
+     * the live site's, and an unhandled loss kills the whole app. The bridge
+     * cannot be reused, so the activity is recreated with a new one; the page
+     * starts again at Connect.
+     */
+    static final class RendererWatch extends WebViewListener {
+        private final Runnable recover;
+
+        RendererWatch(Runnable recover) { this.recover = recover; }
+
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            recover.run();
+            return true;
+        }
+    }
+
+    private void rendererGone() {
+        if (bridgeGone) return;
+        bridgeGone = true;
+        if (live != null) live.renderGone();
+        getActivity().recreate();
+    }
 
     @Override protected void handleOnDestroy() {
         if (live != null) live.dispose();

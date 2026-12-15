@@ -43,6 +43,12 @@ const en = {
   fileFailed: 'The file operation could not be completed.',
   expired: 'This code has expired. Open the browser again.',
   loading: 'Connecting…',
+  liveStopped: 'The server interface stopped unexpectedly and was closed. You can use the backup explorer below.',
+  serverTooOld: (release: string, minimum: string) =>
+    `This server runs filex ${release}. The app needs filex ${minimum} or later: ask the server administrator to update it.`,
+  serverUnknown: (minimum: string) =>
+    `This address did not say which filex it runs: it is older than filex ${minimum} or not a filex server. Check the address.`,
+  serverUnreachable: 'Cannot reach the server. Check the address and the connection.',
 };
 
 type Strings = typeof en;
@@ -88,6 +94,12 @@ const tr: Strings = {
   fileFailed: 'Dosya işlemi tamamlanamadı.',
   expired: 'Kodun süresi doldu. Tarayıcıyı yeniden aç.',
   loading: 'Bağlanıyor…',
+  liveStopped: 'Sunucu arayüzü beklenmedik biçimde durdu ve kapatıldı. Aşağıdaki yedek gezgini kullanabilirsin.',
+  serverTooOld: (release: string, minimum: string) =>
+    `Bu sunucuda filex ${release} çalışıyor. Uygulama en az filex ${minimum} istiyor: sunucu yöneticisinden güncellemesini iste.`,
+  serverUnknown: (minimum: string) =>
+    `Bu adres hangi filex sürümünü çalıştırdığını bildirmedi: filex ${minimum} sürümünden eski ya da bir filex sunucusu değil. Adresi kontrol et.`,
+  serverUnreachable: 'Sunucuya ulaşılamadı. Adresi ve bağlantını kontrol et.',
 };
 
 export const s: Strings = (navigator.language || 'en').toLowerCase().startsWith('tr') ? tr : en;

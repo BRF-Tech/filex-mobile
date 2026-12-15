@@ -221,20 +221,34 @@ test('live first: probe a fresh server shell, pass only its clean drive address,
   await tick();
   assert.deepEqual(calls, [{ serverUrl: `${base}/drive/` }]);
   assert.equal(await Promise.race([result, Promise.resolve('still open')]), 'still open');
-  dismiss({ shown: true });
-  assert.equal(await result, true);
+  dismiss({ shown: true, stopped: false });
+  assert.equal(await result, 'shown');
 });
 
 test('live: incompatible or unavailable surfaces never get app credentials', async () => {
   for (const [body, status, type] of [[shell, 404, 'text/html'], [shell, 200, 'text/plain'],
     ['<html>reverse proxy</html>', 200, 'text/html'], [shell + 'x'.repeat(524288), 200, 'text/html']]) {
     const open = liveProbe(async () => new Response(body, { status, headers: { 'content-type': type } }));
-    assert.equal(await open(base, assert.fail), false);
+    assert.equal(await open(base, assert.fail), 'unavailable');
   }
-  assert.equal(await liveProbe(assert.fail)('http://localhost:5212', assert.fail), false);
+  assert.equal(await liveProbe(assert.fail)('http://localhost:5212', assert.fail), 'unavailable');
   await assert.rejects(liveProbe(assert.fail)('http://qa.example.org', assert.fail));
   const open = liveProbe(async () => new Response(shell, { headers: { 'content-type': 'text/html' } }));
-  assert.equal(await open(base, async () => ({ shown: false })), false);
+  assert.equal(await open(base, async () => ({ shown: false })), 'unavailable');
+});
+
+test('live: a renderer that stopped sends the person to the backup, whether or not the site had shown', async () => {
+  const open = liveProbe(async () => new Response(shell, { headers: { 'content-type': 'text/html' } }));
+  assert.equal(await open(base, async () => ({ shown: false, stopped: true })), 'stopped');
+  assert.equal(await open(base, async () => ({ shown: true, stopped: true })), 'stopped');
+});
+
+test('Android: the live site and the bridge both survive a lost renderer', () => {
+  const site = read('android/app/src/main/java/sh/brf/filex/LiveSite.java');
+  const plugin = read('android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java');
+  assert.match(site, /public boolean onRenderProcessGone\([^)]*\) \{\s*site\.renderGone\(\);\s*return true;/);
+  assert.match(plugin, /addWebViewListener\(new RendererWatch\(this::rendererGone\)\)/);
+  assert.match(plugin, /public boolean onRenderProcessGone\([^)]*\) \{\s*recover\.run\(\);\s*return true;/);
 });
 
 test('native site views have separate stores without shell injections or message handlers', () => {

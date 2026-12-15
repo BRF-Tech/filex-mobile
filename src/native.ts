@@ -30,8 +30,16 @@ export interface FilexNativePlugin {
   authenticate(options: { reason: string }): Promise<{ verified: boolean }>;
   /** Only an app-owned opaque identifier; never a path or URL. */
   openFile(options: { fileId: string }): Promise<{ shown: boolean }>;
-  /** Isolated, bridge-free surface. Never pass the account's persistent token. */
-  openExplorer(options: { serverUrl: string }): Promise<{ shown: boolean }>;
+  /**
+   * Isolated, bridge-free surface. Never pass the account's persistent token.
+   * `stopped`: its renderer crashed or was killed for memory (Android).
+   */
+  openExplorer(options: { serverUrl: string }): Promise<{ shown: boolean; stopped?: boolean }>;
+  /**
+   * Android, read once after a restart: the live site's renderer stopped and
+   * took the page with it, so the app started over at Connect.
+   */
+  takeLiveNotice(): Promise<{ stopped: boolean }>;
   /** The files shared since the last call (and how many items could not be read); each is handed out once. */
   takeShared(): Promise<{ files: SharedFile[]; skipped: number }>;
   /** Deletes the cached copies once they are uploaded or dismissed. */

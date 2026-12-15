@@ -16,7 +16,8 @@ import {
   savePending,
   type PendingSignIn,
 } from './signin';
-import { serverUrl } from './server-url';
+import { normalizeServerUrl, serverUrl } from './server-url';
+import { checkServer, MINIMUM_SERVER, type ServerCheck } from './server-version';
 import { s } from './strings';
 import './style.css';
 
@@ -41,6 +42,26 @@ function show(view: 'connect' | 'waiting' | 'explorer' | 'signedout' | 'loading'
 function sayError(where: string, err: unknown): void {
   const el = $(`#${where} [data-error]`);
   el.textContent = err ? `${s.failed}: ${String((err as Error)?.message ?? err)}` : '';
+}
+
+/**
+ * Why the app will not pair with or open this server, or null. An unreachable
+ * server refuses pairing (the browser could not sign in either) but not a
+ * saved account, whose offline files stay usable.
+ */
+function refusal(check: ServerCheck, pairing: boolean): string | null {
+  switch (check.kind) {
+    case 'old': return s.serverTooOld(check.release, MINIMUM_SERVER);
+    case 'unknown': return s.serverUnknown(MINIMUM_SERVER);
+    case 'unreachable': return pairing ? s.serverUnreachable : null;
+    default: return null;
+  }
+}
+
+function refuse(text: string): void {
+  show('connect');
+  $<HTMLDetailsElement>('#fallback').open = true;
+  $('#connect [data-error]').textContent = text;
 }
 
 function fillStrings(): void {
@@ -83,11 +104,22 @@ async function listStorages(account: Account, token: string): Promise<Response |
 }
 
 async function openExplorer(account: Account, token: string): Promise<void> {
-  // The token is checked first so a revoked one lands on "signed out", not
-  // on a file list that cannot load.
+  // The server's release and the token are checked first, side by side: a
+  // server below the floor is refused, a revoked token lands on "signed
+  // out", not on a file list that cannot load.
+  const [check, listed] = await Promise.all([
+    checkServer(account.serverUrl),
+    listStorages(account, token).then(
+      (value) => ({ value }),
+      (error: unknown) => ({ error }),
+    ),
+  ]);
+  const refused = refusal(check, false);
+  if (refused) return refuse(refused);
   let storages: Response | { name: string }[];
   try {
-    storages = await listStorages(account, token);
+    if ('error' in listed) throw listed.error;
+    storages = listed.value;
   } catch (err) {
     if (supportsPins()) {
       $('#switch-account').textContent = `${s.switchAccount} · ${account.email} · ${account.serverUrl}`;
@@ -210,6 +242,14 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
   sayError('waiting', null);
   $<HTMLInputElement>('#code').value = '';
   try {
+    // Before the browser opens: a server below the floor is told plainly,
+    // not after the person has signed in.
+    const refused = refusal(await checkServer(normalizeServerUrl(server)), true);
+    if (refused) {
+      pending = null;
+      savePending(null);
+      return refuse(refused);
+    }
     const request = await beginSignIn(server, biometric, Capacitor.getPlatform() === 'ios'
       ? (url) => FilexNative.openAuth({ url }) : openBrowser);
     // On iOS Browser.open may finish after the URL callback.
@@ -243,12 +283,9 @@ function wire(): void {
       return startSignIn(server, $<HTMLInputElement>('#biometric').checked);
     }
     show('loading');
-    const shown = await openLive(server, options => FilexNative.openExplorer(options)).catch(() => false);
+    const result = await openLive(server, options => FilexNative.openExplorer(options)).catch(() => 'unavailable' as const);
     show('connect');
-    if (!shown) {
-      $<HTMLDetailsElement>('#fallback').open = true;
-      $('#connect [data-error]').textContent = s.unavailable;
-    }
+    if (result !== 'shown') refuse(result === 'stopped' ? s.liveStopped : s.unavailable);
   });
   $('#code-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -304,6 +341,11 @@ async function boot(): Promise<void> {
   // Do not unlock a saved fallback account just to visit its website.
   if (account) $<HTMLInputElement>('#server').value = account.serverUrl;
   show('connect');
+  // The live site's renderer stopped and the app started over (Android): say why.
+  if (hasNative()) {
+    const notice = await FilexNative.takeLiveNotice().catch(() => ({ stopped: false }));
+    if (notice.stopped) refuse(s.liveStopped);
+  }
 }
 
 void boot().catch((err) => {
