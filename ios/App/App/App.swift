@@ -10,7 +10,11 @@ struct CapacitorApp: App {
             CapacitorView()
                 .ignoresSafeArea()
                 .onOpenURL { url in
-                    SceneDelegateProxy.shared.handle(openURL: url)
+                    if url.isFileURL {
+                        SharedFiles.shared.receive(url)
+                    } else if url.scheme == "filex", url.host == "auth" {
+                        SceneDelegateProxy.shared.handle(openURL: url)
+                    }
                 }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     SceneDelegateProxy.shared.handle(userActivity: activity)
