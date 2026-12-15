@@ -20,6 +20,28 @@ def signingValue = { suffix ->
     value
 }
 
+// The app's version is package.json's (README.md -> Versions). versionCode
+// orders every release and pre-release of it:
+//   ((major * 100 + minor) * 100 + patch) * 1000 + stage
+// stage: alpha.N = 100 + N, beta.N = 200 + N, rc.N = 300 + N, the release 999.
+// 0.2.0-beta.1 -> 200201, 0.2.0 -> 200999, 1.4.2 -> 10402999.
+// VersionTest (src/test) checks the build against the same rule.
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version as String
+def appVersionCode = { String v ->
+    def m = v =~ /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d?))?$/
+    if (!m.matches()) {
+        throw new GradleException("package.json version \"$v\": use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-alpha.N, -beta.N or -rc.N (N 1-99)")
+    }
+    int major = Integer.parseInt(m.group(1))
+    int minor = Integer.parseInt(m.group(2))
+    int patch = Integer.parseInt(m.group(3))
+    if (major > 209 || minor > 99 || patch > 99) {
+        throw new GradleException("package.json version \"$v\": major 0-209, minor and patch 0-99")
+    }
+    int stage = m.group(4) == null ? 999 : ['alpha': 100, 'beta': 200, 'rc': 300][m.group(4)] + Integer.parseInt(m.group(5))
+    ((major * 100 + minor) * 100 + patch) * 1000 + stage
+}
+
 android {
     namespace = "sh.brf.filex"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -27,14 +49,18 @@ android {
         applicationId "sh.brf.filex"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "0.1.0"
+        versionCode appVersionCode(appVersion)
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    // BuildConfig carries the version to VersionTest.
+    buildFeatures {
+        buildConfig = true
     }
     signingConfigs {
         if (channel != null) {
@@ -50,6 +76,8 @@ android {
         release {
             if (channel != null) signingConfig = signingConfigs.getByName('distribution')
             minifyEnabled true
+            // Resources no code reaches are dropped; res/raw/keep.xml names the ones kept anyway.
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

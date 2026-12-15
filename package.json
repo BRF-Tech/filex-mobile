@@ -1,6 +1,6 @@
 {
   "name": "@brftech/filex-mobile",
-  "version": "0.1.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "description": "filex for Android and iOS: the shared <filex-explorer> in a Capacitor shell, plus what a browser tab cannot do on a phone",
   "license": "MIT",

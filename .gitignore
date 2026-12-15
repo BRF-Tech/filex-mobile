@@ -14,7 +14,10 @@ android/app/src/main/assets/capacitor.plugins.json
 android/capacitor-cordova-android-plugins/
 *.jks
 *.keystore
+*.p12
+*.pfx
 keystore.properties
+*.signing.env
 
 # iOS
 ios/App/App/public/

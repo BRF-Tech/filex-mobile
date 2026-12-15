@@ -1,0 +1,110 @@
+#!/bin/sh
+# Builds and checks the Android app from the checkout this script is in.
+#
+#   scripts/build-android.sh [node|gradle|all]       (default: all)
+#
+#   node    npm ci, typecheck, Node tests, web build, cap sync android    (Node 24)
+#   gradle  JVM unit tests, lint, debug APK, release APK                  (JDK 21 and
+#           the Android SDK with API 37; ANDROID_HOME points at it)
+#
+# The release APK is signed only when FILEX_SIGNING is "direct" or "upload"
+# and the variables android/app/build.gradle reads are in the environment:
+# FILEX_<CHANNEL>_KEYSTORE_FILE, _KEYSTORE_PASSWORD, _KEY_ALIAS and
+# _KEY_PASSWORD. Without them it is unsigned. This script never creates a key.
+#
+# OUT, when set, is a directory that receives the APKs and the test and lint
+# reports. GRADLE_ARGS is passed to every Gradle call. Every step prints
+# NAME_EXIT=<code> SECS=<seconds>, the last line is RESULT=pass or
+# RESULT=fail, and the exit code is non-zero when any step failed.
+#
+# scripts/build-android-container.sh runs the two phases in containers with
+# memory and CPU limits.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PHASE=${1:-all}
+FAILED=0
+
+step() {
+  name=$1
+  shift
+  t0=$(date +%s)
+  "$@"
+  rc=$?
+  echo "${name}_EXIT=$rc SECS=$(( $(date +%s) - t0 ))"
+  [ "$rc" -eq 0 ] || FAILED=1
+  return "$rc"
+}
+
+phase_node() {
+  cd "$ROOT" || exit 2
+  echo "== node $(node --version), npm $(npm --version)"
+  step NPM_CI npm ci --no-audit --no-fund --loglevel=error || return 1
+  # Capacitor's CLI asks about usage data on its first run otherwise.
+  npx --no-install cap telemetry off >/dev/null 2>&1
+  step TYPECHECK npm run typecheck
+  step NODE_TEST npm test
+  step WEB_BUILD npm run build || return 1
+  step CAP_SYNC npx --no-install cap sync android
+}
+
+report() {
+  sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+  bt=$(ls -d "$sdk"/build-tools/* 2>/dev/null | sort -V | tail -1)
+  echo "== outputs"
+  for apk in app/build/outputs/apk/*/*.apk; do
+    [ -f "$apk" ] || continue
+    echo "APK $apk bytes=$(wc -c < "$apk") sha256=$(sha256sum "$apk" | cut -d' ' -f1)"
+    [ -n "$bt" ] && "$bt/aapt2" dump badging "$apk" 2>/dev/null | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission):"
+  done
+  for apk in app/build/outputs/apk/release/*.apk; do
+    [ -f "$apk" ] && [ -n "$bt" ] || continue
+    case "$apk" in *unsigned*) continue ;; esac
+    "$bt/apksigner" verify --verbose --print-certs "$apk" 2>&1 | grep -E "^(Verified|Verifies|Signer|Number of signers|WARNING|DOES NOT|ERROR)"
+  done
+  echo "== unit tests"
+  grep -ho '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
+    app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null \
+    | awk -F'"' '{print $2, "tests=" $4, "failures=" $8, "errors=" $10; t += $4; s += $6; f += $8; e += $10}
+                 END {printf "UNIT_TESTS=%d SKIPPED=%d FAILURES=%d ERRORS=%d\n", t, s, f, e}'
+  echo "== lint"
+  lx=app/build/reports/lint-results-debug.xml
+  if [ -f "$lx" ]; then
+    echo "LINT_ERRORS=$(grep -cE 'severity="(Error|Fatal)"' "$lx") LINT_WARNINGS=$(grep -c 'severity="Warning"' "$lx")"
+    grep -o ' id="[A-Za-z0-9_]*"' "$lx" | sort | uniq -c | sort -rn
+  fi
+  if [ -n "${OUT:-}" ]; then
+    mkdir -p "$OUT/apk" "$OUT/reports"
+    cp app/build/outputs/apk/*/*.apk "$OUT/apk/" 2>/dev/null
+    cp app/build/reports/lint-results-debug.* "$OUT/reports/" 2>/dev/null
+    cp -r app/build/test-results/testDebugUnitTest "$OUT/reports/unit" 2>/dev/null
+  fi
+  return 0
+}
+
+phase_gradle() {
+  cd "$ROOT/android" || exit 2
+  echo "== $(java -version 2>&1 | head -1)"
+  if command -v sdkmanager >/dev/null 2>&1; then
+    yes | sdkmanager --licenses >/dev/null 2>&1
+  fi
+  gradle="sh ./gradlew --console=plain --warning-mode=summary ${GRADLE_ARGS:-}"
+  step UNIT_TEST $gradle testDebugUnitTest
+  step LINT $gradle lintDebug
+  step ASSEMBLE_DEBUG $gradle assembleDebug
+  if [ -n "${FILEX_SIGNING:-}" ]; then
+    step ASSEMBLE_RELEASE_SIGNED $gradle assembleRelease "-PfilexSigning=$FILEX_SIGNING"
+  else
+    step ASSEMBLE_RELEASE_UNSIGNED $gradle assembleRelease
+  fi
+  $gradle --stop >/dev/null 2>&1
+  report
+}
+
+case "$PHASE" in
+  node) phase_node ;;
+  gradle) phase_gradle ;;
+  all) phase_node && phase_gradle ;;
+  *) echo "usage: $0 [node|gradle|all]" >&2; exit 2 ;;
+esac
+if [ "$FAILED" -eq 0 ]; then echo "RESULT=pass"; else echo "RESULT=fail"; fi
+exit "$FAILED"
