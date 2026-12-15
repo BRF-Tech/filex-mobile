@@ -10,11 +10,13 @@
       be opened anyway, and the account list and offline files should not
       travel. allowBackup covers Android 11 and older; from Android 12 it
       only stops cloud backup, so dataExtractionRules also excludes the
-      transfer to a new phone.
+      transfer to a new phone. fullBackupContent says the same for Android
+      11 and older, should a vendor build ignore allowBackup.
     -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

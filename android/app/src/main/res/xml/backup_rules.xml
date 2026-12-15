@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 11 and older: none of the app's data is backed up or transferred
+  (AndroidManifest.xml says why; allowBackup="false" already stops it, this
+  file is the same rule for the newer attribute). data_extraction_rules.xml
+  is the rule for Android 12 and later.
+-->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="external" path="." />
+</full-backup-content>
