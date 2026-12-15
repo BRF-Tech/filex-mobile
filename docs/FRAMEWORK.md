@@ -142,9 +142,9 @@ How filex answers it:
   Extension, a location in the Files app, camera-roll backup in the
   background, Face ID / Touch ID lock and push. Nextcloud and ownCloud ship
   the same set natively and are on the App Store.
-- **The interface ships inside the app** (`public/explorer/`), not loaded from
-  the server: guideline 2.5.2 asks bundles to be self-contained. Loading the
-  server's own explorer is kept as a measured experiment only (PLAN.md →
+- **The packaged explorer is now the backup.** The server site opens separately
+  without the bridge. This does not guarantee store eligibility under 2.5.2
+  or 4.2 (PLAN.md →
   "Which explorer the app runs").
 - **The first App Store submission waits for the native features.** A shell
   with share target and Keychain alone is a TestFlight build, not an App

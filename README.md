@@ -7,9 +7,9 @@ comes first; iOS work starts when the Android beta goes out
 ([PLAN.md → Phases and dates](docs/PLAN.md#4-phases-and-dates)).
 
 The [filex](https://github.com/BRF-Tech/filex) file manager on a phone, built
-on the same interface as the web and desktop apps - the `<filex-explorer>`
-web component from [`@brftech/filex`](https://www.npmjs.com/package/@brftech/filex),
-unchanged - plus what a browser tab cannot do on a phone. It answers
+around your server's own web interface in an isolated view. The bundled
+`<filex-explorer>` is a fallback for device integration and unavailable sites.
+The two sessions are independent. It answers
 [Discussion #119](https://github.com/BRF-Tech/filex/discussions/119).
 
 | | Android | iOS |
@@ -65,14 +65,17 @@ On iOS: `npx cap open ios`, then build in Xcode.
 ## Try it
 
 1. Install the debug APK and open it.
-2. Type your filex server's address (https; `http://localhost` only for a
-   server on the phone itself, e.g. through `adb reverse`).
-3. Sign in on the page that opens in the browser. The browser brings you back;
-   if it does not, type the code it shows.
-4. Share a photo to **filex** from the gallery or the Files app, open the
-   folder it should go to and tap **Upload here**.
+2. Enter the HTTPS server address and choose **Open server interface**. Sign
+   in directly on the site. Close and reopen for a fresh server version; finish
+   transfers first. Closing does not revoke sessions on the server.
+3. For offline files, device sharing or an incompatible site, expand **Backup
+   explorer**. Select a saved account or pair separately via the system browser
+   (use the displayed code if automatic return fails). Loopback development
+   via `http://localhost` is backup-only.
+4. With the backup explorer open, share a photo to **filex**, select the
+   folder and tap **Upload here**. Web sessions never receive shared files.
 
-Built with and measured against a filex **0.66.0** server. How an older or
+Original PoC: Built with and measured against a filex **0.66.0** server. How an older or
 newer server behaves with the bundled explorer is not measured yet
 ([PLAN.md → Which explorer the app runs](docs/PLAN.md#which-explorer-the-app-runs)).
 

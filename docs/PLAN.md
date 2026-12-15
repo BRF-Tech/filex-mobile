@@ -32,7 +32,7 @@ Contents:
 
 ## 1. Decision
 
-**Capacitor 9** (confirmed 2026-12-09), the explorer bundled unchanged, the
+**Capacitor 9** (confirmed 2026-12-09), the backup explorer bundled unchanged, the
 native work as local plugins and app extensions in the committed `android/`
 and `ios/` projects. The comparison with Tauri 2, React Native / Expo,
 Flutter, Kotlin / Compose Multiplatform, .NET MAUI, NativeScript and the rest
@@ -133,26 +133,34 @@ keeps nothing.
 
 ### Which explorer the app runs
 
-The app ships the explorer of the filex release it was built with (decided).
-A self-hosted server may be older or newer, and the explorer reads what a
-server can do from `/api/files/capabilities` ("`@brftech/filex` 0.55 needs a
-filex 0.55 server": against an older server some actions are simply not
-offered). Store review means the app always lags filex's weekly release
-train by days or weeks.
+**Live first (2026-12-14).** On Connect, the primary action probes the HTTPS
+`<base>/drive/` document without credentials, redirects, referrer or cache.
+The probe needs CORS, a 200 HTML response, the filex app root and an admin
+assets script (512 KiB limit, 8 s). It is a compatibility hint, not a trust
+signal. The shell never evaluates this document or imports remote JS. The old
+PoC import above is retired. Native receives only the clean entry URL.
 
-Two ways, both kept measurable in the PoC (Connect → Advanced):
+The user signs in directly on the site. No app token, account, cookies,
+script handler, share inbox or native bridge is installed there. Android uses
+a fresh AndroidX WebKit profile per visit (requires MULTI_PROFILE); removal
+is requested on close, stale profile cleanup retried at next open. iOS uses
+a fresh nonpersistent WKWebView. Top-level navigation stays on that HTTPS
+origin. Site subresources are still controlled by the site; review privacy
+and store eligibility separately. External IdP redirects, popups and some
+file operations may require the backup. Closing is not server revocation.
 
-- **Bundled (the default).** What the store reviewed is what runs; it works
-  offline; App Review guideline 2.5.2 asks bundles to be self-contained. The
-  cost: a server far ahead of the app offers features the app's explorer
-  does not draw yet, and a server behind it misses some. The app states a
-  minimum server version and says so on connect when a server is below it.
-- **The server's own explorer** (`<server>/embed/filex.js`, which every full
-  filex image serves). Always the server's version. Kept as an experiment:
-  it is code fetched at run time (2.5.2 / 4.7 risk), and it breaks offline
-  and on servers that serve no UI.
+Each new opening gets the current server UI without a mobile release. No
+app-initiated reload on resume, polling or deployment: the shell cannot see
+web transfers. Refresh and close require confirmation. Finish transfers
+first; close and reopen for a new profile if a site worker caches an older UI.
+The website itself controls its own update prompts. No OTA app replacement.
 
-### Signing in
+If unavailable, offer the packaged explorer, never silently pair. Saved
+accounts, biometric unlock, offline copies and incoming shares are separate
+backup features. A saved address can prefill Connect but does not unlock a
+saved token. Pending browser pairing still takes precedence on restart.
+
+### Signing in (backup only)
 
 Exactly the desktop app's flow, unchanged on the server
 ([docs/DESKTOP.md → Signing in](https://github.com/BRF-Tech/filex/blob/main/docs/DESKTOP.md#signing-in)):
@@ -567,11 +575,8 @@ Android developer verification.**
   rates rise.
 - **App Store**: **phased release** over 7 days, pausable; expedited review
   for a fix that cannot wait.
-- **Over-the-air web bundle updates** (Capgo-style live updates) are possible
-  with Capacitor and allowed by Apple for interpreted code that does not
-  change the app's purpose, but they are **not** planned: every explorer
-  version the app runs is one a store reviewed, and it keeps the release story
-  simple.
+- **No OTA changes to the shell, plugins or backup bundle.** The isolated
+  website follows server deployments and rollback (see §3).
 - **Server-side safety**: features follow what `/api/files/capabilities`
   says, never a version number guessed by the app, so a server ahead of or
   behind the app degrades rather than breaks.
@@ -597,7 +602,7 @@ All taken by the owner on 2026-12-09.
    public, starting with the Android beta; no Mac bought or rented (§7).
 6. **iOS push**: in 1.0, through an APNs relay run by BRF Tech that keeps
    nothing and cannot read the messages (§3).
-7. **Which explorer**: bundled.
+7. **Which explorer**: isolated server site first, bundled backup.
 8. **Camera-roll backup**: in 1.0 on both platforms.
 9. **Privacy**: the app collects nothing, and the forms say so: Play "No data
    collected", Apple "Data Not Collected" (§3 privacy rule).
