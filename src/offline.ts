@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { keyOf, type Account } from './account';
+import { icon, iconButton, type IconName } from './icons';
 import { FilexNative, hasNative } from './native';
 import { s } from './strings';
 
@@ -16,20 +17,46 @@ export function singleFile(detail: unknown): FileSelection | null {
     typeof item.basename === 'string' && item.basename ? item : null;
 }
 
-function action(label: string, run: () => Promise<void>): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
+/**
+ * Where the offline tools draw: the list in the offline sheet, the bar under
+ * the file view (one file selected), and the status line.
+ */
+export interface OfflineUi {
+  list: HTMLElement;
+  actions: HTMLElement;
+  showSheet: () => void;
+  notify: (text: string, linger?: boolean) => void;
+}
+
+export interface OfflineTools {
+  /** Opens the sheet with this account's offline files. */
+  showPins: () => Promise<void>;
+  /** Fetches a file and hands it to Android's share sheet. */
+  send: (path: string, name: string) => Promise<void>;
+}
+
+/** Runs the button's work once at a time; a failure is said in the status line. */
+function wireButton(button: HTMLButtonElement, work: () => Promise<void>, ui: OfflineUi): HTMLButtonElement {
   button.onclick = async () => {
     button.disabled = true;
     try {
-      await run();
+      await work();
     } catch {
-      if (button.isConnected) alert(s.fileFailed);
+      if (button.isConnected) ui.notify(s.fileFailed, true);
     } finally {
       button.disabled = false;
     }
   };
+  return button;
+}
+
+/** A button of the bar under the file view: icon over a short label. */
+function barButton(glyph: IconName, label: string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  const text = document.createElement('span');
+  text.textContent = label;
+  button.append(icon(glyph), text);
   return button;
 }
 
@@ -44,60 +71,75 @@ async function shareCopy(fileId: string): Promise<void> {
 }
 
 /** Called only after local unlock, even when the server is unreachable. */
-export function mountOfflineTools(host: HTMLElement, account: Account, token: string, explorer?: HTMLElement): void {
-  host.replaceChildren();
-  if (!supportsPins()) return;
+export function mountOfflineTools(ui: OfflineUi, account: Account, token: string, explorer?: HTMLElement): OfflineTools {
   const id = keyOf(account);
-  const panel = document.createElement('section');
-  const selection = document.createElement('div');
-  selection.className = 'row';
-  const list = document.createElement('div');
-  const refresh = async () => {
-    const { files } = await FilexNative.listPins({ account: id });
-    if (!panel.isConnected) return;
-    list.replaceChildren();
-    if (!files.length) list.textContent = s.emptyPins;
-    for (const file of files) {
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.append(action(file.path, () => open(file.fileId)), action(s.unpin, async () => {
-        await FilexNative.removePin({ account: id, fileId: file.fileId });
-        await refresh();
-      }));
-      list.append(row);
+  ui.list.replaceChildren();
+  ui.actions.replaceChildren();
+  ui.actions.hidden = true;
+  const live = () => ui.list.isConnected && ui.actions.isConnected;
+  // Each action fetches the file natively with the account's key (a page
+  // cannot hand a file to another app), then hands the copy on.
+  const fetchFile = async (path: string, name: string, pin: boolean) => {
+    ui.notify(s.downloading(name));
+    try {
+      const { fileId } = await FilexNative.download({ account: id, serverUrl: account.serverUrl, token, path, name, pin });
+      return fileId;
+    } finally {
+      ui.notify('');
     }
   };
-  const toggle = action(s.offline, async () => {
-    list.hidden = !list.hidden;
-    if (!list.hidden) await refresh();
-  });
-  list.hidden = !!explorer;
-  panel.append(toggle, selection, list);
-  host.append(panel);
-  if (!explorer) void refresh().catch(() => { list.textContent = s.fileFailed; });
+  const refresh = async () => {
+    const { files } = await FilexNative.listPins({ account: id });
+    if (!live()) return;
+    ui.list.replaceChildren();
+    if (!files.length) ui.list.textContent = s.emptyPins;
+    for (const file of files) {
+      const row = document.createElement('div');
+      row.className = 'pin';
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'pin-open';
+      name.textContent = file.path;
+      const remove = iconButton('remove', `${s.unpin}: ${file.name}`);
+      row.append(
+        wireButton(name, () => open(file.fileId), ui),
+        wireButton(remove, async () => {
+          await FilexNative.removePin({ account: id, fileId: file.fileId });
+          await refresh();
+        }, ui),
+      );
+      ui.list.append(row);
+    }
+  };
+  const tools: OfflineTools = {
+    showPins: async () => {
+      ui.showSheet();
+      await refresh().catch(() => { ui.list.textContent = s.fileFailed; });
+    },
+    send: async (path, name) => {
+      const fileId = await fetchFile(path, name, false);
+      if (live()) await shareCopy(fileId);
+    },
+  };
+  if (!supportsPins()) return tools;
   explorer?.addEventListener('selection-change', (event) => {
-    selection.replaceChildren();
+    ui.actions.replaceChildren();
     const file = singleFile((event as CustomEvent).detail);
+    ui.actions.hidden = !file;
     if (!file) return;
-    // Each action fetches the file natively with the account's key (a page
-    // cannot hand a file to another app), then hands the copy on.
-    const fetchFile = async (pin: boolean) => (await FilexNative.download({
-      account: id, serverUrl: account.serverUrl, token, path: file.path, name: file.basename, pin,
-    })).fileId;
-    const then = (next: (fileId: string) => Promise<void>) => async () => {
-      const fileId = await fetchFile(false);
-      if (panel.isConnected) await next(fileId);
-    };
+    const { path, basename: name } = file;
     // Download is the explorer's own (src/save.ts gives it the save dialog).
-    selection.append(
-      action(s.openIn, then(open)),
-      action(s.share, then(shareCopy)),
-      action(s.pin, async () => {
-        await fetchFile(true);
-        if (!panel.isConnected) return;
-        list.hidden = false;
-        await refresh();
-      }),
+    ui.actions.append(
+      wireButton(barButton('open', s.openIn), async () => {
+        const fileId = await fetchFile(path, name, false);
+        if (live()) await open(fileId);
+      }, ui),
+      wireButton(barButton('share', s.share), () => tools.send(path, name), ui),
+      wireButton(barButton('pin', s.pin), async () => {
+        await fetchFile(path, name, true);
+        if (live()) ui.notify(s.pinned(name), true);
+      }, ui),
     );
   });
+  return tools;
 }

@@ -3,7 +3,8 @@ import { openLive } from './live';
 import { App } from '@capacitor/app';
 import { FilexNative, hasNative } from './native';
 import { Capacitor } from '@capacitor/core';
-import { mountOfflineTools, supportsPins } from './offline';
+import { iconButton } from './icons';
+import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
 import { revokeToken } from './revoke';
@@ -35,7 +36,9 @@ let exchanging = false;
 let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
 /** The account the file view is open on, with its key; null outside the file view. */
-let current: { account: Account; token: string } | null = null;
+let current: { account: Account; token: string; tools: OfflineTools } | null = null;
+/** The saved account the lock screen opens when no file view is behind it (after a restart). */
+let lockedFor: Account | null = null;
 
 type View = 'connect' | 'waiting' | 'explorer' | 'signedout' | 'loading' | 'locked';
 let view: View = 'loading';
@@ -46,7 +49,39 @@ function show(next: View): void {
   $('#shell').hidden = next === 'explorer';
   // Locked keeps the file view (and its transfers) alive behind the lock screen.
   $('#workspace').hidden = next !== 'explorer';
+  if (next !== 'explorer') {
+    closeMenu();
+    $('#offline-sheet').hidden = true;
+  }
   if (next === 'connect') renderAccounts();
+}
+
+/** An address as the person typed it: https is the default, so it is left out. */
+function displayServer(url: string): string {
+  return url.replace(/^https:\/\//, '').replace(/\/$/, '');
+}
+
+function setAppBar(account: Account | null): void {
+  $('#appbar-email').textContent = account?.email ?? '';
+  $('#appbar-server').textContent = account ? displayServer(account.serverUrl) : '';
+}
+
+function openMenu(): void {
+  $('#app-menu').hidden = false;
+  $('#menu-button').setAttribute('aria-expanded', 'true');
+  $('#app-menu').querySelector<HTMLElement>('[role="menuitem"]:not([hidden])')?.focus();
+}
+
+function closeMenu(): void {
+  $('#app-menu').hidden = true;
+  $('#menu-button').setAttribute('aria-expanded', 'false');
+}
+
+/** The offline files over the file view; Back or the close button leaves it. */
+function showSheet(): void {
+  closeMenu();
+  $('#offline-sheet').hidden = false;
+  $('#offline-close').focus();
 }
 
 /** A sentence for the Connect screen that is not an error (a finished sign-out). */
@@ -79,8 +114,12 @@ function signedOut(why: 'refused' | 'invalidated'): void {
 function closeWorkspace(): void {
   current = null;
   $('#fx').replaceChildren();
-  $('#offline-tools').replaceChildren();
-  $('#switch-account').textContent = s.switchAccount;
+  $('#offline-list').replaceChildren();
+  $('#file-actions').replaceChildren();
+  $('#file-actions').hidden = true;
+  $('#offline-sheet').hidden = true;
+  closeMenu();
+  setAppBar(null);
   $('#memory-note').hidden = true;
   transfer('');
 }
@@ -137,7 +176,6 @@ function refusal(check: ServerCheck, pairing: boolean): string | null {
 
 function refuse(text: string): void {
   show('connect');
-  $<HTMLDetailsElement>('#fallback').open = true;
   $('#connect [data-error]').textContent = text;
 }
 
@@ -149,7 +187,9 @@ function fillStrings(): void {
   $<HTMLInputElement>('#server').placeholder = s.serverPlaceholder;
   $('#biometric-choice').hidden = !hasNative();
   $('#live').hidden = $('#live-hint').hidden = !hasNative();
-  $<HTMLDetailsElement>('#fallback').open = !hasNative();
+  $('#menu-offline').hidden = !supportsPins();
+  $('#menu-button').setAttribute('aria-label', s.menu);
+  $('#offline-close').setAttribute('aria-label', s.close);
   document.documentElement.lang = navigator.language.toLowerCase().startsWith('tr') ? 'tr' : 'en';
 }
 
@@ -199,11 +239,15 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     storages = listed.value;
   } catch (err) {
     if (supportsPins()) {
-      $('#switch-account').textContent = `${s.switchAccount} · ${account.email} · ${account.serverUrl}`;
-      $('#fx').textContent = s.unreachable;
-      mountOfflineTools($('#offline-tools'), account, token);
-      current = { account, token };
+      setAppBar(account);
+      const note = document.createElement('p');
+      note.className = 'hint unreachable';
+      note.textContent = s.unreachable;
+      $('#fx').replaceChildren(note);
+      const tools = mountOfflineTools(offlineUi(), account, token);
+      current = { account, token, tools };
       show('explorer');
+      void tools.showPins();
       return;
     }
     show('connect');
@@ -240,12 +284,26 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     theme: 'auto',
     // Through config, not the locale attribute: the config wins over it.
     locale: explorerLocale(accountLocale, navigator.language),
+    // From filex 0.70 the explorer's Share asks the host first: here it sends
+    // the file with Android's share sheet, and the explorer keeps the link as
+    // its own choice. Older explorers ignore this key; an end-to-end encrypted
+    // file stays with the explorer, which alone can decrypt it.
+    shareFile: (file: { path?: unknown; name?: unknown; encrypted?: unknown }) => {
+      if (!supportsPins() || file.encrypted || typeof file.path !== 'string' || !file.path) return false;
+      const name = typeof file.name === 'string' && file.name ? file.name : baseName(file.path);
+      void tools.send(file.path, name).catch(() => transfer(s.fileFailed, true));
+      return true;
+    },
   };
-  mountOfflineTools($('#offline-tools'), account, token, el);
+  const tools = mountOfflineTools(offlineUi(), account, token, el);
   slot.append(el);
-  current = { account, token };
-  $('#switch-account').textContent = `${s.switchAccount} · ${account.email} · ${account.serverUrl}`;
+  current = { account, token, tools };
+  setAppBar(account);
   show('explorer');
+}
+
+function offlineUi() {
+  return { list: $('#offline-list'), actions: $('#file-actions'), showSheet, notify: transfer };
 }
 
 async function finish(state: string, code: string): Promise<void> {
@@ -289,28 +347,29 @@ async function finish(state: string, code: string): Promise<void> {
 function renderAccounts(): void {
   const list = $('#accounts');
   list.replaceChildren();
-  for (const account of listAccounts()) {
+  const accounts = listAccounts();
+  $('#saved').hidden = accounts.length === 0;
+  for (const account of accounts) {
     const row = document.createElement('div');
-    row.className = 'row';
+    row.className = 'account';
     const open = document.createElement('button');
     open.type = 'button';
-    open.textContent = `${account.email} · ${account.serverUrl}`;
-    open.onclick = async () => {
-      selectAccount(account);
-      show('loading');
-      try {
-        const token = await unlockToken(account);
-        if (token === 'invalidated') return signedOut('invalidated');
-        if (!token) return signedOut('refused');
-        await openExplorer(account, token);
-      } catch (err) {
-        show('connect');
-        sayError('connect', err);
-      }
-    };
-    const out = document.createElement('button');
-    out.type = 'button';
-    out.textContent = s.signOut;
+    open.className = 'account-open';
+    const avatar = document.createElement('span');
+    avatar.className = 'avatar';
+    avatar.textContent = (account.email.trim()[0] ?? '?').toLocaleUpperCase();
+    const lines = document.createElement('span');
+    lines.className = 'lines';
+    const email = document.createElement('span');
+    email.className = 'email';
+    email.textContent = account.email;
+    const server = document.createElement('span');
+    server.className = 'server';
+    server.textContent = displayServer(account.serverUrl);
+    lines.append(email, server);
+    open.append(avatar, lines);
+    open.onclick = () => void openSaved(account);
+    const out = iconButton('signOut', `${s.signOut}: ${account.email}`);
     out.onclick = async () => {
       if (!confirm(s.confirmSignOut)) return;
       note('');
@@ -325,6 +384,29 @@ function renderAccounts(): void {
     };
     row.append(open, out);
     list.append(row);
+  }
+}
+
+/**
+ * Opens a saved account: its lock first when it has one. A cancelled lock
+ * leaves the lock screen, with Unlock and another account.
+ */
+async function openSaved(account: Account): Promise<void> {
+  selectAccount(account);
+  show('loading');
+  let token: string | null | 'invalidated';
+  try {
+    token = await unlockToken(account);
+  } catch {
+    return lock(account);
+  }
+  if (token === 'invalidated') return signedOut('invalidated');
+  if (!token) return signedOut('refused');
+  try {
+    await openExplorer(account, token);
+  } catch (err) {
+    show('connect');
+    sayError('connect', err);
   }
 }
 
@@ -371,7 +453,25 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
 }
 
 function wire(): void {
+  $('#menu-button').addEventListener('click', () => ($('#app-menu').hidden ? openMenu() : closeMenu()));
+  // Back presses Escape on the menu or the sheet (back() below); it closes
+  // them and goes no further, so the file view keeps its selection.
+  for (const [id, close] of [['app-menu', closeMenu], ['offline-sheet', () => { $('#offline-sheet').hidden = true; }]] as const) {
+    $(`#${id}`).addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      ev.stopPropagation();
+      close();
+      $('#menu-button').focus();
+    });
+  }
+  document.addEventListener('pointerdown', (ev) => {
+    const target = ev.target as Node;
+    if (!$('#app-menu').hidden && !$('#app-menu').contains(target) && !$('#menu-button').contains(target)) closeMenu();
+  });
+  $('#offline-close').addEventListener('click', () => { $('#offline-sheet').hidden = true; });
+  $('#menu-offline').addEventListener('click', () => void current?.tools.showPins());
   $('#switch-account').addEventListener('click', () => {
+    closeMenu();
     if (!confirm(s.confirmSwitch)) return;
     closeWorkspace();
     note('');
@@ -379,12 +479,14 @@ function wire(): void {
     show('connect');
   });
   $('#workspace-signout').addEventListener('click', async () => {
+    closeMenu();
     if (!current || !confirm(s.confirmSignOut)) return;
     await signOut(current.account, current.token);
   });
   $('#unlock').addEventListener('click', () => void unlock());
   $('#locked-other').addEventListener('click', () => {
     closeWorkspace();
+    lockedFor = null;
     sayError('locked', null);
     show('connect');
   });
@@ -441,7 +543,7 @@ function wire(): void {
     }
     const away = leftAt ? Date.now() - leftAt : 0;
     leftAt = 0;
-    if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock();
+    if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock(current.account);
   });
 }
 
@@ -449,25 +551,33 @@ function wire(): void {
 const RELOCK_AFTER_MS = 5 * 60 * 1000;
 let leftAt = 0;
 
-/** The file view stays open (and its transfers go on) behind the lock screen. */
-function lock(): void {
-  if (!current) return;
-  $('#locked-account').textContent = `${current.account.email} · ${current.account.serverUrl}`;
+/**
+ * The lock screen: over the open file view (its transfers go on behind it),
+ * or, after a restart, in front of the saved account it opens.
+ */
+function lock(account: Account): void {
+  lockedFor = account;
+  $('#locked-account').textContent = `${account.email} · ${displayServer(account.serverUrl)}`;
   sayError('locked', null);
   show('locked');
 }
 
 async function unlock(): Promise<void> {
-  if (!current) return show('connect');
+  const account = current?.account ?? lockedFor;
+  if (!account) return show('connect');
   sayError('locked', null);
+  let token: string | null | 'invalidated';
   try {
-    const token = await unlockToken(current.account);
-    if (token === 'invalidated') return signedOut('invalidated');
-    if (!token) return signedOut('refused');
-    show('explorer');
-  } catch (err) {
-    sayError('locked', err);
+    token = await unlockToken(account);
+  } catch {
+    $('#locked [data-error]').textContent = s.unlockFailed;
+    return;
   }
+  if (token === 'invalidated') return signedOut('invalidated');
+  if (!token) return signedOut('refused');
+  lockedFor = null;
+  if (current) return show('explorer');
+  return openSaved(account);
 }
 
 /**
@@ -561,15 +671,17 @@ async function boot(): Promise<void> {
     show('waiting');
     return;
   }
-  const account = loadAccount();
-  // Do not unlock a saved fallback account just to visit its website.
-  if (account) $<HTMLInputElement>('#server').value = account.serverUrl;
-  show('connect');
   // The live site's renderer stopped and the app started over (Android): say why.
   if (hasNative()) {
     const notice = await FilexNative.takeLiveNotice().catch(() => ({ stopped: false }));
-    if (notice.stopped) refuse(s.liveStopped);
+    if (notice.stopped) return refuse(s.liveStopped);
   }
+  // The account last used opens again, behind its lock when it has one; the
+  // menu's "Switch or add account" leads to the others and to Connect.
+  const account = loadAccount();
+  if (account && hasNative()) return openSaved(account);
+  if (account) $<HTMLInputElement>('#server').value = account.serverUrl;
+  show('connect');
 }
 
 void boot().catch((err) => {

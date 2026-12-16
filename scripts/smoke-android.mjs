@@ -159,15 +159,26 @@ const ok = await step('LAUNCH', async () => {
   if (args.fresh) sh('pm', 'clear', APP);
   sh('am', 'force-stop', APP);
   sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
-  await until('the Connect screen', byId('server'), 30);
+  // Connect, or the account used last: its file view, or its lock.
+  const first = await until('the first screen', (nodes) => {
+    if (nodes.some((n) => n.pkg !== APP && /biometric/i.test(n.id))) {
+      throw new Error('the saved account asks for its lock; unlock it by hand or run with --fresh');
+    }
+    return byId('server')(nodes) || byId('menu-button')(nodes) || byId('unlock')(nodes);
+  }, 30);
+  return `screen=${first.id}`;
 });
 
 if (ok) {
   const signedIn = await step('SIGN_IN', async () => {
-    let nodes = screen();
-    if (!byId('pair')(nodes)) {
-      tap(byId('fallback-toggle')(nodes) ?? nodes.find((n) => n.pkg === APP && /explorer|gezgin/i.test(n.text)));
-      await sleep(800);
+    const nodes = screen();
+    if (byId('menu-button')(nodes)) {
+      // The account used last is open: Connect is behind the menu and a confirmation.
+      tap(byId('menu-button')(nodes));
+      tap(await until('the menu', (all) => { const n = byId('switch-account')(all); return shown(n) && n; }, 10));
+      tap(await until('the confirmation', (all) => all.find((n) => n.pkg === APP && n.id === 'button1'), 10));
+    } else if (byId('locked-other')(nodes)) {
+      tap(byId('locked-other')(nodes));
     }
     fill(await until('the address field', byId('server'), 10), args.server);
     await sleep(500);
@@ -175,7 +186,7 @@ if (ok) {
     tap(await until('Continue in the browser', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
     const started = Date.now();
     let filled = false;
-    await until('the file view after sign-in', byId('switch-account'), 90, async (all) => {
+    await until('the file view after sign-in', byId('menu-button'), 90, async (all) => {
       // The browser's own first-run and notification questions, once per device.
       const prompt = all.find((n) => n.pkg !== APP
         && /^(Use without an account|No thanks|Accept & continue|Hesap olmadan kullan|Hayır, teşekkürler|Kabul et ve devam et)$/i.test(n.text));

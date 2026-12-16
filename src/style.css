@@ -32,16 +32,30 @@ body {
 #shell {
   max-width: 28rem;
   margin: 0 auto;
-  padding: 2.5rem 1.25rem;
+  padding: 1rem 1.25rem 2rem;
 }
-#shell .mark {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+.mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
 }
 h1 {
-  font-size: 1.35rem;
-  margin: 1rem 0 1.25rem;
+  font-size: 1.25rem;
+  margin: 1.25rem 0 1rem;
+}
+h2 {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 1.25rem 0 0.5rem;
 }
 label:not([hidden]) {
   display: block;
@@ -54,26 +68,51 @@ input[type='url'] {
   width: 100%;
   box-sizing: border-box;
   font-size: 1rem;
-  padding: 0.75rem 0.85rem;
+  padding: 0.7rem 0.85rem;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: transparent;
   color: inherit;
 }
 button {
-  font-size: 1rem;
-  padding: 0.75rem 1rem;
+  font: inherit;
+  font-size: 0.95rem;
+  min-height: 44px;
+  padding: 0.55rem 1rem;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: transparent;
   color: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+button.primary,
+button.secondary {
+  width: 100%;
+  margin-top: 0.75rem;
+  font-weight: 600;
 }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
-  width: 100%;
-  margin-top: 1rem;
+}
+button.secondary {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+button.icon {
+  width: 44px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
 }
 .row {
   display: flex;
@@ -84,8 +123,9 @@ button.primary {
 .hint,
 .muted {
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   line-height: 1.4;
+  margin: 0.5rem 0 0;
 }
 .error {
   color: var(--danger);
@@ -93,24 +133,218 @@ button.primary {
   min-height: 1.2em;
   margin-top: 0.75rem;
 }
+#fallback {
+  margin-top: 1.25rem;
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--line);
+}
+label.check:not([hidden]) {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  color: var(--fg);
+  margin: 0.75rem 0 0;
+  line-height: 1.35;
+}
+label.check input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0.05rem 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}
+
+/* Saved accounts: one row each, opened with a tap; sign-out at the end. */
+.account {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 0.5rem;
+  padding-right: 0.25rem;
+}
+.account-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  border: 0;
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+}
+.avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.lines span,
+.who span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lines .server,
+#appbar-server {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* The file view: one bar on top, the explorer, and the actions of one file under it. */
 #workspace:not([hidden]) {
   display: flex;
   flex-direction: column;
   height: 100%;
 }
-#workspace .bar { display: flex; gap: 0.5rem; flex-shrink: 0; padding: 0.25rem 0.5rem 0; }
-#switch-account { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#workspace-signout { flex-shrink: 0; }
-#transfer { margin: 0.25rem 0.75rem; flex-shrink: 0; }
+#appbar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  height: 48px;
+  padding: 0 0.25rem 0 0.75rem;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+#appbar .mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+#appbar-email {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+#app-menu:not([hidden]) {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 44px);
+  right: calc(env(safe-area-inset-right) + 0.5rem);
+  z-index: 2147483001;
+  display: flex;
+  flex-direction: column;
+  min-width: 14rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.35rem 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+}
+#app-menu button {
+  border: 0;
+  border-radius: 0;
+  min-height: 48px;
+  text-align: left;
+  padding: 0 1rem;
+}
 #fx { flex: 1; min-height: 0; }
-details { margin-top: 1rem; }
-summary { padding: .75rem 0; cursor: pointer; }
-#biometric-choice { margin-top: 1rem; }
-#offline-tools { max-height: 42%; overflow: auto; }
-#offline-tools .row { flex-wrap: wrap; }
-#offline-tools button { overflow-wrap: anywhere; }
-#accounts .row { margin-bottom: 1rem; }
-#accounts button:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#fx > .unreachable { padding: 1rem 1.25rem; }
+#file-actions:not([hidden]) {
+  display: flex;
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+#file-actions button {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  min-height: 56px;
+  padding: 0.35rem 0.25rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  font-size: 0.75rem;
+}
+#file-actions button span {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#offline-sheet:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483002;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+#offline-sheet header {
+  display: flex;
+  align-items: center;
+  height: 52px;
+  padding: 0 0.25rem 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+#offline-sheet h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--fg);
+}
+#offline-list {
+  flex: 1;
+  overflow: auto;
+  padding: 0.5rem 0.75rem 1rem 1.25rem;
+  color: var(--muted);
+}
+.pin {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.pin-open {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  text-align: left;
+  padding: 0.6rem 0;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+#transfer {
+  position: fixed;
+  left: 1rem;
+  right: 1rem;
+  bottom: calc(env(safe-area-inset-bottom) + 1rem);
+  z-index: 2147483003;
+  margin: 0 auto;
+  max-width: 24rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: #2f3440;
+  color: #fff;
+  font-size: 0.9rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+#workspace:has(#file-actions:not([hidden])) ~ #transfer {
+  bottom: calc(env(safe-area-inset-bottom) + 4.5rem);
+}
+#workspace[hidden] ~ #transfer,
+#transfer[hidden] { display: none; }
 #share-bar {
   position: fixed;
   left: 0.75rem;

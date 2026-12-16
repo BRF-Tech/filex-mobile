@@ -8,22 +8,24 @@
   </head>
   <body>
     <main id="shell">
-      <img class="mark" src="./logo.png" alt="" />
+      <header class="brand"><img class="mark" src="./logo.png" alt="" /><span>filex</span></header>
 
       <section id="connect" hidden>
+        <div id="saved" hidden>
+          <h2 data-s="savedAccounts"></h2>
+          <div id="accounts"></div>
+        </div>
         <h1 data-s="title"></h1>
         <form id="connect-form" autocomplete="off">
           <label for="server" data-s="serverLabel"></label>
           <input id="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />
           <button class="primary" id="live" type="submit" data-s="live"></button>
           <p class="hint" data-s="liveHint" id="live-hint"></p>
-          <details id="fallback">
-            <summary id="fallback-toggle" data-s="fallback"></summary>
-            <div id="accounts"></div>
-            <label id="biometric-choice" hidden><input id="biometric" type="checkbox" /> <span data-s="biometric"></span></label>
-            <button type="submit" id="pair" data-s="continue"></button>
+          <div id="fallback">
+            <button class="secondary" type="submit" id="pair" data-s="continue"></button>
+            <label id="biometric-choice" class="check" hidden><input id="biometric" type="checkbox" /> <span data-s="biometric"></span></label>
             <p class="hint" data-s="hint"></p>
-          </details>
+          </div>
         </form>
         <p class="hint" id="connect-note" role="status" hidden></p>
         <p class="error" data-error></p>
@@ -66,14 +68,29 @@
     </main>
 
     <div id="workspace" hidden>
-      <div class="bar">
-        <button type="button" id="switch-account" data-s="switchAccount"></button>
-        <button type="button" id="workspace-signout" data-s="signOut"></button>
+      <header id="appbar">
+        <img class="mark" src="./logo.png" alt="" />
+        <div class="who"><span id="appbar-email"></span><span id="appbar-server"></span></div>
+        <button type="button" id="menu-button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg></button>
+      </header>
+      <div id="app-menu" role="menu" hidden>
+        <button type="button" role="menuitem" id="menu-offline" data-s="offline"></button>
+        <button type="button" role="menuitem" id="switch-account" data-s="switchAccount"></button>
+        <button type="button" role="menuitem" id="workspace-signout" data-s="signOut"></button>
       </div>
-      <p id="transfer" class="hint" role="status" hidden></p>
-      <div id="offline-tools"></div>
       <div id="fx"></div>
+      <nav id="file-actions" hidden></nav>
     </div>
+
+    <section id="offline-sheet" role="dialog" aria-modal="true" aria-labelledby="offline-title" hidden>
+      <header>
+        <h2 id="offline-title" data-s="offline"></h2>
+        <button type="button" id="offline-close" class="icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <div id="offline-list"></div>
+    </section>
+
+    <p id="transfer" role="status" hidden></p>
 
     <p id="memory-note" class="hint" hidden data-s="memoryOnly"></p>
 
