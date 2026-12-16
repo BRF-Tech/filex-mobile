@@ -611,9 +611,14 @@ body:has(#workspace:not([hidden])) {
 #memory-note svg {
   color: var(--fe-warning);
 }
+/* The explorer keeps a minimum height of its own. On a phone held sideways
+   that is taller than the room under the bar: it scrolls here, inside its
+   box, and the bar stays where it is instead of the page scrolling it away. */
 #fx {
   flex: 1;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 /* Nothing to list: the server cannot be reached, no offline files yet. */

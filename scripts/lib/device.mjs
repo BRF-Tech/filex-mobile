@@ -88,11 +88,15 @@ export function device(serial, adbPath) {
     for (const ch of text) sh('input', 'text', ch.replace(/([\\"'`$&|;<>()*?~!#])/g, '\\$1').replace(/ /g, '%s'));
   };
 
-  /** Empties a field and types into it. */
+  /**
+   * Empties a field and types into it. The field is emptied from its end
+   * with Delete, not with Ctrl+A: a select-all leaves Android's copy bar
+   * over the page after the field is gone.
+   */
   function fill(n, text) {
     tap(n);
-    sh('input', 'keycombination', '113', '29');
-    sh('input', 'keyevent', '67');
+    sh('input', 'keyevent', '123');
+    sh('input', 'keyevent', ...Array(80).fill('67'));
     type(text);
   }
 
