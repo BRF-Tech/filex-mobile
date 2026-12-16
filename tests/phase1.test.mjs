@@ -208,3 +208,24 @@ test('the shell wires every new control it names', () => {
   }
   for (const event of ['backButton', 'appStateChange', 'appUrlOpen']) assert.match(main, new RegExp(`'${event}'`));
 });
+
+test('the file view speaks the account language, else the phone language', async () => {
+  const { accountLocaleOf, explorerLocale, readAccountLocale } = load('locale', { './server-url': urls });
+  assert.equal(accountLocaleOf({ user: { locale: ' de ' } }), 'de');
+  assert.equal(accountLocaleOf({ user: { locale: null } }), '');
+  assert.equal(accountLocaleOf(null), '');
+  assert.equal(explorerLocale('de', 'tr-TR'), 'de');
+  assert.equal(explorerLocale('', 'tr-TR'), 'tr');
+  assert.equal(explorerLocale('', 'en-GB'), 'en');
+  assert.equal(explorerLocale('', ''), 'en');
+
+  const asked = [];
+  const answer = (status, body) => async (url, init) => {
+    asked.push({ url, auth: init.headers.Authorization });
+    return new Response(JSON.stringify(body), { status });
+  };
+  assert.equal(await readAccountLocale(base, 'k1', answer(200, { user: { locale: 'tr' } })), 'tr');
+  assert.deepEqual(asked[0], { url: `${base}/api/auth/me`, auth: 'Bearer k1' });
+  assert.equal(await readAccountLocale(base, 'k1', answer(401, {})), '');
+  assert.equal(await readAccountLocale(base, 'k1', async () => { throw new TypeError('offline'); }), '');
+});

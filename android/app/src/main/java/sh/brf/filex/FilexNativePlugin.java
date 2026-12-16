@@ -276,6 +276,19 @@ public class FilexNativePlugin extends Plugin {
         return kg.generateKey();
     }
 
+    /**
+     * The key that sealed a token, never a new one: removing the screen lock
+     * makes Android delete a key bound to it, and a key made now could not
+     * open what the old one sealed. Null when it is gone.
+     */
+    private SecretKey existingKey(boolean biometric) throws Exception {
+        String alias = biometric ? KEY_ALIAS + ".biometric" : KEY_ALIAS;
+        KeyStore ks = KeyStore.getInstance(KEYSTORE);
+        ks.load(null);
+        if (!ks.containsAlias(alias)) return null;
+        return ((KeyStore.SecretKeyEntry) ks.getEntry(alias, null)).getSecretKey();
+    }
+
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
@@ -470,8 +483,14 @@ public class FilexNativePlugin extends Plugin {
             boolean biometric = parts[0].equals("bio");
             int start = parts.length == 2 ? 0 : 1; // existing PoC ciphertext
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            SecretKey sealedWith = biometric ? existingKey(true) : key(false);
+            if (sealedWith == null) {
+                dropBiometricKey();
+                call.reject("biometrics changed", "invalidated");
+                return;
+            }
             try {
-                c.init(Cipher.DECRYPT_MODE, key(biometric), new GCMParameterSpec(128, Base64.decode(parts[start], Base64.NO_WRAP)));
+                c.init(Cipher.DECRYPT_MODE, sealedWith, new GCMParameterSpec(128, Base64.decode(parts[start], Base64.NO_WRAP)));
             } catch (KeyPermanentlyInvalidatedException gone) {
                 dropBiometricKey();
                 call.reject("biometrics changed", "invalidated");

@@ -5,6 +5,7 @@ import { FilexNative, hasNative } from './native';
 import { Capacitor } from '@capacitor/core';
 import { mountOfflineTools, supportsPins } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
+import { explorerLocale, readAccountLocale } from './locale';
 import { revokeToken } from './revoke';
 import { baseName, installSavePicker, interceptDownloads } from './save';
 import { initShare } from './share';
@@ -218,7 +219,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     sayError('connect', new Error(`${account.serverUrl}: HTTP ${storages.status}`));
     return;
   }
-  const mod = await loadExplorer();
+  const [mod, accountLocale] = await Promise.all([loadExplorer(), readAccountLocale(account.serverUrl, token)]);
   // Server-side language packs, with a limit, as the desktop app does.
   await mod.loadLocales?.({ base: account.serverUrl, timeoutMs: 10000 }).catch(() => undefined);
   const slot = $('#fx');
@@ -237,6 +238,8 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     pathPersist: 'none',
     trashVisible: true,
     theme: 'auto',
+    // Through config, not the locale attribute: the config wins over it.
+    locale: explorerLocale(accountLocale, navigator.language),
   };
   mountOfflineTools($('#offline-tools'), account, token, el);
   slot.append(el);
@@ -479,16 +482,19 @@ async function back(): Promise<void> {
     case 'loading': return;
     case 'explorer': {
       const fx = $('#fx');
-      const focused = document.activeElement;
-      if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
-        focused.blur();
-        return;
-      }
       // The explorer puts its dialogs, menus and tour on the page's body: the
       // last one open is the one on top.
       const open = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"], [role="dialog"], [role="menu"]')]
         .filter((el) => !$('#shell').contains(el) && el.getClientRects().length > 0)
         .pop();
+      // The keyboard takes the first Back itself, so a field still focused
+      // here has no keyboard left: in a dialog the same press closes the
+      // dialog, elsewhere it only leaves the field.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+        focused.blur();
+        if (!open?.contains(focused)) return;
+      }
       if (open) {
         press(open, { key: 'Escape', code: 'Escape' });
         return;
