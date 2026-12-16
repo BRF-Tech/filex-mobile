@@ -290,7 +290,14 @@ try {
       tap(await until('the saved account', savedRow, 10));
       await until('the file view', byId('menu-button'), 40);
       await sleep(1500);
+      // The offline files open by themselves; behind them, the file view says the server cannot be reached.
       await shot('unreachable');
+      const close = byId('offline-close')(screen());
+      if (shown(close)) {
+        tap(close);
+        await sleep(800);
+        await shot('unreachable-state');
+      }
     } finally {
       sh('cmd', 'connectivity', 'airplane-mode', 'disable');
     }

@@ -45,6 +45,13 @@ type View = 'connect' | 'waiting' | 'explorer' | 'signedout' | 'loading' | 'lock
 let view: View = 'loading';
 
 function show(next: View): void {
+  // What the last screen had in hand goes with it: a field's focus or a
+  // selected address would keep the keyboard or the system's copy bar over
+  // the next screen.
+  if (next !== view) {
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
+    window.getSelection()?.removeAllRanges();
+  }
   view = next;
   for (const id of ['connect', 'waiting', 'signedout', 'loading', 'locked']) $(`#${id}`).hidden = id !== next;
   $('#shell').hidden = next === 'explorer';
