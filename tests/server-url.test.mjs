@@ -71,11 +71,12 @@ test('an http account is marked not encrypted wherever its address is shown', ()
   const main = read('src/main.ts');
   for (const where of [/function setAppBar[\s\S]*?label\.insecure\) line\.append\(insecureMark\(\)/,
     /lines\.append\(email, server\);\s*if \(label\.insecure\) lines\.append\(insecureMark\(\)\)/,
-    /function lock\([\s\S]*?label\.insecure \? \[' · ', insecureMark\(\)\]/,
+    /function accountLine[\s\S]*?label\.insecure \? \[' ', insecureMark\(\)\]/,
+    /function lock\([\s\S]*?accountLine\(account\)/, /function signedOut\([\s\S]*?accountLine\(account\)/,
     /\$\('#insecure-note'\)\.hidden = !isPlainHttp\(/, /\$\('#server'\)\.addEventListener\('input', updateInsecureNote\)/]) {
     assert.match(main, where);
   }
-  assert.match(read('index.html'), /<p class="hint insecure" id="insecure-note" role="status" hidden data-s="insecureNote">/);
+  assert.match(read('index.html'), /<p class="notice warn" id="insecure-note" role="status" hidden data-icon="warning"><span data-s="insecureNote">/);
   const strings = read('src/strings.ts');
   assert.match(strings, /insecure: 'Connection not encrypted'/);
   assert.match(strings, /insecure: 'Bağlantı şifresiz'/);

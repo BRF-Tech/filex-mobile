@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="splash_background">#12151B</color>
+    <!-- The explorer's dark tokens (@brftech/filex style.css, :root.dark). -->
+    <color name="splash_background">#1A1D23</color>
+    <color name="fx_bar">#1A1D23</color>
+    <color name="fx_page">#15171C</color>
+    <color name="fx_border">#2E333C</color>
+    <color name="fx_text">#E6E8EC</color>
+    <color name="fx_text_muted">#888F9B</color>
+    <color name="fx_primary">#5B8CFF</color>
+    <color name="fx_danger">#F87171</color>
+    <color name="fx_warning_ink">#EEBF70</color>
+    <bool name="fx_dark">true</bool>
 </resources>

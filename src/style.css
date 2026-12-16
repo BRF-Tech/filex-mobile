@@ -1,286 +1,688 @@
+/*
+ * The shell's own screens, in the explorer's design: every colour, the font,
+ * the radii and the shadows are the explorer's tokens (--fe-*, linked in
+ * index.html; light and dark through the `dark` class src/theme.ts keeps on
+ * <html>). Nothing here states a colour of its own: a palette chosen in the
+ * file view repaints these screens too (tests/look.test.mjs holds this).
+ *
+ * The sizes are the phone's: no control under 44px (the explorer's own touch
+ * size), text fields at 16px.
+ */
 :root {
-  color-scheme: light dark;
-  --bg: #ffffff;
-  --fg: #1d2330;
-  --muted: #5d6676;
-  --line: #d9dde5;
-  --accent: #2563eb;
-  --danger: #b42318;
-  --warn: #b54708;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12151b;
-    --fg: #e7eaf0;
-    --muted: #9aa3b2;
-    --line: #2b313c;
-    --accent: #5b8def;
-    --danger: #f97066;
-    --warn: #fdb022;
-  }
+  --touch: 44px;
+  --bar-h: 56px;
+  /* The explorer's contract for a host's strips: its dialogs and screens
+     start below the status bar and end above the gesture bar. */
+  --fe-overlay-top: env(safe-area-inset-top, 0px);
+  --fe-overlay-bottom: env(safe-area-inset-bottom, 0px);
 }
 html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
-  color: var(--fg);
 }
 body {
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  box-sizing: border-box;
+  font: 14px/1.5 var(--fe-font, system-ui), sans-serif;
+  color: var(--fe-text, CanvasText);
+  background: var(--fe-login-ground, Canvas);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
-#shell {
-  max-width: 28rem;
-  margin: 0 auto;
-  padding: 1rem 1.25rem 2rem;
+body:has(#workspace:not([hidden])) {
+  background: var(--fe-bg, Canvas);
 }
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  font-weight: 600;
-  font-size: 1.1rem;
+
+/* An element the app hides stays hidden, whatever display a rule below gives it. */
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar, #transfer, #workspace > .notice) [hidden],
+:where(#shell, #workspace, #offline-sheet, #ask, #share-bar, #transfer)[hidden] {
+  display: none !important;
 }
-.mark {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
+
 /*
  * The explorer renders into #fx in this same document, not in a shadow root.
  * Element rules name the shell's own surfaces so they never reach its
  * buttons, inputs and headings. :where() adds no specificity.
  */
 :where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) h1 {
-  font-size: 1.25rem;
-  margin: 1.25rem 0 1rem;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  text-align: center;
 }
 :where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) h2 {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--muted);
-  margin: 1.25rem 0 0.5rem;
+  margin: 0 0 var(--fe-gap-xs);
+  font-size: var(--fe-text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fe-text-muted);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) p {
+  margin: 0;
 }
 :where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label:not([hidden]) {
   display: block;
-  font-size: 0.9rem;
-  color: var(--muted);
-  margin-bottom: 0.35rem;
-}
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text'],
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='url'] {
-  width: 100%;
-  box-sizing: border-box;
-  font-size: 1rem;
-  padding: 0.7rem 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-}
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button {
-  font: inherit;
-  font-size: 0.95rem;
-  min-height: 44px;
-  padding: 0.55rem 1rem;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: inherit;
-  -webkit-tap-highlight-color: transparent;
-}
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button:active {
-  background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary,
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.secondary {
-  width: 100%;
-  margin-top: 0.75rem;
+  margin: 0 0 6px;
+  font-size: var(--fe-text-md);
   font-weight: 600;
 }
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text'] {
+  width: 100%;
+  box-sizing: border-box;
+  height: 48px;
+  padding: 0 14px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--fe-text);
+  background: var(--fe-bg-elev);
+  border: 1px solid var(--fe-border);
+  border-radius: var(--fe-radius);
+  outline: none;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text']::placeholder {
+  color: var(--fe-text-muted);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text']:focus {
+  border-color: var(--fe-primary);
+  box-shadow: 0 0 0 3px var(--fe-primary-soft);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fe-gap-sm);
+  box-sizing: border-box;
+  min-height: var(--touch);
+  padding: 0 var(--fe-gap-lg);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fe-text);
+  background: var(--fe-bg);
+  border: 1px solid var(--fe-border-strong);
+  border-radius: var(--fe-radius);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button:active:not(:disabled) {
+  background: var(--fe-bg-hover);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) :focus-visible {
+  outline: 2px solid var(--fe-primary);
+  outline-offset: 2px;
+}
 :where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  color: var(--fe-text-on-primary);
+  background: var(--fe-primary);
+  border-color: var(--fe-primary);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary:active:not(:disabled) {
+  background: var(--fe-primary-hover);
+  border-color: var(--fe-primary-hover);
 }
 :where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.secondary {
-  color: var(--accent);
-  border-color: var(--accent);
+  color: var(--fe-primary-ink);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.ghost {
+  color: var(--fe-text-muted);
+  background: transparent;
+  border-color: transparent;
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.danger {
+  color: var(--fe-text-on-primary);
+  background: var(--fe-danger);
+  border-color: var(--fe-danger);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.danger:active:not(:disabled) {
+  background: var(--fe-danger-hover);
+  border-color: var(--fe-danger-hover);
 }
 :where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.icon {
-  width: 44px;
-  height: 44px;
+  width: var(--touch);
+  height: var(--touch);
   min-height: 0;
   padding: 0;
+  flex-shrink: 0;
+  color: var(--fe-text-muted);
+  background: transparent;
   border: 0;
-  border-radius: 50%;
-  display: inline-grid;
-  place-items: center;
+  border-radius: var(--fe-radius-md);
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.icon:active:not(:disabled) {
+  color: var(--fe-text);
+  background: var(--fe-bg-hover);
+}
+
+/* ── the screens before the file view: the product's sign-in ground ── */
+#shell:not([hidden]) {
+  box-sizing: border-box;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(env(safe-area-inset-top) + 20px) calc(env(safe-area-inset-right) + 16px)
+    calc(env(safe-area-inset-bottom) + 28px) calc(env(safe-area-inset-left) + 16px);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 8px 0 20px;
   flex-shrink: 0;
 }
-.row {
+.brand .mark {
+  display: block;
+  width: 36px;
+  height: 36px;
+}
+.wordmark {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+#shell[data-view='loading'] .brand {
+  display: none;
+}
+.page:not([hidden]) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 420px;
   display: flex;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: var(--fe-gap);
 }
-.hint,
-.muted {
-  color: var(--muted);
-  font-size: 0.85rem;
-  line-height: 1.4;
-  margin: 0.5rem 0 0;
+.page.center:not([hidden]) {
+  flex: 1;
+  justify-content: center;
 }
-.error {
-  color: var(--danger);
-  font-size: 0.9rem;
-  min-height: 1.2em;
-  margin-top: 0.75rem;
+.card {
+  box-sizing: border-box;
+  padding: 20px;
+  background: var(--fe-login-card);
+  border: 1px solid var(--fe-border);
+  border-radius: var(--fe-radius-lg);
+  box-shadow: var(--fe-shadow-sm);
 }
-#fallback {
-  margin-top: 1.25rem;
-  padding-top: 0.25rem;
-  border-top: 1px solid var(--line);
+.card[hidden] {
+  display: none;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label.check:not([hidden]) {
+#shell .card > button.primary,
+#shell .card > button.secondary,
+#shell form button.primary,
+#shell form button.secondary,
+#shell .actions > button {
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
+}
+#shell .card > button + button,
+#shell form button {
+  margin-top: var(--fe-gap-sm);
+}
+.field {
+  position: relative;
+}
+.field-icon {
+  position: absolute;
+  inset-inline-start: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  color: var(--fe-text-muted);
+  pointer-events: none;
+}
+.field-icon svg {
+  width: 20px;
+  height: 20px;
+}
+#shell .field input[type='text'] {
+  padding-inline-start: 44px;
+}
+.hint {
+  margin-top: var(--fe-gap-sm);
+  font-size: var(--fe-text-md);
+  line-height: 1.5;
+  color: var(--fe-text-muted);
+}
+.or:not([hidden]) {
   display: flex;
-  gap: 0.6rem;
+  align-items: center;
+  gap: var(--fe-gap);
+  margin: 18px 0 6px;
+  font-size: var(--fe-text-xs);
+  color: var(--fe-text-muted);
+}
+.or::before,
+.or::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--fe-border);
+}
+#shell label.check:not([hidden]) {
+  display: flex;
   align-items: flex-start;
-  color: var(--fg);
-  margin: 0.75rem 0 0;
-  line-height: 1.35;
+  gap: var(--fe-gap-sm);
+  margin: var(--fe-gap) 0 0;
+  padding: 2px 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label.check input {
-  width: 1.15rem;
-  height: 1.15rem;
-  margin: 0.05rem 0 0;
+#shell label.check input {
   flex-shrink: 0;
-  accent-color: var(--accent);
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--fe-primary);
+}
+
+/* A sentence that needs to be seen: a warning, a piece of news, an error. */
+.notice:not([hidden]),
+.error:not(:empty) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  font-size: var(--fe-text-md);
+  line-height: 1.45;
+  color: var(--fe-text);
+  border-radius: var(--fe-radius);
+  overflow-wrap: anywhere;
+}
+.notice svg {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+.notice.warn {
+  background: color-mix(in srgb, var(--fe-warning) 12%, var(--fe-login-card));
+  border: 1px solid color-mix(in srgb, var(--fe-warning) 45%, transparent);
+}
+.notice.warn svg {
+  color: var(--fe-warning);
+}
+.notice.info {
+  background: var(--fe-primary-soft);
+  border: 1px solid color-mix(in srgb, var(--fe-primary) 30%, transparent);
+}
+.error:not(:empty) {
+  background: color-mix(in srgb, var(--fe-danger) 9%, var(--fe-login-card));
+  border: 1px solid color-mix(in srgb, var(--fe-danger) 40%, transparent);
+  border-inline-start-width: 3px;
+}
+.error:empty {
+  display: none;
+}
+#connect-form .notice {
+  margin-top: var(--fe-gap-sm);
+}
+#connect-form button.primary {
+  margin-top: var(--fe-gap);
+}
+
+/* "Connection not encrypted": a mark beside an http account, wherever it is shown. */
+.insecure {
+  display: inline-block;
+  padding: 0 7px;
+  font-size: var(--fe-text-xs);
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--fe-warning) 55%, var(--fe-text));
+  background: color-mix(in srgb, var(--fe-warning) 14%, transparent);
+  border-radius: 999px;
+  vertical-align: 1px;
 }
 
 /* Saved accounts: one row each, opened with a tap; sign-out at the end. */
+#accounts {
+  margin: 0 -8px -8px;
+}
 .account {
   display: flex;
   align-items: center;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  margin-bottom: 0.5rem;
-  padding-right: 0.25rem;
+  gap: var(--fe-gap-xs);
 }
-.account-open {
+.account + .account {
+  border-top: 1px solid var(--fe-border-soft);
+}
+#shell .account-open {
   flex: 1;
   min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  min-height: 64px;
+  justify-content: flex-start;
+  gap: var(--fe-gap);
+  padding: 8px;
+  font-weight: 400;
+  text-align: start;
+  background: transparent;
   border: 0;
-  text-align: left;
-  padding: 0.55rem 0.75rem;
 }
 .avatar {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
-  font-weight: 600;
-  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--fe-primary-ink);
+  background: var(--fe-primary-soft);
+  border-radius: 50%;
 }
 .lines {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  align-items: flex-start;
+  gap: 2px;
 }
-.lines span,
-.who span {
+.lines > span,
+.who > span {
+  max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.lines .server,
-#appbar-server {
-  color: var(--muted);
-  font-size: 0.8rem;
+.lines .email {
+  font-size: 15px;
+  font-weight: 600;
+}
+.lines .server {
+  font-size: var(--fe-text-md);
+  color: var(--fe-text-muted);
+}
+.lines .server svg {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
 }
 
-/* The file view: one bar on top, the explorer, and the actions of one file under it. */
+/* Loading: the app's mark, what it waits for, and a bar that moves. */
+#loading:not([hidden]) {
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.boot-mark .mark {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--fe-gap);
+}
+.boot-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.boot-sub {
+  font-size: var(--fe-text-md);
+  color: var(--fe-text-muted);
+  overflow-wrap: anywhere;
+}
+.boot-bar {
+  position: relative;
+  width: 190px;
+  height: 3px;
+  margin-top: var(--fe-gap-lg);
+  overflow: hidden;
+  background: var(--fe-border);
+  border-radius: 2px;
+}
+.boot-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: var(--fe-primary);
+  border-radius: 2px;
+  animation: boot-slide 1.15s ease-in-out infinite;
+}
+@keyframes boot-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-bar::after { animation: none; width: 100%; opacity: 0.5; }
+}
+
+/* A screen with one state to say: its icon, the title, the account, the ways on. */
+.state-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto var(--fe-gap);
+  color: var(--fe-primary-ink);
+  background: var(--fe-primary-soft);
+  border-radius: 50%;
+}
+.state-icon svg {
+  width: 24px;
+  height: 24px;
+}
+#waiting .card,
+#locked .card,
+#signedout .card {
+  text-align: center;
+}
+#waiting .hint,
+#signedout .hint {
+  margin-top: var(--fe-gap-sm);
+}
+.server-line {
+  margin: 6px 0 var(--fe-gap-lg);
+  font-size: var(--fe-text-md);
+  color: var(--fe-text-muted);
+  overflow-wrap: anywhere;
+}
+.server-line:empty {
+  display: none;
+}
+#code-form {
+  margin-top: var(--fe-gap-lg);
+  padding-top: var(--fe-gap-lg);
+  text-align: start;
+  border-top: 1px solid var(--fe-border-soft);
+}
+#waiting .error,
+#locked .error {
+  margin-top: var(--fe-gap);
+  text-align: start;
+}
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fe-gap-sm);
+}
+
+/* ── the file view: one bar on top, the explorer, the actions of one file ── */
 #workspace:not([hidden]) {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   height: 100%;
+  background: var(--fe-bg);
+}
+/* Above the gesture bar, unless the file's actions are there to fill it. */
+#workspace:not(:has(#file-actions:not([hidden]))) {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 #appbar {
+  box-sizing: border-box;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 0.6rem;
-  height: 48px;
-  padding: 0 0.25rem 0 0.75rem;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
+  gap: 10px;
+  min-height: calc(var(--bar-h) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 4px) 0 calc(env(safe-area-inset-left) + 14px);
+  background: var(--fe-bg-elev);
+  border-bottom: 1px solid var(--fe-border);
 }
 #appbar .mark {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  display: block;
+  width: 28px;
+  height: 28px;
 }
 .who {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  line-height: 1.2;
+  line-height: 1.3;
 }
 #appbar-email {
-  font-size: 0.95rem;
+  font-size: 15px;
   font-weight: 600;
+}
+#appbar-server {
+  font-size: var(--fe-text-sm);
+  color: var(--fe-text-muted);
+}
+#appbar-server .insecure {
+  margin-inline-end: 6px;
 }
 #app-menu:not([hidden]) {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 44px);
-  right: calc(env(safe-area-inset-right) + 0.5rem);
+  top: calc(env(safe-area-inset-top) + var(--bar-h) - 6px);
+  right: calc(env(safe-area-inset-right) + 8px);
   z-index: 2147483001;
   display: flex;
   flex-direction: column;
-  min-width: 14rem;
-  max-width: calc(100vw - 1rem);
-  padding: 0.35rem 0;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+  min-width: 15rem;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  background: var(--fe-bg);
+  border: 1px solid var(--fe-border);
+  border-radius: var(--fe-radius-lg);
+  box-shadow: var(--fe-shadow);
 }
 #app-menu button {
-  border: 0;
-  border-radius: 0;
+  justify-content: flex-start;
+  gap: var(--fe-gap);
   min-height: 48px;
-  text-align: left;
-  padding: 0 1rem;
+  padding: 0 var(--fe-gap);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: start;
+  background: transparent;
+  border: 0;
 }
-#fx { flex: 1; min-height: 0; }
-#fx > .unreachable { padding: 1rem 1.25rem; }
-#file-actions:not([hidden]) {
-  display: flex;
+#app-menu button svg {
   flex-shrink: 0;
-  border-top: 1px solid var(--line);
-  background: var(--bg);
+  width: 20px;
+  height: 20px;
+  color: var(--fe-text-muted);
+}
+#app-menu hr {
+  width: 100%;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--fe-border);
+  border: 0;
+}
+#memory-note:not([hidden]) {
+  margin: var(--fe-gap-sm) var(--fe-gap) 0;
+  background: color-mix(in srgb, var(--fe-warning) 12%, var(--fe-bg));
+  border: 1px solid color-mix(in srgb, var(--fe-warning) 45%, transparent);
+}
+#memory-note svg {
+  color: var(--fe-warning);
+}
+#fx {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Nothing to list: the server cannot be reached, no offline files yet. */
+.empty-state {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--fe-gap-sm);
+  max-width: 24rem;
+  margin: 0 auto;
+  padding: 56px 24px;
+  text-align: center;
+  color: var(--fe-text-muted);
+}
+.empty-state > svg {
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--fe-gap-xs);
+}
+.empty-state p {
+  margin: 0;
+}
+.empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fe-text);
+}
+.empty-state .empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--fe-gap-sm);
+  margin-top: var(--fe-gap);
+}
+.empty-state .empty-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fe-gap-sm);
+  min-height: var(--touch);
+  padding: 0 var(--fe-gap-lg);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fe-text);
+  background: var(--fe-bg);
+  border: 1px solid var(--fe-border-strong);
+  border-radius: var(--fe-radius);
+}
+.empty-state .empty-actions button svg {
+  width: 18px;
+  height: 18px;
+}
+.empty-state .empty-actions button.primary {
+  color: var(--fe-text-on-primary);
+  background: var(--fe-primary);
+  border-color: var(--fe-primary);
+}
+
+#file-actions:not([hidden]) {
+  flex-shrink: 0;
+  display: flex;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--fe-bg-elev);
+  border-top: 1px solid var(--fe-border);
 }
 #file-actions button {
   flex: 1;
   min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 64px;
+  padding: 6px 4px;
+  font-size: var(--fe-text-xs);
+  font-weight: 500;
+  background: transparent;
   border: 0;
   border-radius: 0;
-  min-height: 56px;
-  padding: 0.35rem 0.25rem;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.15rem;
-  font-size: 0.75rem;
+}
+#file-actions button svg {
+  color: var(--fe-text-muted);
 }
 #file-actions button span {
   max-width: 100%;
@@ -288,137 +690,194 @@ body {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* The offline files, over the file view. */
 #offline-sheet:not([hidden]) {
   position: fixed;
   inset: 0;
   z-index: 2147483002;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--fe-bg);
 }
 #offline-sheet header {
+  box-sizing: border-box;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  height: 52px;
-  padding: 0 0.25rem 0 1.25rem;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
+  min-height: calc(var(--bar-h) + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 4px) 0 calc(env(safe-area-inset-left) + 16px);
+  background: var(--fe-bg-elev);
+  border-bottom: 1px solid var(--fe-border);
 }
 #offline-sheet h2 {
   flex: 1;
   margin: 0;
-  font-size: 1.05rem;
-  color: var(--fg);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fe-text);
 }
 #offline-list {
   flex: 1;
   overflow: auto;
-  padding: 0.5rem 0.75rem 1rem 1.25rem;
-  color: var(--muted);
+  padding: 4px env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 .pin {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
-  border-bottom: 1px solid var(--line);
+  gap: var(--fe-gap-xs);
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--fe-border-soft);
 }
-.pin-open {
+#offline-sheet .pin-open {
   flex: 1;
   min-width: 0;
+  justify-content: flex-start;
+  gap: var(--fe-gap);
+  min-height: 60px;
+  padding: 8px;
+  font-weight: 400;
+  text-align: start;
+  background: transparent;
   border: 0;
-  text-align: left;
-  padding: 0.6rem 0;
-  color: var(--fg);
+}
+.pin-open > svg {
+  flex-shrink: 0;
+  color: var(--fe-text-muted);
+}
+.pin-name {
+  font-size: 14px;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
+.pin-where {
+  font-size: var(--fe-text-sm);
+  color: var(--fe-text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* A line about a file being fetched or saved. */
 #transfer {
   position: fixed;
-  left: 1rem;
-  right: 1rem;
-  bottom: calc(env(safe-area-inset-bottom) + 1rem);
+  left: 16px;
+  right: 16px;
+  bottom: calc(env(safe-area-inset-bottom) + 16px);
   z-index: 2147483003;
+  box-sizing: border-box;
+  max-width: 26rem;
   margin: 0 auto;
-  max-width: 24rem;
-  padding: 0.75rem 1rem;
-  border-radius: 8px;
-  background: #2f3440;
-  color: #fff;
-  font-size: 0.9rem;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  padding: 12px 16px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--fe-bg);
+  background: var(--fe-text);
+  border-radius: var(--fe-radius-md);
+  box-shadow: var(--fe-shadow-sm);
 }
 #workspace:has(#file-actions:not([hidden])) ~ #transfer {
-  bottom: calc(env(safe-area-inset-bottom) + 4.5rem);
+  bottom: calc(env(safe-area-inset-bottom) + 80px);
 }
 #workspace[hidden] ~ #transfer,
-#transfer[hidden] { display: none; }
+#transfer[hidden] {
+  display: none;
+}
+
+/* A question with two answers, in the explorer's dialog look. */
 #ask:not([hidden]) {
   position: fixed;
   inset: 0;
   z-index: 2147483004;
   display: grid;
   place-items: center;
-  padding: 1.5rem;
-  background: rgba(0, 0, 0, 0.4);
+  padding: 24px;
+  /* The explorer's own dialog backdrop: one darkening for every theme. */
+  background: rgba(17, 24, 39, .55);
 }
 .ask-card {
+  box-sizing: border-box;
   width: 100%;
-  max-width: 22rem;
-  background: var(--bg);
-  border-radius: 16px;
-  padding: 1.25rem 1.25rem 0.75rem;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
+  max-width: 24rem;
+  padding: 20px;
+  background: var(--fe-bg);
+  border: 1px solid var(--fe-border);
+  border-radius: var(--fe-radius-lg);
+  box-shadow: var(--fe-shadow);
 }
 #ask-text {
-  margin: 0 0 1rem;
-  line-height: 1.45;
+  margin: 0 0 20px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .ask-buttons {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 0.25rem;
+  gap: var(--fe-gap-sm);
 }
 .ask-buttons button {
-  border: 0;
-  color: var(--accent);
-  font-weight: 600;
-}
-/* An http account: its connection is not encrypted, said wherever the account is shown. */
-.insecure {
-  color: var(--warn);
-}
-.lines .insecure,
-#appbar-server .insecure,
-#locked-account .insecure {
-  font-weight: 600;
-}
-.lines .insecure {
-  font-size: 0.8rem;
-}
-.lines .server svg {
-  vertical-align: -2px;
-}
-#share-bar {
-  position: fixed;
-  left: 0.75rem;
-  right: 0.75rem;
-  bottom: calc(0.75rem + env(safe-area-inset-bottom));
-  z-index: 2147483000;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 0.9rem 1rem;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
-}
-#share-bar strong {
-  display: block;
-  margin-bottom: 0.25rem;
-}
-#share-bar .row button:first-child {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  flex: 0 1 auto;
 }
 
+/* Files another app shared: where they go, then upload. */
+#share-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  z-index: 2147483000;
+  box-sizing: border-box;
+  max-width: 30rem;
+  margin: 0 auto;
+  padding: 14px;
+  background: var(--fe-bg);
+  border: 1px solid var(--fe-border);
+  border-radius: var(--fe-radius-lg);
+  box-shadow: var(--fe-shadow);
+}
+.share-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--fe-gap);
+}
+.share-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--fe-primary-ink);
+  background: var(--fe-primary-soft);
+  border-radius: 50%;
+}
+.share-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.share-text strong {
+  font-size: 15px;
+}
+.share-text .muted {
+  font-size: var(--fe-text-md);
+  color: var(--fe-text-muted);
+}
+#share-bar .row {
+  display: flex;
+  gap: var(--fe-gap-sm);
+  margin-top: var(--fe-gap);
+}
+#share-bar .row button {
+  flex: 1;
+  min-width: 0;
+}
 /* Do not cover Connect or the live site's handoff with a pending device share. */
-#workspace[hidden] ~ #share-bar { display: none; }
+#workspace[hidden] ~ #share-bar {
+  display: none;
+}
+#share-bar[hidden] {
+  display: none;
+}

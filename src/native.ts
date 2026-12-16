@@ -61,6 +61,12 @@ export interface FilexNativePlugin {
   deleteToken(options: { account: string }): Promise<void>;
   /** Whether the lock can work here: `none-enrolled` = no screen lock; `unknown` on Android 9 and 10 (the prompt will say). */
   biometricStatus(): Promise<{ status: 'available' | 'none-enrolled' | 'unavailable' | 'unknown' }>;
+  /**
+   * The system bars over the page: light icons over a dark page, and `color`
+   * (#rrggbb) behind them where the page does not reach under them (older
+   * Android WebViews keep the page between the bars).
+   */
+  setBarStyle(options: { dark: boolean; color?: string }): Promise<void>;
   /** The name the server lists this phone's key under ("filex Android - Google Pixel 8"). */
   deviceLabel(): Promise<{ label: string }>;
   /** The system share sheet for a downloaded file. */

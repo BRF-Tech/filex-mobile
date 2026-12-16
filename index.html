@@ -5,76 +5,119 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <title>filex</title>
+    <!--
+      The explorer's own stylesheet, for its tokens (--fe-*): every colour,
+      font, radius and shadow of the shell's screens comes from them, so the
+      shell and the file view are one design in light and dark (the desktop
+      app's screens do the same). The explorer injects the same rules again
+      when it loads; this copy is here for the first frame, before it has.
+    -->
+    <link rel="stylesheet" href="/explorer/style.css" />
+    <script>
+      // Light or dark before the first frame: the explorer's theme setting
+      // when there is one, else the system's (src/theme.ts follows it after).
+      (function () {
+        var mode = null;
+        try { mode = localStorage.getItem('filex.thememode'); } catch (e) { /* blocked */ }
+        var dark = mode === 'dark' || (mode !== 'light' && !!(window.matchMedia
+          && window.matchMedia('(prefers-color-scheme: dark)').matches));
+        document.documentElement.classList.toggle('dark', dark);
+        document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
   </head>
   <body>
-    <main id="shell">
-      <header class="brand"><img class="mark" src="./logo.png" alt="" /><span>filex</span></header>
+    <main id="shell" data-view="loading">
+      <header class="brand"><span data-mark></span><span class="wordmark">filex</span></header>
 
-      <section id="connect" hidden>
-        <div id="saved" hidden>
+      <section id="connect" class="page" hidden>
+        <h1 data-s="title"></h1>
+        <div id="saved" class="card" hidden>
           <h2 data-s="savedAccounts"></h2>
           <div id="accounts"></div>
         </div>
-        <h1 data-s="title"></h1>
-        <form id="connect-form" autocomplete="off">
+        <form id="connect-form" class="card" autocomplete="off">
           <label for="server" data-s="serverLabel"></label>
-          <input id="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />
-          <p class="hint insecure" id="insecure-note" role="status" hidden data-s="insecureNote"></p>
+          <div class="field">
+            <span class="field-icon" data-icon="server"></span>
+            <input id="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />
+          </div>
+          <p class="notice warn" id="insecure-note" role="status" hidden data-icon="warning"><span data-s="insecureNote"></span></p>
           <button class="primary" id="live" type="submit" data-s="live"></button>
           <p class="hint" data-s="liveHint" id="live-hint"></p>
           <div id="fallback">
+            <p class="or" id="or"><span data-s="or"></span></p>
             <button class="secondary" type="submit" id="pair" data-s="continue"></button>
             <label id="biometric-choice" class="check" hidden><input id="biometric" type="checkbox" /> <span data-s="biometric"></span></label>
             <p class="hint" data-s="hint"></p>
           </div>
         </form>
-        <p class="hint" id="connect-note" role="status" hidden></p>
-        <p class="error" data-error></p>
+        <p class="notice info" id="connect-note" role="status" hidden></p>
+        <p class="error" data-error role="alert"></p>
       </section>
 
-      <section id="loading" hidden role="status" data-s="loading"></section>
-      <section id="waiting" hidden>
-        <h1 data-s="waitingTitle"></h1>
-        <p class="muted" id="waiting-server"></p>
-        <p class="hint" data-s="waitingBody"></p>
-        <form id="code-form" autocomplete="off">
-          <label for="code" data-s="codeLabel"></label>
-          <input id="code" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" />
-          <button class="primary" type="submit" data-s="useCode"></button>
-        </form>
-        <div class="row">
-          <button id="open-again" type="button" data-s="openAgain"></button>
-          <button id="cancel" type="button" data-s="cancel"></button>
+      <section id="loading" class="page center" hidden role="status">
+        <span class="boot-mark" data-mark></span>
+        <p class="boot-title" id="loading-text" data-s="loading"></p>
+        <p class="boot-sub" id="loading-server"></p>
+        <div class="boot-bar" aria-hidden="true"></div>
+      </section>
+
+      <section id="waiting" class="page" hidden>
+        <div class="card">
+          <span class="state-icon" data-icon="open"></span>
+          <h1 data-s="waitingTitle"></h1>
+          <p class="server-line" id="waiting-server"></p>
+          <p class="hint" data-s="waitingBody"></p>
+          <form id="code-form" autocomplete="off">
+            <label for="code" data-s="codeLabel"></label>
+            <input id="code" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" />
+            <button class="primary" type="submit" data-s="useCode"></button>
+          </form>
+          <p class="error" data-error role="alert"></p>
         </div>
-        <p class="error" data-error></p>
+        <div class="actions">
+          <button id="open-again" class="secondary" type="button" data-s="openAgain"></button>
+          <button id="cancel" class="ghost" type="button" data-s="cancel"></button>
+        </div>
       </section>
 
-      <section id="signedout" hidden>
-        <h1 id="signedout-reason" data-s="signedOut"></h1>
-        <button id="signin-again" class="primary" type="button" data-s="signInAgain"></button>
-        <button id="signout" class="secondary" type="button" data-s="signOut"></button>
+      <section id="signedout" class="page center" hidden>
+        <div class="card">
+          <span class="state-icon" data-icon="signOut"></span>
+          <h1 data-s="signedOutTitle"></h1>
+          <p class="hint" id="signedout-reason"></p>
+          <p class="server-line" id="signedout-account"></p>
+          <button id="signin-again" class="primary" type="button" data-s="signInAgain"></button>
+          <button id="signout" class="secondary" type="button" data-s="signOut"></button>
+        </div>
       </section>
 
-      <section id="locked" hidden>
-        <h1 data-s="lockedTitle"></h1>
-        <p class="muted" id="locked-account"></p>
-        <button id="unlock" class="primary" type="button" data-s="unlock"></button>
-        <button id="locked-other" class="secondary" type="button" data-s="otherAccount"></button>
-        <p class="error" data-error></p>
+      <section id="locked" class="page center" hidden>
+        <div class="card">
+          <span class="state-icon" data-icon="lock"></span>
+          <h1 data-s="lockedTitle"></h1>
+          <p class="server-line" id="locked-account"></p>
+          <button id="unlock" class="primary" type="button" data-s="unlock"></button>
+          <button id="locked-other" class="secondary" type="button" data-s="otherAccount"></button>
+          <p class="error" data-error role="alert"></p>
+        </div>
       </section>
     </main>
 
     <div id="workspace" hidden>
       <header id="appbar">
-        <img class="mark" src="./logo.png" alt="" />
+        <span data-mark></span>
         <div class="who"><span id="appbar-email"></span><span id="appbar-server"></span></div>
-        <button type="button" id="menu-button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/></svg></button>
+        <button type="button" id="menu-button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu" data-icon="more"></button>
       </header>
       <div id="app-menu" role="menu" hidden>
-        <button type="button" role="menuitem" id="menu-offline" data-s="offline"></button>
-        <button type="button" role="menuitem" id="switch-account" data-s="switchAccount"></button>
-        <button type="button" role="menuitem" id="workspace-signout" data-s="signOut"></button>
+        <button type="button" role="menuitem" id="menu-offline" data-icon="pin"><span data-s="offline"></span></button>
+        <button type="button" role="menuitem" id="switch-account" data-icon="users"><span data-s="switchAccount"></span></button>
+        <hr />
+        <button type="button" role="menuitem" id="workspace-signout" data-icon="signOut"><span data-s="signOut"></span></button>
       </div>
+      <p id="memory-note" class="notice warn" hidden data-icon="info"><span data-s="memoryOnly"></span></p>
       <div id="fx"></div>
       <nav id="file-actions" hidden></nav>
     </div>
@@ -82,7 +125,7 @@
     <section id="offline-sheet" role="dialog" aria-modal="true" aria-labelledby="offline-title" hidden>
       <header>
         <h2 id="offline-title" data-s="offline"></h2>
-        <button type="button" id="offline-close" class="icon"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <button type="button" id="offline-close" class="icon" data-icon="close"></button>
       </header>
       <div id="offline-list"></div>
     </section>
@@ -93,20 +136,23 @@
       <div class="ask-card">
         <p id="ask-text"></p>
         <div class="ask-buttons">
-          <button type="button" id="ask-no" data-s="cancel"></button>
-          <button type="button" id="ask-yes"></button>
+          <button type="button" id="ask-no" class="ghost" data-s="cancel"></button>
+          <button type="button" id="ask-yes" class="primary"></button>
         </div>
       </div>
     </div>
 
-    <p id="memory-note" class="hint" hidden data-s="memoryOnly"></p>
-
     <aside id="share-bar" hidden>
-      <strong data-share-title></strong>
-      <span class="muted" data-share-body></span>
+      <div class="share-head">
+        <span class="share-icon" data-icon="upload"></span>
+        <div class="share-text">
+          <strong data-share-title></strong>
+          <span class="muted" data-share-body></span>
+        </div>
+      </div>
       <div class="row">
-        <button type="button" id="share-upload" data-share-upload></button>
-        <button type="button" id="share-dismiss" data-share-dismiss></button>
+        <button type="button" id="share-dismiss" class="ghost" data-share-dismiss></button>
+        <button type="button" id="share-upload" class="primary" data-share-upload></button>
       </div>
     </aside>
 

@@ -19,8 +19,12 @@ let pending: SharedFile[] = [];
 let skipped = 0;
 let uploading = false;
 
-export async function initShare(explorer: () => HTMLElement | null): Promise<void> {
+/** Says a failure where the app says file news (the status line), not in an English alert(). */
+let say: (text: string, linger?: boolean) => void = () => undefined;
+
+export async function initShare(explorer: () => HTMLElement | null, notify?: (text: string, linger?: boolean) => void): Promise<void> {
   if (!hasNative()) return;
+  if (notify) say = notify;
   const collect = async () => {
     const got = await FilexNative.takeShared();
     offer(got.files, got.skipped, explorer);
@@ -93,7 +97,7 @@ async function uploadHere(explorer: () => HTMLElement | null): Promise<void> {
     skipped -= unreadable;
     await FilexNative.releaseShared({ paths: batch.map((item) => item.path) }).catch(() => undefined);
   } catch {
-    alert(s.fileFailed);
+    say(s.fileFailed, true);
   } finally {
     uploading = false;
     render(explorer);

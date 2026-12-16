@@ -1,5 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The launch screen behind the icon; the same as the shell's page background (src/style.css). -->
-    <color name="splash_background">#FFFFFF</color>
+    <!--
+      The explorer's design tokens (@brftech/filex style.css, :root) for the
+      few screens Android draws itself: the launch screen, the server page's
+      bar and its question. tests/look.test.mjs keeps them equal to the
+      explorer's values; values-night holds the dark ones. Each colour names
+      its token without the leading dashes (XML comments cannot hold them).
+    -->
+    <!-- fe-login-ground (= fe-bg-elev): the shell's page behind the launch icon. -->
+    <color name="splash_background">#F7F8FB</color>
+    <!-- fe-bg-elev -->
+    <color name="fx_bar">#F7F8FB</color>
+    <!-- fe-bg -->
+    <color name="fx_page">#FFFFFF</color>
+    <!-- fe-border -->
+    <color name="fx_border">#E5E7EB</color>
+    <!-- fe-text -->
+    <color name="fx_text">#1F2937</color>
+    <!-- fe-text-muted -->
+    <color name="fx_text_muted">#6B7280</color>
+    <!-- fe-primary -->
+    <color name="fx_primary">#2F6CEB</color>
+    <!-- fe-danger -->
+    <color name="fx_danger">#DC2626</color>
+    <!-- fe-warning mixed into fe-text, as .insecure does (55%) -->
+    <color name="fx_warning_ink">#95691F</color>
+    <!-- The bar's icons: dark icons over a light page. -->
+    <bool name="fx_dark">false</bool>
 </resources>

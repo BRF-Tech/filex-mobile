@@ -19,6 +19,9 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
+        <!-- Android's own controls (the server page's question) in the explorer's blue. -->
+        <item name="colorAccent">@color/fx_primary</item>
+        <item name="colorPrimary">@color/fx_primary</item>
     </style>
 
 

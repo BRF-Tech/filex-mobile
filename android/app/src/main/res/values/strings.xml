@@ -5,10 +5,12 @@
     <string name="title_activity_main" translatable="false">filex</string>
     <string name="share_label">Upload to filex</string>
     <string name="unlock">Unlock filex</string>
-    <string name="unlock_detail">Verify your identity to use this account.</string>
+    <string name="unlock_detail">Verify it’s you to use this account.</string>
     <string name="live_refresh">Refresh</string>
     <string name="live_close">Close</string>
     <string name="live_confirm">Leave this page? Active transfers may stop.</string>
     <string name="live_error">Server page unavailable. Close to use the backup explorer.</string>
-    <string name="live_insecure">%1$s · Connection not encrypted</string>
+    <string name="live_insecure">Connection not encrypted</string>
+    <string name="live_stay">Stay</string>
+    <string name="live_confirm_refresh">Reload this page? Active transfers may stop.</string>
 </resources>

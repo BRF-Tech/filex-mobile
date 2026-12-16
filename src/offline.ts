@@ -70,6 +70,30 @@ async function shareCopy(fileId: string): Promise<void> {
   if (!shown) throw new Error('no share sheet');
 }
 
+/** The folder a server path is in, as the person reads it (`Files://Docs/a.pdf` → `Files › Docs`). */
+export function folderOf(path: string): string {
+  const m = path.match(/^([^/:]*):\/\/(.*)$/);
+  const parts = (m ? m[2] : path).split('/').filter(Boolean);
+  parts.pop();
+  return [m?.[1], ...parts].filter(Boolean).join(' › ');
+}
+
+/** The offline list with nothing in it: what it is for, or what went wrong. */
+function emptyPins(failed?: string): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'empty-state';
+  const title = document.createElement('p');
+  title.className = 'empty-title';
+  title.textContent = failed ?? s.emptyPins;
+  box.append(icon(failed ? 'warning' : 'pin'), title);
+  if (!failed) {
+    const hint = document.createElement('p');
+    hint.textContent = s.emptyPinsHint;
+    box.append(hint);
+  }
+  return box;
+}
+
 /** Called only after local unlock, even when the server is unreachable. */
 export function mountOfflineTools(ui: OfflineUi, account: Account, token: string, explorer?: HTMLElement): OfflineTools {
   const id = keyOf(account);
@@ -92,14 +116,24 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
     const { files } = await FilexNative.listPins({ account: id });
     if (!live()) return;
     ui.list.replaceChildren();
-    if (!files.length) ui.list.textContent = s.emptyPins;
+    if (!files.length) ui.list.append(emptyPins());
     for (const file of files) {
       const row = document.createElement('div');
       row.className = 'pin';
       const name = document.createElement('button');
       name.type = 'button';
       name.className = 'pin-open';
-      name.textContent = file.path;
+      // The file's name, and the folder it came from under it.
+      const lines = document.createElement('span');
+      lines.className = 'lines';
+      const title = document.createElement('span');
+      title.className = 'pin-name';
+      title.textContent = file.name;
+      const where = document.createElement('span');
+      where.className = 'pin-where';
+      where.textContent = folderOf(file.path);
+      lines.append(title, where);
+      name.append(icon('file'), lines);
       const remove = iconButton('remove', `${s.unpin}: ${file.name}`);
       row.append(
         wireButton(name, () => open(file.fileId), ui),
@@ -114,7 +148,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
   const tools: OfflineTools = {
     showPins: async () => {
       ui.showSheet();
-      await refresh().catch(() => { ui.list.textContent = s.fileFailed; });
+      await refresh().catch(() => { ui.list.replaceChildren(emptyPins(s.fileFailed)); });
     },
     send: async (path, name) => {
       const fileId = await fetchFile(path, name, false);

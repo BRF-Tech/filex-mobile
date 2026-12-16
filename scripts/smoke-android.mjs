@@ -22,113 +22,20 @@
 // failed); the last line is RESULT=pass or RESULT=fail, and the exit code is
 // non-zero when a step failed. Language-independent: the app's controls are
 // found by their ids, which uiautomator shows as resource-id.
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { APP, byId, device, parseArgs, shown, signInThroughBrowser, sleep } from './lib/device.mjs';
 
-const APP = 'sh.brf.filex';
-const args = parse(process.argv.slice(2));
+const args = parseArgs(process.argv.slice(2), ['fresh']);
 if (!args.serial || !args.server) {
   console.error('usage: node scripts/smoke-android.mjs --serial SERIAL --server URL --email EMAIL --password-file FILE [--apk APK] [--fresh] [--expect NAMES] [--out DIR] [--adb PATH]');
   process.exit(2);
 }
-const ADB = args.adb || process.env.ADB || 'adb';
 const password = args['password-file'] ? readFileSync(args['password-file'], 'utf8').trim() : '';
 if (args.out) mkdirSync(args.out, { recursive: true });
 let failed = false;
-
-function parse(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i++) {
-    const key = argv[i].replace(/^--/, '');
-    if (key === 'fresh') out.fresh = true;
-    else out[key] = argv[++i];
-  }
-  return out;
-}
-
-function adb(...rest) {
-  const r = spawnSync(ADB, ['-s', args.serial, ...rest], { encoding: 'buffer', maxBuffer: 64 << 20 });
-  if (r.error) throw r.error;
-  return { code: r.status, out: r.stdout.toString('utf8'), raw: r.stdout, err: r.stderr.toString('utf8') };
-}
-const sh = (...rest) => adb('shell', ...rest).out;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The screen's nodes: text, description, id (the HTML id for the app's own controls), class, centre. */
-function screen() {
-  sh('uiautomator', 'dump', '/sdcard/fx-smoke-ui.xml');
-  const xml = adb('exec-out', 'cat', '/sdcard/fx-smoke-ui.xml').out;
-  const nodes = [];
-  for (const m of xml.matchAll(/<node [^>]*>/g)) {
-    const attr = (k) => (m[0].match(new RegExp(`${k}="([^"]*)"`)) || [])[1] ?? '';
-    const b = attr('bounds').match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
-    if (!b) continue;
-    nodes.push({
-      text: unescape(attr('text')),
-      desc: unescape(attr('content-desc')),
-      id: attr('resource-id').split('/').pop(),
-      cls: attr('class').split('.').pop(),
-      pkg: attr('package'),
-      x: (Number(b[1]) + Number(b[3])) >> 1,
-      y: (Number(b[2]) + Number(b[4])) >> 1,
-      w: Number(b[3]) - Number(b[1]),
-      h: Number(b[4]) - Number(b[2]),
-    });
-  }
-  return nodes;
-}
-function unescape(s) {
-  return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-}
-/** A node with no area is in the tree but not on screen (under the keyboard, say): tapping its centre hits whatever covers it. */
-const shown = (n) => Boolean(n && n.w > 0 && n.h > 0);
-const tap = (n) => {
-  if (!shown(n)) throw new Error(`${n ? n.text || n.id || n.cls : 'the control'} is not on screen`);
-  sh('input', 'tap', String(n.x), String(n.y));
-};
-/** Closes the on-screen keyboard, which can cover a button: a phone's keyboard is taller than an emulator's. While it is open, the keyboard takes Back for itself. */
-async function keyboardDown() {
-  for (let i = 0; i < 3 && /mInputShown=true/.test(sh('dumpsys', 'input_method')); i++) {
-    sh('input', 'keyevent', '4');
-    await sleep(600);
-  }
-}
-/**
- * `input text` takes no spaces and treats some characters specially. One character a
- * call: with a phone's own keyboard (Samsung's, in Chrome) a longer string loses
- * characters ("admin@local" came out as "admincal").
- */
-const type = (text) => {
-  for (const ch of text) sh('input', 'text', ch.replace(/([\\"'`$&|;<>()*?~!#])/g, '\\$1').replace(/ /g, '%s'));
-};
-/** Empties a field and types into it. */
-function fill(n, text) {
-  tap(n);
-  sh('input', 'keycombination', '113', '29');
-  sh('input', 'keyevent', '67');
-  type(text);
-}
-
-async function until(what, find, seconds, act) {
-  const end = Date.now() + seconds * 1000;
-  for (;;) {
-    let nodes = screen();
-    // The phone's autofill service offering to keep the test sign-in: always "no".
-    const keep = nodes.find((n) => n.pkg === 'android' && n.id === 'autofill_save_no');
-    if (keep) {
-      tap(keep);
-      await sleep(800);
-      nodes = screen();
-    }
-    const hit = find(nodes);
-    if (hit) return hit;
-    if (act) await act(nodes);
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(1000);
-  }
-}
-const byId = (id) => (nodes) => nodes.find((n) => n.id === id && n.pkg === APP);
+const dev = device(args.serial, args.adb);
+const { adb, sh, screen, tap, fill, until, keyboardDown } = dev;
 
 /** Runs a step and saves its screenshot; INSTALL saves none, as the app is not in front yet. */
 async function step(name, fn, shot = true) {
@@ -191,35 +98,7 @@ if (ok) {
     await keyboardDown();
     tap(await until('Continue in the browser', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
     const started = Date.now();
-    let filled = false;
-    await until('the file view after sign-in', byId('menu-button'), 90, async (all) => {
-      // The browser's own first-run and notification questions, once per device.
-      const prompt = all.find((n) => n.pkg !== APP
-        && /^(Use without an account|No thanks|Accept & continue|Hesap olmadan kullan|Hayır, teşekkürler|Kabul et ve devam et)$/i.test(n.text));
-      if (prompt) return tap(prompt);
-      // The explorer's first-run tour covers the rest of the page for a new account.
-      const skip = all.find((n) => n.pkg === APP && /^(Skip tour|Turu atla)$/.test(n.text));
-      if (skip) return tap(skip);
-      const email = all.find((n) => n.id === 'email' && n.cls === 'EditText');
-      const pass = all.find((n) => n.id === 'password' && n.cls === 'EditText');
-      if (email && pass && !filled) {
-        if (!password) throw new Error('the server asks for a password: pass --email and --password-file');
-        // Password first: the keyboard it opens can cover the password field, never the
-        // email field above it.
-        filled = true;
-        fill(pass, password);
-        await sleep(500);
-        const field = (nodes, id) => nodes.find((n) => n.id === id && n.cls === 'EditText');
-        fill(field(screen(), 'email') ?? email, args.email ?? '');
-        await sleep(500);
-        // Read the fields back before sending: a wrong try counts toward the server's lockout.
-        const now = screen();
-        if (field(now, 'email')?.text !== (args.email ?? '')) throw new Error(`the email field reads "${field(now, 'email')?.text}"`);
-        const dots = field(now, 'password')?.text ?? '';
-        if (dots && [...dots].length !== [...password].length) throw new Error('the password field has the wrong length');
-        sh('input', 'keyevent', '66');
-      }
-    });
+    await signInThroughBrowser(dev, { email: args.email, password });
     return `return=${((Date.now() - started) / 1000).toFixed(1)}s`;
   });
 

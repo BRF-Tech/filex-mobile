@@ -3,7 +3,7 @@ import { openLive } from './live';
 import { App } from '@capacitor/app';
 import { FilexNative, hasNative } from './native';
 import { Capacitor } from '@capacitor/core';
-import { icon, iconButton } from './icons';
+import { icon, iconButton, placeIcons } from './icons';
 import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
@@ -23,6 +23,7 @@ import {
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
 import { s } from './strings';
+import { adoptExplorerTheme, followSystemTheme, syncBars } from './theme';
 import './style.css';
 
 type FilexExplorerElement = HTMLElement & { config?: Record<string, unknown> };
@@ -47,6 +48,7 @@ function show(next: View): void {
   view = next;
   for (const id of ['connect', 'waiting', 'signedout', 'loading', 'locked']) $(`#${id}`).hidden = id !== next;
   $('#shell').hidden = next === 'explorer';
+  $('#shell').dataset.view = next;
   // Locked keeps the file view (and its transfers) alive behind the lock screen.
   $('#workspace').hidden = next !== 'explorer';
   if (next !== 'explorer') {
@@ -54,9 +56,9 @@ function show(next: View): void {
     $('#offline-sheet').hidden = true;
   }
   if (next === 'connect') renderAccounts();
+  syncBars();
 }
 
-/** An address as the person typed it: https is the default, so it is left out. */
 /** Under the address field: a typed http:// address says what it means before anything is sent. */
 function updateInsecureNote(): void {
   $('#insecure-note').hidden = !isPlainHttp($<HTMLInputElement>('#server').value);
@@ -77,7 +79,7 @@ function setAppBar(account: Account | null): void {
   if (!account) return;
   const label = serverLabel(account.serverUrl);
   // The mark goes first: a long address is cut at its end, never the warning.
-  if (label.insecure) line.append(insecureMark(), ' · ');
+  if (label.insecure) line.append(insecureMark());
   line.append(label.text);
 }
 
@@ -98,10 +100,11 @@ function closeMenu(): void {
  * answers no.
  */
 let answer: ((yes: boolean) => void) | null = null;
-function ask(text: string, yes: string): Promise<boolean> {
+function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary'): Promise<boolean> {
   answer?.(false);
   $('#ask-text').textContent = text;
   $('#ask-yes').textContent = yes;
+  $('#ask-yes').className = tone;
   $('#ask').hidden = false;
   $('#ask-no').focus();
   return new Promise((resolve) => {
@@ -143,12 +146,15 @@ function signedOut(why: 'refused' | 'invalidated'): void {
   signedOutWhy = why;
   if (current) closeWorkspace();
   $('#signedout-reason').textContent = why === 'refused' ? s.signedOut : s.biometricChanged;
+  const account = loadAccount();
+  $('#signedout-account').replaceChildren(...(account ? accountLine(account) : []));
   show('signedout');
 }
 
 /** Leaves the file view: the explorer and its key are dropped. */
 function closeWorkspace(): void {
   current = null;
+  adoptExplorerTheme(null);
   $('#fx').replaceChildren();
   $('#offline-list').replaceChildren();
   $('#file-actions').replaceChildren();
@@ -166,7 +172,7 @@ function closeWorkspace(): void {
  * files. `token` is null when the server already refused it.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
-  show('loading');
+  loading(s.loading, account.serverUrl);
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
   if (current && current.account.serverUrl === account.serverUrl && current.account.email === account.email) closeWorkspace();
@@ -193,7 +199,32 @@ async function unlockToken(account: Account): Promise<string | null | 'invalidat
 
 function sayError(where: string, err: unknown): void {
   const el = $(`#${where} [data-error]`);
-  el.textContent = err ? `${s.failed}: ${String((err as Error)?.message ?? err)}` : '';
+  el.textContent = !err ? '' : lockWords(err) ?? `${s.failed}: ${String((err as Error)?.message ?? err)}`;
+}
+
+/**
+ * An account's lock that was not opened, in the app's words: turned away
+ * (nothing changed), or refused by the system, in the system's own words
+ * (they are in the phone's language). Null for any other error.
+ */
+function lockWords(err: unknown): string | null {
+  const code = errorCode(err);
+  if (code === 'cancelled') return s.lockTurnedAway;
+  if (code === 'unavailable') return s.lockRefused(String((err as Error)?.message ?? ''));
+  return null;
+}
+
+/** The loading screen: what it waits for, and on which server when there is one. */
+function loading(text: string, server?: string): void {
+  $('#loading-text').textContent = text;
+  $('#loading-server').textContent = server ? serverLabel(server).text : '';
+  show('loading');
+}
+
+/** "email · server", and the mark when the account's connection is not encrypted. */
+function accountLine(account: Account): (Node | string)[] {
+  const label = serverLabel(account.serverUrl);
+  return [`${account.email} · ${label.text}`, ...(label.insecure ? [' ', insecureMark()] : [])];
 }
 
 /**
@@ -222,10 +253,11 @@ function fillStrings(): void {
   });
   $<HTMLInputElement>('#server').placeholder = s.serverPlaceholder;
   $('#biometric-choice').hidden = !hasNative();
-  $('#live').hidden = $('#live-hint').hidden = !hasNative();
+  $('#live').hidden = $('#live-hint').hidden = $('#or').hidden = !hasNative();
   $('#menu-offline').hidden = !supportsPins();
   $('#menu-button').setAttribute('aria-label', s.menu);
   $('#offline-close').setAttribute('aria-label', s.close);
+  placeIcons();
   document.documentElement.lang = navigator.language.toLowerCase().startsWith('tr') ? 'tr' : 'en';
 }
 
@@ -276,12 +308,10 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   } catch (err) {
     if (supportsPins()) {
       setAppBar(account);
-      const note = document.createElement('p');
-      note.className = 'hint unreachable';
-      note.textContent = s.unreachable;
-      $('#fx').replaceChildren(note);
       const tools = mountOfflineTools(offlineUi(), account, token);
+      $('#fx').replaceChildren(unreachableState(account, token, tools));
       current = { account, token, tools };
+      adoptExplorerTheme(null);
       show('explorer');
       void tools.showPins();
       return;
@@ -334,8 +364,40 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   const tools = mountOfflineTools(offlineUi(), account, token, el);
   slot.append(el);
   current = { account, token, tools };
+  adoptExplorerTheme(el);
   setAppBar(account);
   show('explorer');
+}
+
+/** The file view when the server cannot be reached: say so, offer the offline files and another try. */
+function unreachableState(account: Account, token: string, tools: OfflineTools): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'empty-state unreachable';
+  const title = document.createElement('p');
+  title.className = 'empty-title';
+  title.textContent = s.unreachableTitle;
+  const body = document.createElement('p');
+  body.textContent = s.unreachable;
+  const actions = document.createElement('div');
+  actions.className = 'empty-actions';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'primary';
+  retry.append(icon('refresh'), s.retry);
+  retry.onclick = () => {
+    loading(s.loading, account.serverUrl);
+    void openExplorer(account, token).catch((err: unknown) => {
+      show('connect');
+      sayError('connect', err);
+    });
+  };
+  const offline = document.createElement('button');
+  offline.type = 'button';
+  offline.append(icon('pin'), s.offline);
+  offline.onclick = () => void tools.showPins();
+  actions.append(retry, offline);
+  box.append(icon('cloudOff'), title, body, actions);
+  return box;
 }
 
 function offlineUi() {
@@ -352,8 +414,7 @@ async function finish(state: string, code: string): Promise<void> {
   if (p.state !== state) return;
   pending = p;
   exchanging = true;
-  show('loading');
-  $('#loading').textContent = s.signingIn;
+  loading(s.signingIn, p.serverUrl);
   try {
     const { token, email } = await exchangeCode(p, state, code);
     pending = null;
@@ -361,22 +422,23 @@ async function finish(state: string, code: string): Promise<void> {
     await closeAuth().catch(() => undefined);
     const account: Account = { serverUrl: p.serverUrl, email, biometric: p.biometric };
     const home = await saveAccount(account, token).catch(async (err: unknown) => {
-      // The lock could not be set up (no screen lock now): the new key goes
-      // back to the server rather than stay valid with nothing holding it.
-      if (errorCode(err) === 'none-enrolled') await revokeToken(p.serverUrl, token).catch(() => undefined);
+      // The lock could not be set up (no screen lock now, or its prompt was
+      // turned away): the new key goes back to the server rather than stay
+      // valid with nothing holding it.
+      await revokeToken(p.serverUrl, token).catch(() => undefined);
       throw err;
     });
     $('#memory-note').hidden = home !== 'memory';
     await openExplorer(account, token);
   } catch (err) {
     if (errorCode(err) === 'none-enrolled') return refuse(s.noBiometrics);
+    if (lockWords(err)) return refuse(s.lockNotSaved);
     // A refused code spends the attempt on the server; the waiting screen
     // stays, with "open the browser again" for a new one (desktop issue #36).
     show(pending ? 'waiting' : 'connect');
     sayError(pending ? 'waiting' : 'connect', err);
   } finally {
     exchanging = false;
-    $('#loading').textContent = s.loading;
   }
 }
 
@@ -414,21 +476,33 @@ function renderAccounts(): void {
     open.append(avatar, lines);
     open.onclick = () => void openSaved(account);
     const out = iconButton('signOut', `${s.signOut}: ${account.email}`);
-    out.onclick = async () => {
-      if (!(await ask(s.confirmSignOut, s.signOut))) return;
-      note('');
-      try {
-        const token = await unlockToken(account);
-        await signOut(account, token === 'invalidated' ? null : token, token === 'invalidated' ? 'invalidated' : 'refused');
-      } catch (err) {
-        // The lock was cancelled: nothing is signed out.
-        show('connect');
-        sayError('connect', err);
-      }
-    };
+    out.onclick = () => void signOutSaved(account);
     row.append(open, out);
     list.append(row);
   }
+}
+
+/**
+ * Sign-out from the saved list. A locked account is unlocked first, for its
+ * key to be revoked on the server; when the lock is not opened (turned away,
+ * or refused by the system) the account can still leave this phone, and the
+ * question says its key stays valid on the server.
+ */
+async function signOutSaved(account: Account): Promise<void> {
+  if (!(await ask(s.confirmSignOut, s.signOut, 'danger'))) return;
+  note('');
+  sayError('connect', null);
+  let token: string | null | 'invalidated';
+  try {
+    token = await unlockToken(account);
+  } catch (err) {
+    show('connect');
+    if (await ask(s.removeWithoutUnlock, s.removeAnyway, 'danger')) return signOut(account, null, 'invalidated');
+    if (errorCode(err) === 'cancelled') note(s.lockTurnedAway);
+    else sayError('connect', err);
+    return;
+  }
+  await signOut(account, token === 'invalidated' ? null : token, token === 'invalidated' ? 'invalidated' : 'refused');
 }
 
 /**
@@ -437,7 +511,7 @@ function renderAccounts(): void {
  */
 async function openSaved(account: Account): Promise<void> {
   selectAccount(account);
-  show('loading');
+  loading(s.loading, account.serverUrl);
   let token: string | null | 'invalidated';
   try {
     token = await unlockToken(account);
@@ -459,7 +533,7 @@ function closeAuth(): Promise<void> {
 }
 
 async function startSignIn(server: string, biometric = false): Promise<void> {
-  show('loading');
+  loading(s.loading, server);
   note('');
   sayError('waiting', null);
   $<HTMLInputElement>('#code').value = '';
@@ -533,7 +607,7 @@ function wire(): void {
   });
   $('#workspace-signout').addEventListener('click', async () => {
     closeMenu();
-    if (!current || !(await ask(s.confirmSignOut, s.signOut))) return;
+    if (!current || !(await ask(s.confirmSignOut, s.signOut, 'danger'))) return;
     await signOut(current.account, current.token);
   });
   $('#unlock').addEventListener('click', () => void unlock());
@@ -551,7 +625,7 @@ function wire(): void {
     if (!hasNative() || ev.submitter === $('#pair')) {
       return startSignIn(server, $<HTMLInputElement>('#biometric').checked);
     }
-    show('loading');
+    loading(s.loading, server);
     const result = await openLive(server, options => FilexNative.openExplorer(options)).catch(() => 'unavailable' as const);
     show('connect');
     if (result !== 'shown') refuse(result === 'stopped' ? s.liveStopped : s.unavailable);
@@ -611,8 +685,7 @@ let leftAt = 0;
  */
 function lock(account: Account): void {
   lockedFor = account;
-  const label = serverLabel(account.serverUrl);
-  $('#locked-account').replaceChildren(`${account.email} · ${label.text}`, ...(label.insecure ? [' · ', insecureMark()] : []));
+  $('#locked-account').replaceChildren(...accountLine(account));
   sayError('locked', null);
   show('locked');
 }
@@ -711,11 +784,12 @@ async function saveFromServer(path: string): Promise<void> {
 
 async function boot(): Promise<void> {
   fillStrings();
+  followSystemTheme();
   show('loading');
   installSavePicker();
   if (supportsPins()) interceptDownloads(() => current?.account.serverUrl ?? null, (path) => void saveFromServer(path));
   wire();
-  void initShare(() => $('#fx'));
+  void initShare(() => $('#fx'), transfer);
   // An OS restart during sign-in must not restore the previously selected
   // account instead of completing the new account's pending request.
   if (pending) {

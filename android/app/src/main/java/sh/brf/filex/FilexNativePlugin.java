@@ -26,6 +26,8 @@ import android.webkit.WebView;
 
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -349,6 +351,29 @@ public class FilexNativePlugin extends Plugin {
         call.resolve(result);
     }
 
+    /**
+     * The status and navigation bars over the page: light icons over a dark
+     * page, and the page's top colour behind them. The page decides, as its
+     * theme can differ from the system's (the explorer's theme setting). A
+     * WebView that draws under the bars covers the colour; an older one keeps
+     * the page between them, and the colour fills the strips.
+     */
+    @PluginMethod
+    public void setBarStyle(PluginCall call) {
+        boolean dark = call.getBoolean("dark", false);
+        String color = call.getString("color", "");
+        getActivity().runOnUiThread(() -> {
+            android.view.Window window = getActivity().getWindow();
+            WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(window, window.getDecorView());
+            bars.setAppearanceLightStatusBars(!dark);
+            bars.setAppearanceLightNavigationBars(!dark);
+            if (color != null && color.matches("#[0-9a-fA-F]{6}")) {
+                window.getDecorView().setBackgroundColor(android.graphics.Color.parseColor(color));
+            }
+            call.resolve();
+        });
+    }
+
     /** The name the server shows for this phone's key: "filex Android - Google Pixel 8". */
     @PluginMethod
     public void deviceLabel(PluginCall call) {
@@ -375,13 +400,13 @@ public class FilexNativePlugin extends Plugin {
 
     private void verify(PluginCall call, Cipher cipher, long op, Verified success) {
         if (Build.VERSION.SDK_INT < 28) {
-            call.reject("biometric unavailable");
+            call.reject("biometric unavailable", "unavailable");
             return;
         }
         CancellationSignal signal = new CancellationSignal();
         prompt = signal;
         getActivity().runOnUiThread(() -> {
-            if (signal.isCanceled()) { call.reject("cancelled"); return; }
+            if (signal.isCanceled()) { call.reject("cancelled", "cancelled"); return; }
             try {
                 BiometricPrompt.Builder builder = new BiometricPrompt.Builder(getActivity())
                     .setTitle(getContext().getString(R.string.unlock))
@@ -392,16 +417,24 @@ public class FilexNativePlugin extends Plugin {
                         | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
                 } else {
                     builder.setNegativeButton(getContext().getString(android.R.string.cancel), getContext().getMainExecutor(),
-                        (d, which) -> call.reject("cancelled"));
+                        (d, which) -> call.reject("cancelled", "cancelled"));
                 }
                 BiometricPrompt dialog = builder.build();
                 BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
+                    // `cancelled`: the person turned the prompt away (the page
+                    // says nothing was changed); `unavailable`: the system
+                    // refused it (locked out after failed tries, say), in the
+                    // system's own words, which are in the phone's language.
                     @Override public void onAuthenticationError(int code, CharSequence message) {
-                        call.reject("biometric unavailable or cancelled");
+                        // The negative button has its own listener above.
+                        boolean turnedAway = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                            || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED;
+                        call.reject(message == null ? "lock not opened" : message.toString(),
+                            turnedAway ? "cancelled" : "unavailable");
                     }
                     @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
                         synchronized (FilexNativePlugin.this) {
-                            if (operation != op) { call.reject("cancelled"); return; }
+                            if (operation != op) { call.reject("cancelled", "cancelled"); return; }
                             prompt = null;
                             try { success.complete(cipher == null ? null : result.getCryptoObject().getCipher()); }
                             catch (Exception e) { call.reject("keystore unavailable"); }
@@ -410,7 +443,7 @@ public class FilexNativePlugin extends Plugin {
                 };
                 if (cipher == null) dialog.authenticate(signal, getContext().getMainExecutor(), callback);
                 else dialog.authenticate(new BiometricPrompt.CryptoObject(cipher), signal, getContext().getMainExecutor(), callback);
-            } catch (Exception e) { call.reject("biometric unavailable"); }
+            } catch (Exception e) { call.reject("biometric unavailable", "unavailable"); }
         });
     }
 

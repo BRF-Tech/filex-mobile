@@ -1,14 +1,22 @@
 package sh.brf.filex;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.*;
-import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.appcompat.app.AlertDialog;
+import androidx.core.view.WindowCompat;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -26,7 +34,7 @@ final class LiveSite {
     private final String profile = PREFIX + UUID.randomUUID();
     private WebView page;
     private Dialog dialog;
-    private TextView address;
+    private TextView note;
     private boolean finished, loaded, stopped;
 
     LiveSite(Activity host, Outcome complete) {
@@ -79,37 +87,92 @@ final class LiveSite {
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             LinearLayout layout = new LinearLayout(host);
             layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setBackgroundColor(host.getColor(R.color.fx_bar));
             layout.setOnApplyWindowInsetsListener((view, insets) -> {
                 view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
                 return insets;
             });
-            address = new TextView(host);
-            address.setText("http".equals(entry.getScheme())
-                ? host.getString(R.string.live_insecure, entry.getAuthority()) : entry.getAuthority());
-            LinearLayout bar = new LinearLayout(host);
-            bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
-            Button refresh = new Button(host);
-            refresh.setText(R.string.live_refresh);
-            refresh.setOnClickListener(v -> confirm(() -> page.loadUrl(raw)));
-            bar.addView(refresh);
-            Button close = new Button(host);
-            close.setText(R.string.live_close);
-            close.setOnClickListener(v -> confirm(this::dispose));
-            bar.addView(close);
-            layout.addView(bar);
+            layout.addView(bar(entry, raw), new LinearLayout.LayoutParams(-1, dp(56)));
+            View line = new View(host);
+            line.setBackgroundColor(host.getColor(R.color.fx_border));
+            layout.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+            page.setBackgroundColor(host.getColor(R.color.fx_page));
             layout.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
             page.setWebViewClient(guard(entry));
             dialog.setContentView(layout);
             dialog.setCancelable(false);
             dialog.setOnKeyListener((d, key, event) -> {
                 if (key != android.view.KeyEvent.KEYCODE_BACK) return false;
-                if (event.getAction() == android.view.KeyEvent.ACTION_UP) confirm(this::dispose);
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) confirm(R.string.live_confirm, R.string.live_close, this::dispose);
                 return true;
             });
             dialog.show();
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(host.getColor(R.color.fx_bar)));
+                boolean dark = host.getResources().getBoolean(R.bool.fx_dark);
+                var bars = WindowCompat.getInsetsController(window, window.getDecorView());
+                bars.setAppearanceLightStatusBars(!dark);
+                bars.setAppearanceLightNavigationBars(!dark);
+            }
             page.loadUrl(raw);
         } catch (RuntimeException unavailable) { dispose(); }
+    }
+
+    /**
+     * The bar over the server's page, in the explorer's look (res/values
+     * colors are its tokens): the server, a warning under it when the
+     * connection is not encrypted, then refresh and close as icons.
+     */
+    private LinearLayout bar(URI entry, String raw) {
+        LinearLayout bar = new LinearLayout(host);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(16), 0, dp(4), 0);
+        LinearLayout lines = new LinearLayout(host);
+        lines.setOrientation(LinearLayout.VERTICAL);
+        TextView address = new TextView(host);
+        address.setText(entry.getAuthority());
+        address.setTextColor(host.getColor(R.color.fx_text));
+        address.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        address.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        address.setSingleLine(true);
+        address.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        lines.addView(address);
+        note = new TextView(host);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        note.setMaxLines(2);
+        note.setEllipsize(TextUtils.TruncateAt.END);
+        boolean insecure = "http".equals(entry.getScheme());
+        note.setText(insecure ? host.getString(R.string.live_insecure) : "");
+        note.setTextColor(host.getColor(R.color.fx_warning_ink));
+        note.setVisibility(insecure ? View.VISIBLE : View.GONE);
+        lines.addView(note);
+        bar.addView(lines, new LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(iconButton(R.drawable.ic_live_refresh, R.string.live_refresh,
+            v -> confirm(R.string.live_confirm_refresh, R.string.live_refresh, () -> page.loadUrl(raw))));
+        bar.addView(iconButton(R.drawable.ic_live_close, R.string.live_close,
+            v -> confirm(R.string.live_confirm, R.string.live_close, this::dispose)));
+        return bar;
+    }
+
+    /** A 48dp icon button with its name for TalkBack and a long press. */
+    private ImageButton iconButton(int drawable, int label, View.OnClickListener click) {
+        ImageButton button = new ImageButton(host);
+        button.setImageResource(drawable);
+        button.setImageTintList(ColorStateList.valueOf(host.getColor(R.color.fx_text_muted)));
+        button.setContentDescription(host.getString(label));
+        button.setTooltipText(host.getString(label));
+        TypedValue ripple = new TypedValue();
+        host.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        button.setBackgroundResource(ripple.resourceId);
+        button.setOnClickListener(click);
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        return button;
+    }
+
+    private int dp(float value) {
+        return Math.round(value * host.getResources().getDisplayMetrics().density);
     }
 
     /** A fresh profile for this visit; stale ones left by an earlier process are reclaimed first. */
@@ -170,7 +233,11 @@ final class LiveSite {
 
     private void failed() {
         if (!loaded) dispose();
-        else address.setText(R.string.live_error);
+        else {
+            note.setText(R.string.live_error);
+            note.setTextColor(host.getColor(R.color.fx_danger));
+            note.setVisibility(View.VISIBLE);
+        }
     }
 
     /** The page's renderer is gone: close the dialog, destroy the dead WebView, report a stop. */
@@ -180,10 +247,11 @@ final class LiveSite {
         dispose();
     }
 
-    private void confirm(Runnable action) {
-        new AlertDialog.Builder(host).setMessage(R.string.live_confirm)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(android.R.string.ok, (d, which) -> { if (!finished) action.run(); }).show();
+    /** A question before the page goes: the answer names what happens ("Close"), the other keeps the page. */
+    private void confirm(int message, int yes, Runnable action) {
+        new AlertDialog.Builder(host).setMessage(message)
+            .setNegativeButton(R.string.live_stay, null)
+            .setPositiveButton(yes, (d, which) -> { if (!finished) action.run(); }).show();
     }
 
     private static void discard(String name) {
