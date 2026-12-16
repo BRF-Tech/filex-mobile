@@ -38,6 +38,18 @@ body:has(#workspace:not([hidden])) {
   display: none !important;
 }
 
+/* The app's own chrome is not text to select: a long press on a label or a
+   button does nothing, as in a native app. What a person may want to copy
+   (an address, an error, a field) stays selectable. */
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar, #transfer) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar, #transfer) :is(input, .error, .notice, .server-line, .boot-sub, #ask-text, .pin-where) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /*
  * The explorer renders into #fx in this same document, not in a shadow root.
  * Element rules name the shell's own surfaces so they never reach its

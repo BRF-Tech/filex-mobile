@@ -101,6 +101,7 @@ async function typeAddress(value) {
   fill(await until('the address field', connectShown, 10), value);
   await sleep(400);
   await keyboardDown();
+  await clearSelection();
 }
 /** The file view, its first-run tour skipped. */
 async function fileView() {
@@ -115,10 +116,11 @@ async function fileView() {
     if (skip) {
       tap(skip);
       await sleep(800);
-      return;
+      break;
     }
     await sleep(700);
   }
+  await clearSelection();
 }
 /** A text selection left by a long press or a return from the browser: its bar covers the screen's top. */
 async function clearSelection() {
