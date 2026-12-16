@@ -216,6 +216,14 @@ device already has saved, as that would replace the account and its lock. A
 locked account stops it at LAUNCH: unlock it by hand first. With `--out` it
 saves a screenshot per step.
 
+## Acknowledgements
+
+Thanks to Max Garmash ([@mgarmash](https://github.com/mgarmash)) for
+[filex-android](https://github.com/mgarmash/filex-android) (MIT). Its native
+Android pieces (sync engine, DocumentsProvider, background transfers,
+UnifiedPush) are coming into this app in phase 2, see
+[#1](https://github.com/BRF-Tech/filex-mobile/issues/1).
+
 ## License
 
 MIT, like filex: see [LICENSE](LICENSE).
