@@ -111,19 +111,23 @@ before the D-U-N-S number arrives and after.
   SHA-256 shared with named testers through an expiring filex share link. No
   account anywhere is needed. Testers keep the same installation up to 1.0,
   because every later APK carries the same certificate.
-- [ ] **GitHub Releases + Obtainium (open beta, about 2027-01-13).** No
+- [x] **GitHub Releases + Obtainium (open beta, from 0.2.0-beta.1).** No
   inclusion process: people add the repository's releases page to
   [Obtainium](https://obtainium.imranr.dev/), which polls it. It needs the
   repository public. Before the switch:
-  - [ ] gitleaks over the whole history, zero findings;
-  - [ ] a scan for internal names (hosts, internal services, people) over the
+  - [x] gitleaks over the whole history, zero findings;
+  - [x] a scan for internal names (hosts, internal services, people) over the
     whole history, zero findings. A history rewritten and force-pushed is not
     enough on GitHub: the old commits stay readable by SHA, so a repository
     with such a history is recreated, not rewritten;
-  - [ ] the release `v<version>` carries `filex-<version>.apk`, signed with the
-    direct key, and its SHA-256 in the notes; betas are marked pre-release
-    (Obtainium installs them when "Include prereleases" is on);
-  - [ ] the certificate fingerprint above in the release notes.
+  - [x] the release `v<version>` carries `filex-<version>.apk`, signed with the
+    direct key, and `filex-<version>.apk.sha256`; the SHA-256 is in the notes
+    too. Until the first stable release a beta is the latest release, not
+    marked pre-release: there is nothing stable to protect yet, and Obtainium
+    and `releases/latest` then find it with their defaults. From 1.0 on, betas
+    are marked pre-release (Obtainium installs them only when "Include
+    prereleases" is on);
+  - [x] the certificate fingerprint above in the release notes.
 - [ ] **Android developer verification.** From 2027 installs from outside Play
   on certified phones need the package registered to a verified developer.
   Register `sh.brf.filex` with the direct key's certificate in the Android
