@@ -50,19 +50,15 @@
 
       <section id="signedout" hidden>
         <h1 id="signedout-reason" data-s="signedOut"></h1>
-        <div class="row">
-          <button id="signin-again" class="primary" type="button" data-s="signInAgain"></button>
-          <button id="signout" type="button" data-s="signOut"></button>
-        </div>
+        <button id="signin-again" class="primary" type="button" data-s="signInAgain"></button>
+        <button id="signout" class="secondary" type="button" data-s="signOut"></button>
       </section>
 
       <section id="locked" hidden>
         <h1 data-s="lockedTitle"></h1>
         <p class="muted" id="locked-account"></p>
-        <div class="row">
-          <button id="unlock" class="primary" type="button" data-s="unlock"></button>
-          <button id="locked-other" type="button" data-s="otherAccount"></button>
-        </div>
+        <button id="unlock" class="primary" type="button" data-s="unlock"></button>
+        <button id="locked-other" class="secondary" type="button" data-s="otherAccount"></button>
         <p class="error" data-error></p>
       </section>
     </main>

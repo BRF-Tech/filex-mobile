@@ -47,24 +47,29 @@ body {
   border-radius: 8px;
   flex-shrink: 0;
 }
-h1 {
+/*
+ * The explorer renders into #fx in this same document, not in a shadow root.
+ * Element rules name the shell's own surfaces so they never reach its
+ * buttons, inputs and headings. :where() adds no specificity.
+ */
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) h1 {
   font-size: 1.25rem;
   margin: 1.25rem 0 1rem;
 }
-h2 {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) h2 {
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--muted);
   margin: 1.25rem 0 0.5rem;
 }
-label:not([hidden]) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label:not([hidden]) {
   display: block;
   font-size: 0.9rem;
   color: var(--muted);
   margin-bottom: 0.35rem;
 }
-input[type='text'],
-input[type='url'] {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text'],
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='url'] {
   width: 100%;
   box-sizing: border-box;
   font-size: 1rem;
@@ -74,7 +79,7 @@ input[type='url'] {
   background: transparent;
   color: inherit;
 }
-button {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button {
   font: inherit;
   font-size: 0.95rem;
   min-height: 44px;
@@ -85,25 +90,25 @@ button {
   color: inherit;
   -webkit-tap-highlight-color: transparent;
 }
-button:active {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button:active {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
 }
-button.primary,
-button.secondary {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary,
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.secondary {
   width: 100%;
   margin-top: 0.75rem;
   font-weight: 600;
 }
-button.primary {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
 }
-button.secondary {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.secondary {
   color: var(--accent);
   border-color: var(--accent);
 }
-button.icon {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.icon {
   width: 44px;
   height: 44px;
   min-height: 0;
@@ -138,7 +143,7 @@ button.icon {
   padding-top: 0.25rem;
   border-top: 1px solid var(--line);
 }
-label.check:not([hidden]) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label.check:not([hidden]) {
   display: flex;
   gap: 0.6rem;
   align-items: flex-start;
@@ -146,7 +151,7 @@ label.check:not([hidden]) {
   margin: 0.75rem 0 0;
   line-height: 1.35;
 }
-label.check input {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label.check input {
   width: 1.15rem;
   height: 1.15rem;
   margin: 0.05rem 0 0;

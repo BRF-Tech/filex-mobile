@@ -137,15 +137,14 @@ saves a screenshot per step from LAUNCH on, once the app is in front.
 ## Try it
 
 1. Install the debug APK and open it.
-2. Enter the HTTPS server address and choose **Open server interface**. Sign
+2. Enter the server address and choose **Open server interface**. Sign
    in directly on the site. Close and reopen for a fresh server version; finish
    transfers first. Closing does not revoke sessions on the server.
 3. For offline files, device sharing or an incompatible site, choose **Add
    the account to this phone** (tick the lock box for fingerprint, face or
    the screen lock). The sign-in happens in the system browser (use the
    displayed code if automatic return fails); the account then opens in the
-   bundled explorer. Loopback development via `http://localhost` works only
-   this way. Saved accounts are listed at the top of Connect.
+   bundled explorer. Saved accounts are listed at the top of Connect.
 4. The next start opens the account used last, behind its lock when it has
    one. The menu (⋮) in the top bar has **Offline files**, **Switch or add
    account** and **Sign out**.
@@ -157,6 +156,15 @@ saves a screenshot per step from LAUNCH on, once the app is in front.
    the app. **Sign out** revokes the phone's key on servers that offer it
    (filex 0.70 and later); on older ones it says to remove the key under API
    keys on the server.
+
+Addresses: a bare address goes over https. On this phone or a private
+network (`localhost`, `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, a `.local`
+name) the app then tries plain http, and accepts a typed `http://`; a public
+name only ever goes over https. On Android plain http reaches only a server on
+the phone itself for now: the system allows cleartext only to `localhost` and
+`127.0.0.1`, and the app's own `https://localhost` page treats a private
+address over http as mixed content. A server on the local network needs https,
+with its CA installed on the phone when it is a private one.
 
 The PoC was built with and measured against a filex **0.66.0** server; the
 backup explorer is now 0.68.2. How servers between 0.54.0 and 0.66.0 behave

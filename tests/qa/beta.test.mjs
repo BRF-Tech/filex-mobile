@@ -231,10 +231,32 @@ test('live: incompatible or unavailable surfaces never get app credentials', asy
     const open = liveProbe(async () => new Response(body, { status, headers: { 'content-type': type } }));
     assert.equal(await open(base, assert.fail), 'unavailable');
   }
-  assert.equal(await liveProbe(assert.fail)('http://localhost:5212', assert.fail), 'unavailable');
+  // The app's own origin, and plain http off this device, are never probed.
+  const never = () => { throw new Error('probed'); };
+  for (const address of ['https://localhost', 'http://192.168.1.10:5212', 'http://qa.local']) {
+    assert.equal(await liveProbe(never)(address, assert.fail), 'unavailable', address);
+  }
   await assert.rejects(liveProbe(assert.fail)('http://qa.example.org', assert.fail));
   const open = liveProbe(async () => new Response(shell, { headers: { 'content-type': 'text/html' } }));
   assert.equal(await open(base, async () => ({ shown: false })), 'unavailable');
+});
+
+test('live: a bare address on this device opens over http when https does not answer', async () => {
+  const probed = [];
+  const open = liveProbe(async url => {
+    probed.push(url.href);
+    if (url.protocol === 'https:') throw new TypeError('Failed to fetch');
+    return new Response(shell, { headers: { 'content-type': 'text/html' } });
+  });
+  const shown = [];
+  const launch = async options => { shown.push(options); return { shown: true }; };
+  assert.equal(await open('127.0.0.1:5212', launch), 'shown');
+  assert.deepEqual(probed, ['https://127.0.0.1:5212/drive/', 'http://127.0.0.1:5212/drive/']);
+  // https://localhost is the app's own origin: never a server, so localhost goes straight to http.
+  probed.length = 0;
+  assert.equal(await open('localhost:5212', launch), 'shown');
+  assert.deepEqual(probed, ['http://localhost:5212/drive/']);
+  assert.deepEqual(shown, [{ serverUrl: 'http://127.0.0.1:5212/drive/' }, { serverUrl: 'http://localhost:5212/drive/' }]);
 });
 
 test('live: a renderer that stopped sends the person to the backup, whether or not the site had shown', async () => {

@@ -21,6 +21,20 @@ public class LiveSiteTest {
         }
     }
 
+    @Test public void plainHttpOnlyOnThisDevice() {
+        URI local = URI.create("http://localhost:5212/drive/");
+        assertTrue(LiveSite.allows(local, "http://localhost:5212/admin/login"));
+        assertTrue(LiveSite.allows(URI.create("http://127.0.0.1:5212/drive/"), "http://127.0.0.1:5212/drive/"));
+        for (String url : new String[]{"https://localhost:5212/drive/", "http://localhost:5213/drive/",
+                "http://127.0.0.1:5212/drive/"}) {
+            assertFalse(url, LiveSite.allows(local, url));
+        }
+        for (String entry : new String[]{"http://192.168.1.10:5212/drive/", "http://nas.local/drive/",
+                "http://files.example.org/drive/", "https://localhost/drive/"}) {
+            assertFalse(entry, LiveSite.allows(URI.create(entry), entry));
+        }
+    }
+
     @Test public void lostRendererIsHandledAndSendsThePersonToTheBackup() {
         LiveSite.Guard guard = site.guard(ENTRY);
         guard.onPageCommitVisible(null, "https://files.example.org:8443/team/drive/");

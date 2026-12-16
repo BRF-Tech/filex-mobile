@@ -20,8 +20,8 @@ import {
   savePending,
   type PendingSignIn,
 } from './signin';
-import { normalizeServerUrl, serverUrl } from './server-url';
-import { checkServer, MINIMUM_SERVER, type ServerCheck } from './server-version';
+import { serverUrl } from './server-url';
+import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
 import { s } from './strings';
 import './style.css';
 
@@ -449,7 +449,9 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
   try {
     // Before the browser opens: a server below the floor is told plainly,
     // not after the person has signed in; so is a lock the phone cannot give.
-    const refused = refusal(await checkServer(normalizeServerUrl(server)), true);
+    // A bare local address answers over https or http; sign in where it answered.
+    const { server: address, check } = await reachServer(server);
+    const refused = refusal(check, true);
     if (refused) {
       pending = null;
       savePending(null);
@@ -464,7 +466,7 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
       }
     }
     const client = hasNative() ? (await FilexNative.deviceLabel().catch(() => ({ label: '' }))).label : undefined;
-    const request = await beginSignIn(server, biometric, Capacitor.getPlatform() === 'ios'
+    const request = await beginSignIn(address, biometric, Capacitor.getPlatform() === 'ios'
       ? (url) => FilexNative.openAuth({ url }) : openBrowser, client);
     // On iOS Browser.open may finish after the URL callback.
     if (exchanging || loadPending()?.state !== request.state) return;

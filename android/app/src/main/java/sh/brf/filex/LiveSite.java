@@ -34,13 +34,29 @@ final class LiveSite {
         this.complete = complete;
     }
 
+    /**
+     * The chosen origin only: https, or plain http on this device (the same rule
+     * as live.ts). The app's own origin (https://localhost) is never a server.
+     */
     static boolean allows(URI entry, String raw) {
         try {
             URI url = URI.create(raw);
-            return "https".equals(url.getScheme()) && url.getHost() != null && url.getUserInfo() == null
-                && !"localhost".equalsIgnoreCase(url.getHost()) && url.getHost().equalsIgnoreCase(entry.getHost())
-                && url.getPort() == entry.getPort();
+            String host = url.getHost();
+            if (host == null || url.getUserInfo() != null || !host.equalsIgnoreCase(entry.getHost())
+                    || url.getPort() != entry.getPort() || url.getScheme() == null
+                    || !url.getScheme().equals(entry.getScheme())) {
+                return false;
+            }
+            if ("https".equals(url.getScheme())) return !"localhost".equalsIgnoreCase(host);
+            return "http".equals(url.getScheme()) && loopback(host);
         } catch (RuntimeException invalid) { return false; }
+    }
+
+    /** This device: localhost, 127.0.0.0/8, ::1. */
+    static boolean loopback(String host) {
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return "localhost".equals(h) || "[::1]".equals(h) || "::1".equals(h)
+            || h.matches("127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}");
     }
 
     void open(String raw) {

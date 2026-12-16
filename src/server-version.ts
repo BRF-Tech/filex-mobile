@@ -14,7 +14,7 @@
  * say what it is. It rises only when a release falls out of both halves of
  * the window. tests/server-version.test.mjs holds it to that.
  */
-import { serverUrl } from './server-url';
+import { serverCandidates, serverUrl } from './server-url';
 
 export const MINIMUM_SERVER = '0.54.0';
 
@@ -103,4 +103,18 @@ export async function checkServer(server: string, request: typeof fetch = fetch)
   if (release.replace(/^v/, '') === DEVELOPMENT_BUILD) return { kind: 'ok', release };
   const floor = parseRelease(MINIMUM_SERVER) as Release;
   return compareReleases(parsed, floor) < 0 ? { kind: 'old', release } : { kind: 'ok', release };
+}
+
+/**
+ * The first address that answers for what a person typed (serverCandidates):
+ * a bare local address is tried over https, then http. With no answer at all
+ * the first address is kept and the check says unreachable.
+ */
+export async function reachServer(input: string, request: typeof fetch = fetch): Promise<{ server: string; check: ServerCheck }> {
+  const candidates = serverCandidates(input);
+  for (const server of candidates) {
+    const check = await checkServer(server, request);
+    if (check.kind !== 'unreachable') return { server, check };
+  }
+  return { server: candidates[0], check: { kind: 'unreachable' } };
 }

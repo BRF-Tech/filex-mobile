@@ -181,6 +181,19 @@ system browser (so OIDC, passkeys and MFA work), the code back over
 `filex://auth`, or typed by hand from the page when the link does not come
 back. The token is a personal `user` token with the desktop's scopes.
 
+One widening against the desktop's address rule (2026-12-16): a bare address
+on this device or a private network (`localhost`, `127.x`, `10.x`,
+`172.16-31.x`, `192.168.x`, `.local`) is tried over https and then plain http,
+and a typed `http://` is accepted there; a public name never falls back to
+http, because on the open internet that would hand the sign-in to anyone on
+the path. ⚠ Open for the local-network server: Android lets cleartext reach
+only `localhost` and `127.0.0.1` (`network_security_config.xml` cannot list an
+address range) and the WebView's `https://localhost` origin blocks a private
+address over http as mixed content, so today only a server on the phone itself
+works over http. Making the local network work means a wider cleartext rule
+and native requests for the shell, or keeping it https-only and narrowing the
+rule.
+
 ### Push without Firebase
 
 - **Android: UnifiedPush.** The phone's distributor (ntfy, NextPush, …) gives

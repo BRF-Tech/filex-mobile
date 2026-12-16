@@ -199,10 +199,21 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The chosen origin only: https, or plain http on this device (the same rule
+    /// as live.ts). The app's own origin is never a server.
     static func allows(_ url: URL, _ entry: URL) -> Bool {
-        url.scheme == "https" && url.user == nil && url.password == nil &&
-            url.host?.isEmpty == false && url.host?.lowercased() != "localhost" &&
-            url.host?.lowercased() == entry.host?.lowercased() && url.port == entry.port
+        guard let host = url.host?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil,
+              host == entry.host?.lowercased(), url.port == entry.port,
+              let scheme = url.scheme?.lowercased(), scheme == entry.scheme?.lowercased() else { return false }
+        if scheme == "https" { return host != "localhost" }
+        return scheme == "http" && isLoopback(host)
+    }
+
+    /// This device: localhost, 127.0.0.0/8, ::1.
+    static func isLoopback(_ host: String) -> Bool {
+        if host == "localhost" || host == "::1" { return true }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
     }
 
     override func viewDidLoad() {
