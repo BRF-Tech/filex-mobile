@@ -28,7 +28,7 @@ final class Downloads {
 
     static func valid(_ server: String) -> Bool {
         guard let url = URLComponents(string: server) else { return false }
-        return url.scheme == "https" && url.host?.isEmpty == false && url.user == nil && url.password == nil
+        return (url.scheme == "https" || url.scheme == "http") && url.host?.isEmpty == false && url.user == nil && url.password == nil
             && url.query == nil && url.fragment == nil && url.url != nil
     }
 

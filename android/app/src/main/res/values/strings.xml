@@ -10,4 +10,5 @@
     <string name="live_close">Close</string>
     <string name="live_confirm">Leave this page? Active transfers may stop.</string>
     <string name="live_error">Server page unavailable. Close to use the backup explorer.</string>
+    <string name="live_insecure">%1$s · Connection not encrypted</string>
 </resources>

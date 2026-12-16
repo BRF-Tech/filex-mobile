@@ -52,9 +52,8 @@ final class OfflineFiles {
     static URI endpoint(String server, String path) throws IOException {
         URI base = URI.create(server);
         String host = base.getHost();
-        boolean loopback = "localhost".equals(host) || "127.0.0.1".equals(host);
         if (host == null || base.getUserInfo() != null || base.getRawQuery() != null || base.getRawFragment() != null
-            || !("https".equals(base.getScheme()) || (loopback && "http".equals(base.getScheme())))) {
+            || !("https".equals(base.getScheme()) || "http".equals(base.getScheme()))) {
             throw new IOException("invalid server");
         }
         return URI.create(server + (server.endsWith("/") ? "" : "/") + "api/files/manager?action=download&path="

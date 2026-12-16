@@ -35,8 +35,9 @@ final class LiveSite {
     }
 
     /**
-     * The chosen origin only: https, or plain http on this device (the same rule
-     * as live.ts). The app's own origin (https://localhost) is never a server.
+     * The chosen origin only, over its own scheme: https, or http when the
+     * address says so (the same rule as live.ts). The app's own origin
+     * (https://localhost) is never a server.
      */
     static boolean allows(URI entry, String raw) {
         try {
@@ -48,15 +49,8 @@ final class LiveSite {
                 return false;
             }
             if ("https".equals(url.getScheme())) return !"localhost".equalsIgnoreCase(host);
-            return "http".equals(url.getScheme()) && loopback(host);
+            return "http".equals(url.getScheme());
         } catch (RuntimeException invalid) { return false; }
-    }
-
-    /** This device: localhost, 127.0.0.0/8, ::1. */
-    static boolean loopback(String host) {
-        String h = host.toLowerCase(java.util.Locale.ROOT);
-        return "localhost".equals(h) || "[::1]".equals(h) || "::1".equals(h)
-            || h.matches("127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}");
     }
 
     void open(String raw) {
@@ -91,7 +85,8 @@ final class LiveSite {
                 return insets;
             });
             address = new TextView(host);
-            address.setText(entry.getAuthority());
+            address.setText("http".equals(entry.getScheme())
+                ? host.getString(R.string.live_insecure, entry.getAuthority()) : entry.getAuthority());
             LinearLayout bar = new LinearLayout(host);
             bar.addView(address, new LinearLayout.LayoutParams(0, -2, 1));
             Button refresh = new Button(host);

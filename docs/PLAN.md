@@ -64,7 +64,7 @@ that came with this plan lists where they are.
 | Build | `assembleDebug` (JDK 21, AGP 9.4.1, Gradle 9.8.2) in 1 min 27 s cold, 10 s warm. Debug APK **9.25 MB** (9,254,579 bytes, not minified: `classes.dex` alone is 9.6 MB uncompressed); `sh.brf.filex`, compile/target SDK 37, one permission (`INTERNET`). |
 | Connect screen | ✅ |
 | Browser sign-in | ✅ A Custom Tab opened the server's own `/admin/login` (on a fresh device Chrome first shows its "Use without an account" screen, once). After signing in the page went to `filex://auth` **by itself**, Android handed the link to the app, the app exchanged the code: login → complete → exchange in 1.4 s. With the browser still signed in, the second pairing took 0.65 s with no tap at all. |
-| `http://localhost` from the `https://localhost` WebView | ✅ Loopback counts as a secure origin, so no `allowMixedContent`; CORS preflights pass (filex answers `*`). |
+| `http://localhost` from the `https://localhost` WebView | ✅ Loopback counts as a secure origin, so no `allowMixedContent`; CORS preflights pass (filex answers `*`). Since 2026-12-16 `allowMixedContent` is on for http servers elsewhere (§3 → Signing in). |
 | Token at rest | ✅ SharedPreferences holds only `iv:ciphertext` (Keystore AES-GCM); after a force-stop the app reopened straight into the files with it. |
 | Browse | ✅ after a fix. ⚠ The first run showed an empty folder: given no `storages`, the explorer opens an adapter called `brf`, which the server answers with 404. The web app and the desktop app both list the storages first and hand them to the explorer; the shell now does the same (§3, shared code point 1). |
 | Upload from the phone | ✅ Explorer → ⋮ → Upload opened the system file picker (Capacitor's WebView file chooser); the photo arrived byte for byte (109,888 bytes). |
@@ -181,18 +181,19 @@ system browser (so OIDC, passkeys and MFA work), the code back over
 `filex://auth`, or typed by hand from the page when the link does not come
 back. The token is a personal `user` token with the desktop's scopes.
 
-One widening against the desktop's address rule (2026-12-16): a bare address
-on this device or a private network (`localhost`, `127.x`, `10.x`,
-`172.16-31.x`, `192.168.x`, `.local`) is tried over https and then plain http,
-and a typed `http://` is accepted there; a public name never falls back to
-http, because on the open internet that would hand the sign-in to anyone on
-the path. ⚠ Open for the local-network server: Android lets cleartext reach
-only `localhost` and `127.0.0.1` (`network_security_config.xml` cannot list an
-address range) and the WebView's `https://localhost` origin blocks a private
-address over http as mixed content, so today only a server on the phone itself
-works over http. Making the local network work means a wider cleartext rule
-and native requests for the shell, or keeping it https-only and narrowing the
-rule.
+One widening against the desktop's address rule (2026-12-16): plain http is
+allowed. A bare address on this device or a private network (`localhost`,
+`127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `.local`) is tried over https and
+then http; a bare public name never falls back to http, because on the open
+internet a silent switch would hand the sign-in to anyone on the path; a typed
+`http://` is used as typed, for any server. An http account is marked
+"Connection not encrypted" wherever it is shown. On Android this needs
+`cleartextTrafficPermitted="true"` in `network_security_config.xml` (the file
+cannot list an address range) and Capacitor's `android.allowMixedContent`,
+since the shell stays on `https://localhost` and its requests to an http server
+would otherwise be blocked as mixed content; every request still goes only to
+the account's own server. iOS allows arbitrary loads (`NSAllowsArbitraryLoads`)
+for the same reason. Store review uses an https demo server.
 
 ### Push without Firebase
 

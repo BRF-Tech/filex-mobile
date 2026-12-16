@@ -140,8 +140,11 @@ public class OfflineFilesTest {
     @Test public void validateBeforeNetwork() throws Exception {
         for (String name : new String[]{"..", "../photo", "a\\\\b", "", "bad\nname"})
             denied(() -> files.download(files.session("a"), "a", base, "test", "Files://file", name, true));
-        for (String address : new String[]{"http://example.org", "https://user@example.org", "https://example.org/?x", "file:///x"})
+        for (String address : new String[]{"ftp://example.org", "https://user@example.org", "https://example.org/?x", "file:///x"})
             denied(() -> OfflineFiles.endpoint(address, "Files://file"));
+        // An http account downloads over http: the address is the person's choice.
+        assertEquals("http://192.168.1.10:5212/api/files/manager?action=download&path=Files%3A%2F%2Ffile",
+            OfflineFiles.endpoint("http://192.168.1.10:5212", "Files://file").toString());
         denied(() -> files.resolve("/data/user/0"));
         assertEquals(0, hits.get());
     }

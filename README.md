@@ -159,12 +159,12 @@ saves a screenshot per step from LAUNCH on, once the app is in front.
 
 Addresses: a bare address goes over https. On this phone or a private
 network (`localhost`, `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, a `.local`
-name) the app then tries plain http, and accepts a typed `http://`; a public
-name only ever goes over https. On Android plain http reaches only a server on
-the phone itself for now: the system allows cleartext only to `localhost` and
-`127.0.0.1`, and the app's own `https://localhost` page treats a private
-address over http as mixed content. A server on the local network needs https,
-with its CA installed on the phone when it is a private one.
+name) the app then tries plain http; a bare public name only ever goes over
+https. A typed `http://` is used as typed, for any server. An http account
+says "Connection not encrypted" under the address field, in its saved-account
+row, in the top bar and on the lock screen, and the server interface says it
+in its address bar. A server behind a private CA works over https once that CA
+is installed on the phone.
 
 The PoC was built with and measured against a filex **0.66.0** server; the
 backup explorer is now 0.68.2. How servers between 0.54.0 and 0.66.0 behave

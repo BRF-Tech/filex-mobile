@@ -56,8 +56,8 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
 
     @objc func openAuth(_ call: CAPPluginCall) {
         guard let raw = call.getString("url"), let url = URL(string: raw),
-              url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
-              url.user == nil, url.password == nil else { call.reject("HTTPS required"); return }
+              ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false,
+              url.user == nil, url.password == nil else { call.reject("HTTP or HTTPS required"); return }
         DispatchQueue.main.async { [self] in
             guard browser == nil, let window = bridge?.viewController?.view.window else {
                 call.reject("Browser unavailable"); return
@@ -199,21 +199,14 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The chosen origin only: https, or plain http on this device (the same rule
-    /// as live.ts). The app's own origin is never a server.
+    /// The chosen origin only, over its own scheme: https, or http when the
+    /// address says so (the same rule as live.ts). The app's own origin is never a server.
     static func allows(_ url: URL, _ entry: URL) -> Bool {
         guard let host = url.host?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil,
               host == entry.host?.lowercased(), url.port == entry.port,
               let scheme = url.scheme?.lowercased(), scheme == entry.scheme?.lowercased() else { return false }
         if scheme == "https" { return host != "localhost" }
-        return scheme == "http" && isLoopback(host)
-    }
-
-    /// This device: localhost, 127.0.0.0/8, ::1.
-    static func isLoopback(_ host: String) -> Bool {
-        if host == "localhost" || host == "::1" { return true }
-        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count == 4 && parts[0] == "127" && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+        return scheme == "http"
     }
 
     override func viewDidLoad() {
@@ -225,6 +218,9 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
         page.navigationDelegate = self
         view = page
         title = entry.host.map { $0 + (entry.port.map { ":\($0)" } ?? "") }
+        if entry.scheme?.lowercased() == "http", let origin = title {
+            title = origin + (turkish ? " · Bağlantı şifresiz" : " · Connection not encrypted")
+        }
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeSite))
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refreshSite))
     }

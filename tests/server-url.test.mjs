@@ -21,7 +21,7 @@ function load(name, imports = {}, globals = {}) {
 }
 
 const urls = load('server-url');
-const { isLocalAddress, isLoopback, normalizeServerUrl, serverCandidates } = urls;
+const { isLocalAddress, isLoopback, isPlainHttp, normalizeServerUrl, serverCandidates, serverLabel } = urls;
 const { reachServer } = load('server-version', { './server-url': urls });
 
 test('local addresses: this device, the private ranges and .local names, nothing public', () => {
@@ -49,12 +49,44 @@ test('a bare local address is tried over https, then http; a public one only ove
   assert.deepEqual(serverCandidates('HTTP://localhost:5212/admin/login'), ['http://localhost:5212']);
 });
 
-test('plain http is refused for a public name, typed or not', () => {
-  for (const input of ['http://files.example.org', 'http://8.8.8.8:5212', 'http://172.32.0.1']) {
-    assert.throws(() => normalizeServerUrl(input), /https/, input);
-    assert.throws(() => serverCandidates(input), /https/, input);
+test('a typed http:// is kept for any server; a bare public name never becomes http', () => {
+  for (const input of ['http://files.example.org', 'http://8.8.8.8:5212', 'http://172.32.0.1', 'http://10.0.2.2:5212/']) {
+    assert.deepEqual(serverCandidates(input), [normalizeServerUrl(input)], input);
+    assert.match(normalizeServerUrl(input), /^http:\/\//, input);
   }
-  assert.equal(normalizeServerUrl('http://10.1.2.3:5212/'), 'http://10.1.2.3:5212');
+  assert.equal(normalizeServerUrl('http://10.1.2.3:5212/drive/'), 'http://10.1.2.3:5212');
+  for (const input of ['files.example.org', 'files.example.org:8443/filex']) {
+    assert.ok(serverCandidates(input).every(url => url.startsWith('https://')), input);
+  }
+  for (const input of ['ftp://files.example.org', 'file:///etc', 'javascript://x']) {
+    assert.throws(() => normalizeServerUrl(input), /http or https/, input);
+  }
+});
+
+test('an http account is marked not encrypted wherever its address is shown', () => {
+  assert.deepEqual(serverLabel('https://files.example.org/'), { text: 'files.example.org', insecure: false });
+  assert.deepEqual(serverLabel('http://10.0.2.2:5212'), { text: 'http://10.0.2.2:5212', insecure: true });
+  assert.ok(isPlainHttp(' HTTP://nas.local') && !isPlainHttp('https://nas.local') && !isPlainHttp('nas.local'));
+  // Wired into every account line and under the address field, in both languages.
+  const main = read('src/main.ts');
+  for (const where of [/function setAppBar[\s\S]*?label\.insecure\) line\.append\(insecureMark\(\)/,
+    /lines\.append\(email, server\);\s*if \(label\.insecure\) lines\.append\(insecureMark\(\)\)/,
+    /function lock\([\s\S]*?label\.insecure \? \[' · ', insecureMark\(\)\]/,
+    /\$\('#insecure-note'\)\.hidden = !isPlainHttp\(/, /\$\('#server'\)\.addEventListener\('input', updateInsecureNote\)/]) {
+    assert.match(main, where);
+  }
+  assert.match(read('index.html'), /<p class="hint insecure" id="insecure-note" role="status" hidden data-s="insecureNote">/);
+  const strings = read('src/strings.ts');
+  assert.match(strings, /insecure: 'Connection not encrypted'/);
+  assert.match(strings, /insecure: 'Bağlantı şifresiz'/);
+  assert.equal((strings.match(/insecureNote: '/g) ?? []).length, 2);
+});
+
+test('Android lets the chosen http server through: cleartext and the shell\'s mixed content', () => {
+  assert.match(read('android/app/src/main/res/xml/network_security_config.xml'), /<base-config cleartextTrafficPermitted="true">/);
+  assert.match(read('capacitor.config.ts'), /android: \{[\s\S]*?allowMixedContent: true/);
+  // The shell itself stays on https://localhost.
+  assert.doesNotMatch(read('capacitor.config.ts'), /androidScheme/);
 });
 
 function answering(reachable) {

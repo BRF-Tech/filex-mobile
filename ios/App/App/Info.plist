@@ -33,6 +33,11 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock your filex account and offline files with Face ID.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

@@ -20,7 +20,7 @@ import {
   savePending,
   type PendingSignIn,
 } from './signin';
-import { serverUrl } from './server-url';
+import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
 import { s } from './strings';
 import './style.css';
@@ -57,13 +57,28 @@ function show(next: View): void {
 }
 
 /** An address as the person typed it: https is the default, so it is left out. */
-function displayServer(url: string): string {
-  return url.replace(/^https:\/\//, '').replace(/\/$/, '');
+/** Under the address field: a typed http:// address says what it means before anything is sent. */
+function updateInsecureNote(): void {
+  $('#insecure-note').hidden = !isPlainHttp($<HTMLInputElement>('#server').value);
+}
+
+/** "Connection not encrypted", for an http account's line. */
+function insecureMark(): HTMLElement {
+  const mark = document.createElement('span');
+  mark.className = 'insecure';
+  mark.textContent = s.insecure;
+  return mark;
 }
 
 function setAppBar(account: Account | null): void {
   $('#appbar-email').textContent = account?.email ?? '';
-  $('#appbar-server').textContent = account ? displayServer(account.serverUrl) : '';
+  const line = $('#appbar-server');
+  line.replaceChildren();
+  if (!account) return;
+  const label = serverLabel(account.serverUrl);
+  // The mark goes first: a long address is cut at its end, never the warning.
+  if (label.insecure) line.append(insecureMark(), ' · ');
+  line.append(label.text);
 }
 
 function openMenu(): void {
@@ -386,7 +401,8 @@ function renderAccounts(): void {
     email.textContent = account.email;
     const server = document.createElement('span');
     server.className = 'server';
-    server.textContent = displayServer(account.serverUrl);
+    const label = serverLabel(account.serverUrl);
+    server.textContent = label.text;
     if (account.biometric) {
       const locked = icon('lock');
       locked.setAttribute('width', '14');
@@ -394,6 +410,7 @@ function renderAccounts(): void {
       server.prepend(locked, ' ');
     }
     lines.append(email, server);
+    if (label.insecure) lines.append(insecureMark());
     open.append(avatar, lines);
     open.onclick = () => void openSaved(account);
     const out = iconButton('signOut', `${s.signOut}: ${account.email}`);
@@ -526,6 +543,7 @@ function wire(): void {
     sayError('locked', null);
     show('connect');
   });
+  $('#server').addEventListener('input', updateInsecureNote);
   $<HTMLFormElement>('#connect-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     sayError('connect', null);
@@ -593,7 +611,8 @@ let leftAt = 0;
  */
 function lock(account: Account): void {
   lockedFor = account;
-  $('#locked-account').textContent = `${account.email} · ${displayServer(account.serverUrl)}`;
+  const label = serverLabel(account.serverUrl);
+  $('#locked-account').replaceChildren(`${account.email} · ${label.text}`, ...(label.insecure ? [' · ', insecureMark()] : []));
   sayError('locked', null);
   show('locked');
 }
@@ -718,6 +737,7 @@ async function boot(): Promise<void> {
   const account = loadAccount();
   if (account && hasNative()) return openSaved(account);
   if (account) $<HTMLInputElement>('#server').value = account.serverUrl;
+  updateInsecureNote();
   show('connect');
 }
 

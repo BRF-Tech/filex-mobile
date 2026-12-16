@@ -9,7 +9,7 @@ const en = {
   live: 'Open server interface',
   liveHint: 'Your server’s own interface, in a separate session that ends when you close it.',
   savedAccounts: 'Saved accounts',
-  unavailable: 'Server interface unavailable. Check the address and the connection, or add the account to this phone. If the server runs on this phone without a certificate, try typing the address with http://.',
+  unavailable: 'Server interface unavailable. Check the address and the connection, or add the account to this phone. If the server has no certificate, try typing the address with http://; the connection will not be encrypted.',
   continue: 'Add the account to this phone',
   hint: 'You sign in on your server’s own page in the browser; the app never sees your password. The account stays on this phone: lock, offline files and sharing from other apps.',
   waitingTitle: 'Finish signing in in the browser',
@@ -65,7 +65,9 @@ const en = {
     `This server runs filex ${release}. The app needs filex ${minimum} or later: ask the server administrator to update it.`,
   serverUnknown: (minimum: string) =>
     `This address did not say which filex it runs: it is older than filex ${minimum} or not a filex server. Check the address.`,
-  serverUnreachable: 'Cannot reach the server. Check the address and the connection. If the server runs on this phone without a certificate, try typing the address with http://.',
+  serverUnreachable: 'Cannot reach the server. Check the address and the connection. If the server has no certificate, try typing the address with http://; the connection will not be encrypted.',
+  insecure: 'Connection not encrypted',
+  insecureNote: 'Connection not encrypted (http): your password and files cross the network in the clear. Use it only on a network you trust.',
 };
 
 type Strings = typeof en;
@@ -77,7 +79,7 @@ const tr: Strings = {
   live: 'Sunucu arayüzünü aç',
   liveHint: 'Sunucunun kendi arayüzü; ayrı bir oturumda açılır, kapatınca oturum biter.',
   savedAccounts: 'Kayıtlı hesaplar',
-  unavailable: 'Sunucu arayüzü açılamadı. Adresi ve bağlantını kontrol et ya da hesabı bu telefona ekle. Sunucu bu telefonda sertifikasız çalışıyorsa adresi http:// ile yazmayı dene.',
+  unavailable: 'Sunucu arayüzü açılamadı. Adresi ve bağlantını kontrol et ya da hesabı bu telefona ekle. Sunucunun sertifikası yoksa adresi http:// ile yazmayı dene; bağlantı şifresiz olur.',
   continue: 'Hesabı bu telefona ekle',
   hint: 'Girişi tarayıcıda, sunucunun kendi sayfasında yaparsın; uygulama parolanı görmez. Hesap bu telefonda kalır: kilit, çevrimdışı dosyalar ve başka uygulamalardan paylaşım.',
   waitingTitle: 'Girişi tarayıcıda tamamla',
@@ -133,7 +135,9 @@ const tr: Strings = {
     `Bu sunucuda filex ${release} çalışıyor. Uygulama en az filex ${minimum} istiyor: sunucu yöneticisinden güncellemesini iste.`,
   serverUnknown: (minimum: string) =>
     `Bu adres hangi filex sürümünü çalıştırdığını bildirmedi: filex ${minimum} sürümünden eski ya da bir filex sunucusu değil. Adresi kontrol et.`,
-  serverUnreachable: 'Sunucuya ulaşılamadı. Adresi ve bağlantını kontrol et. Sunucu bu telefonda sertifikasız çalışıyorsa adresi http:// ile yazmayı dene.',
+  serverUnreachable: 'Sunucuya ulaşılamadı. Adresi ve bağlantını kontrol et. Sunucunun sertifikası yoksa adresi http:// ile yazmayı dene; bağlantı şifresiz olur.',
+  insecure: 'Bağlantı şifresiz',
+  insecureNote: 'Bağlantı şifresiz (http): parolan ve dosyaların ağda açık gider. Yalnız güvendiğin bir ağda kullan.',
 };
 
 export const s: Strings = (navigator.language || 'en').toLowerCase().startsWith('tr') ? tr : en;

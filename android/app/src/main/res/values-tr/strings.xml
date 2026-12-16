@@ -7,4 +7,5 @@
     <string name="live_close">Kapat</string>
     <string name="live_confirm">Sayfadan çıkılsın mı? Aktarımlar durabilir.</string>
     <string name="live_error">Sunucu sayfası açılamadı. Yedek gezgini kullanmak için kapat.</string>
+    <string name="live_insecure">%1$s · Bağlantı şifresiz</string>
 </resources>

@@ -1,17 +1,17 @@
-import { isLoopback, serverCandidates, serverUrl } from './server-url';
+import { serverCandidates, serverUrl } from './server-url';
 
 /** `stopped`: the site was open and its renderer crashed or was killed; the backup explorer is the way on. */
 export type LiveResult = 'shown' | 'unavailable' | 'stopped';
 
 /**
- * The live site is opened over https, or over plain http only on this device.
- * The app's own origin (`https://localhost`) is never a server. A private
- * network address over http is refused here: the native dialog would block it.
+ * The live site is opened over https, or over http when the address says so
+ * (typed, or a bare local address that only answered over http). The app's
+ * own origin (`https://localhost`) is never a server.
  */
 function liveAllowed(url: URL): boolean {
   if (!/^[a-z0-9.-]+$/i.test(url.hostname)) return false;
   if (url.protocol === 'https:') return url.hostname !== 'localhost';
-  return url.protocol === 'http:' && isLoopback(url.hostname);
+  return url.protocol === 'http:';
 }
 
 // A compatibility check, not a trust decision. Never mount or import the response.

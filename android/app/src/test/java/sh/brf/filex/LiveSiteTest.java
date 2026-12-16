@@ -21,18 +21,19 @@ public class LiveSiteTest {
         }
     }
 
-    @Test public void plainHttpOnlyOnThisDevice() {
-        URI local = URI.create("http://localhost:5212/drive/");
-        assertTrue(LiveSite.allows(local, "http://localhost:5212/admin/login"));
-        assertTrue(LiveSite.allows(URI.create("http://127.0.0.1:5212/drive/"), "http://127.0.0.1:5212/drive/"));
-        for (String url : new String[]{"https://localhost:5212/drive/", "http://localhost:5213/drive/",
-                "http://127.0.0.1:5212/drive/"}) {
-            assertFalse(url, LiveSite.allows(local, url));
+    @Test public void plainHttpStaysOnItsOwnOrigin() {
+        for (String entry : new String[]{"http://localhost:5212/drive/", "http://192.168.1.10:5212/drive/",
+                "http://nas.local/drive/", "http://files.example.org/drive/"}) {
+            assertTrue(entry, LiveSite.allows(URI.create(entry), entry));
         }
-        for (String entry : new String[]{"http://192.168.1.10:5212/drive/", "http://nas.local/drive/",
-                "http://files.example.org/drive/", "https://localhost/drive/"}) {
-            assertFalse(entry, LiveSite.allows(URI.create(entry), entry));
+        URI lan = URI.create("http://192.168.1.10:5212/drive/");
+        assertTrue(LiveSite.allows(lan, "http://192.168.1.10:5212/admin/login"));
+        for (String url : new String[]{"https://192.168.1.10:5212/drive/", "http://192.168.1.10:5213/drive/",
+                "http://192.168.1.11:5212/drive/", "http://user@192.168.1.10:5212/drive/"}) {
+            assertFalse(url, LiveSite.allows(lan, url));
         }
+        // The app's own origin is never a server.
+        assertFalse(LiveSite.allows(URI.create("https://localhost/drive/"), "https://localhost/drive/"));
     }
 
     @Test public void lostRendererIsHandledAndSendsThePersonToTheBackup() {

@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The same rule the desktop app applies to a server address (server-url.ts):
-  https everywhere, plain http only for this device. A server behind a home or
-  company CA works once that CA is installed on the phone (user anchors).
+  The app speaks to the server the person chose, and only to it (server-url.ts
+  checks the address; LiveSite and OfflineFiles check it again). https is the
+  default; plain http is allowed because a server on a home or office network
+  often has no certificate, and Android cannot list an address range here. A
+  bare public name never falls back to http, and an http account says its
+  connection is not encrypted. A server behind a home or company CA works once
+  that CA is installed on the phone (user anchors).
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="user" />
         </trust-anchors>
     </base-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-    </domain-config>
 </network-security-config>

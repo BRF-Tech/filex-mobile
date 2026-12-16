@@ -35,7 +35,8 @@ test('pasted links preserve the deployment prefix through listing and login', ()
     assert.equal(urls.serverUrl(normalized, '/api/files/manager?action=index').href,
       `${base}/api/files/manager?action=index`);
   }
-  assert.throws(() => urls.normalizeServerUrl('http://qa.example.org'));
+  assert.equal(urls.normalizeServerUrl('http://qa.example.org'), 'http://qa.example.org');
+  assert.throws(() => urls.normalizeServerUrl('ftp://qa.example.org'));
   assert.equal(urls.normalizeServerUrl('http://localhost:5212/'), 'http://localhost:5212');
 });
 
@@ -231,12 +232,17 @@ test('live: incompatible or unavailable surfaces never get app credentials', asy
     const open = liveProbe(async () => new Response(body, { status, headers: { 'content-type': type } }));
     assert.equal(await open(base, assert.fail), 'unavailable');
   }
-  // The app's own origin, and plain http off this device, are never probed.
+  // The app's own origin is never probed; nor is anything but http and https.
   const never = () => { throw new Error('probed'); };
-  for (const address of ['https://localhost', 'http://192.168.1.10:5212', 'http://qa.local']) {
-    assert.equal(await liveProbe(never)(address, assert.fail), 'unavailable', address);
+  assert.equal(await liveProbe(never)('https://localhost', assert.fail), 'unavailable');
+  await assert.rejects(liveProbe(never)('ftp://qa.example.org', assert.fail));
+  // A typed http:// address is probed over http, wherever it is.
+  for (const address of ['http://192.168.1.10:5212', 'http://qa.local', 'http://qa.example.org']) {
+    const probed = [];
+    const open = liveProbe(async url => { probed.push(url.href); return new Response(shell, { headers: { 'content-type': 'text/html' } }); });
+    assert.equal(await open(address, async () => ({ shown: true })), 'shown', address);
+    assert.deepEqual(probed, [`${address}/drive/`], address);
   }
-  await assert.rejects(liveProbe(assert.fail)('http://qa.example.org', assert.fail));
   const open = liveProbe(async () => new Response(shell, { headers: { 'content-type': 'text/html' } }));
   assert.equal(await open(base, async () => ({ shown: false })), 'unavailable');
 });

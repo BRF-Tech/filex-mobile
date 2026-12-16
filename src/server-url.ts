@@ -1,10 +1,10 @@
 /**
  * Addresses on a filex server.
  *
- * ⚠ A port of filex `desktop/src/server-url.ts` (filex 0.66.0), kept to the
- * same behaviour except one widening: plain http is also accepted for a
- * private-network address, and a bare local address is tried over https and
- * then http (serverCandidates). It is a COPY only for the PoC: the plan
+ * ⚠ A port of filex `desktop/src/server-url.ts` (filex 0.66.0), with one
+ * widening: a typed `http://` is kept for any server (the account then says
+ * its connection is not encrypted), and a bare local address is tried over
+ * https and then http (serverCandidates). It is a COPY only for the PoC: the plan
  * (docs/PLAN.md → "Shared code to move into filex") moves this module and the
  * sign-in client into a package both apps import, so a fix lands once.
  *
@@ -40,7 +40,8 @@ export function isLoopback(hostname: string): boolean {
 /**
  * An address that names this device or a private network: loopback, 10/8,
  * 172.16/12, 192.168/16, or an mDNS `.local` name. A server there often has
- * no certificate; a public name always has to.
+ * no certificate, so a bare address there falls back to http; a bare public
+ * name never does.
  */
 export function isLocalAddress(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
@@ -53,18 +54,31 @@ export function isLocalAddress(hostname: string): boolean {
 
 /**
  * Normalizes what a person types: "fm.example.com", "https://fm.example.com/",
- * "…/admin/login". A bare host becomes https; plain http is refused except for
- * a local address (isLocalAddress), because the app keeps a durable token.
+ * "…/admin/login". A bare host becomes https; a typed `http://` stays http,
+ * the person's own choice (isPlainHttp marks the account). Any other scheme
+ * is refused.
  */
 export function normalizeServerUrl(input: string): string {
   let s = (input || '').trim();
   if (!s) throw new Error('server address required');
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !hasScheme(s)) throw new Error('server must be http or https');
   if (!hasScheme(s)) s = `https://${s}`;
   const u = new URL(s);
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && isLocalAddress(u.hostname))) {
-    throw new Error('server must be https (local addresses excepted)');
-  }
   return `${u.protocol}//${u.host}${serverBasePath(u.pathname)}`;
+}
+
+/** The connection to this server is not encrypted: an `http://` address. */
+export function isPlainHttp(server: string): boolean {
+  return /^\s*http:\/\//i.test(server || '');
+}
+
+/**
+ * How a server address is shown in an account's line: https is the default
+ * and goes unsaid; an http address keeps its scheme and is marked insecure,
+ * so the line can say "Connection not encrypted".
+ */
+export function serverLabel(server: string): { text: string; insecure: boolean } {
+  return { text: server.replace(/^https:\/\//i, '').replace(/\/$/, ''), insecure: isPlainHttp(server) };
 }
 
 /**
