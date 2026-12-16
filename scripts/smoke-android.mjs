@@ -72,6 +72,8 @@ function screen() {
       pkg: attr('package'),
       x: (Number(b[1]) + Number(b[3])) >> 1,
       y: (Number(b[2]) + Number(b[4])) >> 1,
+      w: Number(b[3]) - Number(b[1]),
+      h: Number(b[4]) - Number(b[2]),
     });
   }
   return nodes;
@@ -79,14 +81,46 @@ function screen() {
 function unescape(s) {
   return s.replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
-const tap = (n) => sh('input', 'tap', String(n.x), String(n.y));
-/** `input text` takes no spaces and treats some characters specially. */
-const type = (text) => sh('input', 'text', text.replace(/([\\"'`$&|;<>()*?~!#])/g, '\\$1').replace(/ /g, '%s'));
+/** A node with no area is in the tree but not on screen (under the keyboard, say): tapping its centre hits whatever covers it. */
+const shown = (n) => Boolean(n && n.w > 0 && n.h > 0);
+const tap = (n) => {
+  if (!shown(n)) throw new Error(`${n ? n.text || n.id || n.cls : 'the control'} is not on screen`);
+  sh('input', 'tap', String(n.x), String(n.y));
+};
+/** Closes the on-screen keyboard, which can cover a button: a phone's keyboard is taller than an emulator's. While it is open, the keyboard takes Back for itself. */
+async function keyboardDown() {
+  for (let i = 0; i < 3 && /mInputShown=true/.test(sh('dumpsys', 'input_method')); i++) {
+    sh('input', 'keyevent', '4');
+    await sleep(600);
+  }
+}
+/**
+ * `input text` takes no spaces and treats some characters specially. One character a
+ * call: with a phone's own keyboard (Samsung's, in Chrome) a longer string loses
+ * characters ("admin@local" came out as "admincal").
+ */
+const type = (text) => {
+  for (const ch of text) sh('input', 'text', ch.replace(/([\\"'`$&|;<>()*?~!#])/g, '\\$1').replace(/ /g, '%s'));
+};
+/** Empties a field and types into it. */
+function fill(n, text) {
+  tap(n);
+  sh('input', 'keycombination', '113', '29');
+  sh('input', 'keyevent', '67');
+  type(text);
+}
 
 async function until(what, find, seconds, act) {
   const end = Date.now() + seconds * 1000;
   for (;;) {
-    const nodes = screen();
+    let nodes = screen();
+    // The phone's autofill service offering to keep the test sign-in: always "no".
+    const keep = nodes.find((n) => n.pkg === 'android' && n.id === 'autofill_save_no');
+    if (keep) {
+      tap(keep);
+      await sleep(800);
+      nodes = screen();
+    }
     const hit = find(nodes);
     if (hit) return hit;
     if (act) await act(nodes);
@@ -96,7 +130,8 @@ async function until(what, find, seconds, act) {
 }
 const byId = (id) => (nodes) => nodes.find((n) => n.id === id && n.pkg === APP);
 
-async function step(name, fn) {
+/** Runs a step and saves its screenshot; INSTALL saves none, as the app is not in front yet. */
+async function step(name, fn, shot = true) {
   const t0 = Date.now();
   try {
     const note = await fn();
@@ -105,7 +140,7 @@ async function step(name, fn) {
     failed = true;
     console.log(`${name}=fail SECS=${Math.round((Date.now() - t0) / 1000)} reason=${JSON.stringify(String(err?.message ?? err))}`);
   } finally {
-    if (args.out) writeFileSync(join(args.out, `${name.toLowerCase()}.png`), adb('exec-out', 'screencap', '-p').raw);
+    if (args.out && shot) writeFileSync(join(args.out, `${name.toLowerCase()}.png`), adb('exec-out', 'screencap', '-p').raw);
   }
   return !failed;
 }
@@ -117,7 +152,7 @@ if (args.apk) {
     const r = adb('install', '-r', args.apk);
     if (r.code !== 0 || !/Success/.test(r.out)) throw new Error((r.out + r.err).trim());
     return `version=${(sh('dumpsys', 'package', APP).match(/versionName=(\S+)/) || [])[1]}`;
-  });
+  }, false);
 }
 
 const ok = await step('LAUNCH', async () => {
@@ -128,18 +163,16 @@ const ok = await step('LAUNCH', async () => {
 });
 
 if (ok) {
-  await step('SIGN_IN', async () => {
+  const signedIn = await step('SIGN_IN', async () => {
     let nodes = screen();
     if (!byId('pair')(nodes)) {
       tap(byId('fallback-toggle')(nodes) ?? nodes.find((n) => n.pkg === APP && /explorer|gezgin/i.test(n.text)));
       await sleep(800);
     }
-    tap(await until('the address field', byId('server'), 10));
-    sh('input', 'keycombination', '113', '29');
-    sh('input', 'keyevent', '67');
-    type(args.server);
+    fill(await until('the address field', byId('server'), 10), args.server);
     await sleep(500);
-    tap(await until('Continue in the browser', byId('pair'), 10));
+    await keyboardDown();
+    tap(await until('Continue in the browser', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
     const started = Date.now();
     let filled = false;
     await until('the file view after sign-in', byId('switch-account'), 90, async (all) => {
@@ -147,22 +180,33 @@ if (ok) {
       const prompt = all.find((n) => n.pkg !== APP
         && /^(Use without an account|No thanks|Accept & continue|Hesap olmadan kullan|Hayır, teşekkürler|Kabul et ve devam et)$/i.test(n.text));
       if (prompt) return tap(prompt);
+      // The explorer's first-run tour covers the rest of the page for a new account.
+      const skip = all.find((n) => n.pkg === APP && /^(Skip tour|Turu atla)$/.test(n.text));
+      if (skip) return tap(skip);
       const email = all.find((n) => n.id === 'email' && n.cls === 'EditText');
       const pass = all.find((n) => n.id === 'password' && n.cls === 'EditText');
       if (email && pass && !filled) {
         if (!password) throw new Error('the server asks for a password: pass --email and --password-file');
-        tap(email);
-        type(args.email ?? '');
-        tap(pass);
-        type(password);
-        sh('input', 'keyevent', '66');
+        // Password first: the keyboard it opens can cover the password field, never the
+        // email field above it.
         filled = true;
+        fill(pass, password);
+        await sleep(500);
+        const field = (nodes, id) => nodes.find((n) => n.id === id && n.cls === 'EditText');
+        fill(field(screen(), 'email') ?? email, args.email ?? '');
+        await sleep(500);
+        // Read the fields back before sending: a wrong try counts toward the server's lockout.
+        const now = screen();
+        if (field(now, 'email')?.text !== (args.email ?? '')) throw new Error(`the email field reads "${field(now, 'email')?.text}"`);
+        const dots = field(now, 'password')?.text ?? '';
+        if (dots && [...dots].length !== [...password].length) throw new Error('the password field has the wrong length');
+        sh('input', 'keyevent', '66');
       }
     });
     return `return=${((Date.now() - started) / 1000).toFixed(1)}s`;
   });
 
-  await step('LIST', async () => {
+  if (signedIn) await step('LIST', async () => {
     const want = (args.expect ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const seen = await until(`the names ${want.join(', ') || '(any)'}`, (nodes) => {
       const names = new Set(nodes.filter((n) => n.cls === 'TextView').map((n) => n.text));
@@ -174,7 +218,7 @@ if (ok) {
     return `names=${seen.size}`;
   });
 
-  await step('SHARE_UPLOAD', async () => {
+  if (signedIn) await step('SHARE_UPLOAD', async () => {
     const name = `filex-smoke-${Date.now()}.txt`;
     sh(`echo filex smoke ${name} > /sdcard/Download/${name}`);
     sh('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file:///sdcard/Download/${name}`);
@@ -200,5 +244,6 @@ if (ok) {
   });
 }
 
+sh('rm', '-f', '/sdcard/fx-smoke-ui.xml');
 console.log(failed ? 'RESULT=fail' : 'RESULT=pass');
 process.exit(failed ? 1 : 0);

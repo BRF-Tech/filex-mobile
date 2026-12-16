@@ -124,8 +124,11 @@ node scripts/smoke-android.mjs --serial <serial> --apk app-release.apk --fresh \
 ```
 
 It prints `NAME=pass|fail SECS=…` per step (INSTALL, LAUNCH, SIGN_IN, LIST,
-SHARE_UPLOAD) and `RESULT=pass` or `RESULT=fail`, and saves a screenshot per
-step.
+SHARE_UPLOAD) and `RESULT=pass` or `RESULT=fail`. On a phone it types one character at a time (a phone's keyboard drops
+characters from a longer string), reads the sign-in fields back before it
+sends them, skips the explorer's first-run tour and answers "no" when the
+phone's autofill service offers to keep the test sign-in. With `--out` it
+saves a screenshot per step from LAUNCH on, once the app is in front.
 
 ## Try it
 
