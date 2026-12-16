@@ -56,6 +56,7 @@ No analytics, no crash reports to us, no Firebase or Google Play Services
 | `scripts/build-android.sh` | The whole Android build and check, in order (below) |
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
+| `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share |
 | `ios/App/App/CapacitorView.swift` | Keychain token store, plugin registration (not compiled yet) |
 
