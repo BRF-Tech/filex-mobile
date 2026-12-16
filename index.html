@@ -92,6 +92,16 @@
 
     <p id="transfer" role="status" hidden></p>
 
+    <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-text" hidden>
+      <div class="ask-card">
+        <p id="ask-text"></p>
+        <div class="ask-buttons">
+          <button type="button" id="ask-no" data-s="cancel"></button>
+          <button type="button" id="ask-yes"></button>
+        </div>
+      </div>
+    </div>
+
     <p id="memory-note" class="hint" hidden data-s="memoryOnly"></p>
 
     <aside id="share-bar" hidden>

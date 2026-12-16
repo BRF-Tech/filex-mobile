@@ -10,6 +10,7 @@ const paths = {
   pin: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   signOut: '<path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h5M16 8l4 4-4 4M20 12H9"/>',
   remove: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 };
 
 export type IconName = keyof typeof paths;

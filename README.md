@@ -124,7 +124,11 @@ node scripts/smoke-android.mjs --serial <serial> --apk app-release.apk --fresh \
 ```
 
 It prints `NAME=pass|fail SECS=…` per step (INSTALL, LAUNCH, SIGN_IN, LIST,
-SHARE_UPLOAD) and `RESULT=pass` or `RESULT=fail`. On a phone it types one character at a time (a phone's keyboard drops
+SHARE_UPLOAD) and `RESULT=pass` or `RESULT=fail`. Without `--fresh` it starts
+from whatever the app opens (Connect, or the saved account's file view, from
+whose menu it goes to Connect); it refuses to sign in to an address and email
+the device already has saved, as that would replace the account and its lock.
+A locked account stops it at LAUNCH: unlock it by hand first. On a phone it types one character at a time (a phone's keyboard drops
 characters from a longer string), reads the sign-in fields back before it
 sends them, skips the explorer's first-run tour and answers "no" when the
 phone's autofill service offers to keep the test sign-in. With `--out` it
@@ -136,17 +140,23 @@ saves a screenshot per step from LAUNCH on, once the app is in front.
 2. Enter the HTTPS server address and choose **Open server interface**. Sign
    in directly on the site. Close and reopen for a fresh server version; finish
    transfers first. Closing does not revoke sessions on the server.
-3. For offline files, device sharing or an incompatible site, expand **Backup
-   explorer**. Select a saved account or pair separately via the system browser
-   (use the displayed code if automatic return fails). Loopback development
-   via `http://localhost` is backup-only.
-4. With the backup explorer open, share a photo to **filex**, select the
-   folder and tap **Upload here**. Web sessions never receive shared files.
-5. Select one file for **Open in…**, **Share…** and **Save offline**; the
-   explorer's own **Download** opens the system's save dialog. **Back** closes
-   what is open, then goes up a folder, then leaves the app. **Sign out**
-   revokes the phone's key on servers that offer it (filex 0.70 and later);
-   on older ones it says to remove the key under API keys on the server.
+3. For offline files, device sharing or an incompatible site, choose **Add
+   the account to this phone** (tick the lock box for fingerprint, face or
+   the screen lock). The sign-in happens in the system browser (use the
+   displayed code if automatic return fails); the account then opens in the
+   bundled explorer. Loopback development via `http://localhost` works only
+   this way. Saved accounts are listed at the top of Connect.
+4. The next start opens the account used last, behind its lock when it has
+   one. The menu (⋮) in the top bar has **Offline files**, **Switch or add
+   account** and **Sign out**.
+5. With the account open, share a photo to **filex**, select the folder and
+   tap **Upload here**. Web sessions never receive shared files.
+6. Select one file: the bar under the list has **Open in…**, **Share…** and
+   **Save offline**; the explorer's own **Download** opens the system's save
+   dialog. **Back** closes what is open, then goes up a folder, then leaves
+   the app. **Sign out** revokes the phone's key on servers that offer it
+   (filex 0.70 and later); on older ones it says to remove the key under API
+   keys on the server.
 
 The PoC was built with and measured against a filex **0.66.0** server; the
 backup explorer is now 0.68.2. How servers between 0.54.0 and 0.66.0 behave

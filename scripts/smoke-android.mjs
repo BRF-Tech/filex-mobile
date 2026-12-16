@@ -176,10 +176,16 @@ if (ok) {
       // The account used last is open: Connect is behind the menu and a confirmation.
       tap(byId('menu-button')(nodes));
       tap(await until('the menu', (all) => { const n = byId('switch-account')(all); return shown(n) && n; }, 10));
-      tap(await until('the confirmation', (all) => all.find((n) => n.pkg === APP && n.id === 'button1'), 10));
+      tap(await until('the confirmation', (all) => { const n = byId('ask-yes')(all); return shown(n) && n; }, 10));
     } else if (byId('locked-other')(nodes)) {
       tap(byId('locked-other')(nodes));
     }
+    // Signing in again replaces a saved account of the same address and
+    // email, its lock included: on someone's phone that is their account.
+    const address = args.server.replace(/^https:\/\//, '').replace(/\/$/, '');
+    const saved = (await until('the Connect screen', (all) => byId('server')(all) && all, 10))
+      .find((n) => n.pkg === APP && n.cls === 'Button' && n.text.includes(args.email) && n.text.includes(address));
+    if (saved) throw new Error(`${args.email} on ${address} is already saved on this device; signing in again would replace it (remove it in the app first, or run with --fresh)`);
     fill(await until('the address field', byId('server'), 10), args.server);
     await sleep(500);
     await keyboardDown();

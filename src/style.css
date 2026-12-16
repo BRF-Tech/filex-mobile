@@ -345,6 +345,40 @@ label.check input {
 }
 #workspace[hidden] ~ #transfer,
 #transfer[hidden] { display: none; }
+#ask:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483004;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.4);
+}
+.ask-card {
+  width: 100%;
+  max-width: 22rem;
+  background: var(--bg);
+  border-radius: 16px;
+  padding: 1.25rem 1.25rem 0.75rem;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.3);
+}
+#ask-text {
+  margin: 0 0 1rem;
+  line-height: 1.45;
+}
+.ask-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+.ask-buttons button {
+  border: 0;
+  color: var(--accent);
+  font-weight: 600;
+}
+.lines .server svg {
+  vertical-align: -2px;
+}
 #share-bar {
   position: fixed;
   left: 0.75rem;

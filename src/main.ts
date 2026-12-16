@@ -3,7 +3,7 @@ import { openLive } from './live';
 import { App } from '@capacitor/app';
 import { FilexNative, hasNative } from './native';
 import { Capacitor } from '@capacitor/core';
-import { iconButton } from './icons';
+import { icon, iconButton } from './icons';
 import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
@@ -75,6 +75,27 @@ function openMenu(): void {
 function closeMenu(): void {
   $('#app-menu').hidden = true;
   $('#menu-button').setAttribute('aria-expanded', 'false');
+}
+
+/**
+ * A question with two answers, in the app's language and look (the
+ * WebView's own confirm() shows English buttons on a Turkish phone). Back
+ * answers no.
+ */
+let answer: ((yes: boolean) => void) | null = null;
+function ask(text: string, yes: string): Promise<boolean> {
+  answer?.(false);
+  $('#ask-text').textContent = text;
+  $('#ask-yes').textContent = yes;
+  $('#ask').hidden = false;
+  $('#ask-no').focus();
+  return new Promise((resolve) => {
+    answer = (value) => {
+      answer = null;
+      $('#ask').hidden = true;
+      resolve(value);
+    };
+  });
 }
 
 /** The offline files over the file view; Back or the close button leaves it. */
@@ -366,12 +387,18 @@ function renderAccounts(): void {
     const server = document.createElement('span');
     server.className = 'server';
     server.textContent = displayServer(account.serverUrl);
+    if (account.biometric) {
+      const locked = icon('lock');
+      locked.setAttribute('width', '14');
+      locked.setAttribute('height', '14');
+      server.prepend(locked, ' ');
+    }
     lines.append(email, server);
     open.append(avatar, lines);
     open.onclick = () => void openSaved(account);
     const out = iconButton('signOut', `${s.signOut}: ${account.email}`);
     out.onclick = async () => {
-      if (!confirm(s.confirmSignOut)) return;
+      if (!(await ask(s.confirmSignOut, s.signOut))) return;
       note('');
       try {
         const token = await unlockToken(account);
@@ -470,9 +497,16 @@ function wire(): void {
   });
   $('#offline-close').addEventListener('click', () => { $('#offline-sheet').hidden = true; });
   $('#menu-offline').addEventListener('click', () => void current?.tools.showPins());
-  $('#switch-account').addEventListener('click', () => {
+  $('#ask-no').addEventListener('click', () => answer?.(false));
+  $('#ask-yes').addEventListener('click', () => answer?.(true));
+  $('#ask').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    ev.stopPropagation();
+    answer?.(false);
+  });
+  $('#switch-account').addEventListener('click', async () => {
     closeMenu();
-    if (!confirm(s.confirmSwitch)) return;
+    if (!(await ask(s.confirmSwitch, s.continueAnyway))) return;
     closeWorkspace();
     note('');
     sayError('connect', null);
@@ -480,7 +514,7 @@ function wire(): void {
   });
   $('#workspace-signout').addEventListener('click', async () => {
     closeMenu();
-    if (!current || !confirm(s.confirmSignOut)) return;
+    if (!current || !(await ask(s.confirmSignOut, s.signOut))) return;
     await signOut(current.account, current.token);
   });
   $('#unlock').addEventListener('click', () => void unlock());
@@ -586,6 +620,7 @@ async function unlock(): Promise<void> {
  * The explorer has these as keys (Esc, Alt+↑), so Back presses them.
  */
 async function back(): Promise<void> {
+  if (answer) return answer(false);
   switch (view) {
     case 'waiting': return $('#cancel').click();
     case 'signedout': return show('connect');

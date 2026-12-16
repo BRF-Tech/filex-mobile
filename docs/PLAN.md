@@ -158,8 +158,19 @@ The website itself controls its own update prompts. No OTA app replacement.
 
 If unavailable, offer the packaged explorer, never silently pair. Saved
 accounts, biometric unlock, offline copies and incoming shares are separate
-backup features. A saved address can prefill Connect but does not unlock a
-saved token. Pending browser pairing still takes precedence on restart.
+backup features, offered on Connect next to the server interface as "Add the
+account to this phone", not behind a disclosure.
+
+**Saved account first on start (2026-12-16).** When the phone has a saved
+account, the app opens the one used last on start, behind its lock when it
+has one; a cancelled lock leaves the lock screen (Unlock, another account).
+Connect, with the saved accounts listed at its top, is behind the file view's
+menu (Switch or add account). Reason: the first round on a real phone, where
+a person who had saved a locked account found Connect on every start and the
+account folded away under the backup disclosure. Opening a saved account
+never happens for the live site: it keeps no token. Pending browser pairing
+still takes precedence on restart, and a live site that stopped unexpectedly
+lands on Connect with its notice.
 
 ### Signing in (backup only)
 
