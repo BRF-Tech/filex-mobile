@@ -18,13 +18,14 @@
           <button class="primary" id="live" type="submit" data-s="live"></button>
           <p class="hint" data-s="liveHint" id="live-hint"></p>
           <details id="fallback">
-            <summary data-s="fallback"></summary>
+            <summary id="fallback-toggle" data-s="fallback"></summary>
             <div id="accounts"></div>
             <label id="biometric-choice" hidden><input id="biometric" type="checkbox" /> <span data-s="biometric"></span></label>
             <button type="submit" id="pair" data-s="continue"></button>
             <p class="hint" data-s="hint"></p>
           </details>
         </form>
+        <p class="hint" id="connect-note" role="status" hidden></p>
         <p class="error" data-error></p>
       </section>
 
@@ -46,16 +47,30 @@
       </section>
 
       <section id="signedout" hidden>
-        <h1 data-s="signedOut"></h1>
+        <h1 id="signedout-reason" data-s="signedOut"></h1>
         <div class="row">
           <button id="signin-again" class="primary" type="button" data-s="signInAgain"></button>
           <button id="signout" type="button" data-s="signOut"></button>
         </div>
       </section>
+
+      <section id="locked" hidden>
+        <h1 data-s="lockedTitle"></h1>
+        <p class="muted" id="locked-account"></p>
+        <div class="row">
+          <button id="unlock" class="primary" type="button" data-s="unlock"></button>
+          <button id="locked-other" type="button" data-s="otherAccount"></button>
+        </div>
+        <p class="error" data-error></p>
+      </section>
     </main>
 
     <div id="workspace" hidden>
-      <button type="button" id="switch-account" data-s="switchAccount"></button>
+      <div class="bar">
+        <button type="button" id="switch-account" data-s="switchAccount"></button>
+        <button type="button" id="workspace-signout" data-s="signOut"></button>
+      </div>
+      <p id="transfer" class="hint" role="status" hidden></p>
       <div id="offline-tools"></div>
       <div id="fx"></div>
     </div>
@@ -66,8 +81,8 @@
       <strong data-share-title></strong>
       <span class="muted" data-share-body></span>
       <div class="row">
-        <button type="button" data-share-upload></button>
-        <button type="button" data-share-dismiss></button>
+        <button type="button" id="share-upload" data-share-upload></button>
+        <button type="button" id="share-dismiss" data-share-dismiss></button>
       </div>
     </aside>
 

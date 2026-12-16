@@ -145,4 +145,24 @@ public class OfflineFilesTest {
         denied(() -> files.resolve("/data/user/0"));
         assertEquals(0, hits.get());
     }
+    @Test public void sweepTakesOnlyOldCopiesNeverPins() throws Exception {
+        OfflineFiles.Item pin = download(true), copy = download(false);
+        File copyEntry = copy.file().getParentFile().getParentFile();
+        long day = 24L * 60 * 60 * 1000, now = System.currentTimeMillis();
+        assertEquals(0, files.sweepCache(day));
+        assertTrue(copy.file().exists());
+        try (java.util.stream.Stream<java.nio.file.Path> all = Files.walk(copyEntry.toPath())) {
+            all.forEach(p -> assertTrue(p.toFile().setLastModified(now - 2 * day)));
+        }
+        assertEquals(1, OfflineFiles.sweep(new File(cache, "downloads"), day, now));
+        assertFalse(copyEntry.exists());
+        assertTrue(pin.file().exists());
+        // A share copied in this run (newer than the start) stays.
+        File share = tmp.newFolder("share"), old = new File(share, "old"), fresh = new File(share, "fresh");
+        assertTrue(old.mkdir() && fresh.mkdir());
+        assertTrue(old.setLastModified(now - 2 * day));
+        assertEquals(1, OfflineFiles.sweepEntries(share, day, now));
+        assertFalse(old.exists());
+        assertTrue(fresh.exists());
+    }
 }

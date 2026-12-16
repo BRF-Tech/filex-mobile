@@ -38,6 +38,11 @@ async function open(fileId: string): Promise<void> {
   if (!shown) throw new Error('no viewer');
 }
 
+async function shareCopy(fileId: string): Promise<void> {
+  const { shown } = await FilexNative.shareFile({ fileId });
+  if (!shown) throw new Error('no share sheet');
+}
+
 /** Called only after local unlock, even when the server is unreachable. */
 export function mountOfflineTools(host: HTMLElement, account: Account, token: string, explorer?: HTMLElement): void {
   host.replaceChildren();
@@ -74,16 +79,25 @@ export function mountOfflineTools(host: HTMLElement, account: Account, token: st
     selection.replaceChildren();
     const file = singleFile((event as CustomEvent).detail);
     if (!file) return;
-    const download = async (pin: boolean) => {
-      const { fileId } = await FilexNative.download({
-        account: id, serverUrl: account.serverUrl, token, path: file.path, name: file.basename, pin,
-      });
-      if (!panel.isConnected) return;
-      if (pin) {
+    // Each action fetches the file natively with the account's key (a page
+    // cannot hand a file to another app), then hands the copy on.
+    const fetchFile = async (pin: boolean) => (await FilexNative.download({
+      account: id, serverUrl: account.serverUrl, token, path: file.path, name: file.basename, pin,
+    })).fileId;
+    const then = (next: (fileId: string) => Promise<void>) => async () => {
+      const fileId = await fetchFile(false);
+      if (panel.isConnected) await next(fileId);
+    };
+    // Download is the explorer's own (src/save.ts gives it the save dialog).
+    selection.append(
+      action(s.openIn, then(open)),
+      action(s.share, then(shareCopy)),
+      action(s.pin, async () => {
+        await fetchFile(true);
+        if (!panel.isConnected) return;
         list.hidden = false;
         await refresh();
-      } else await open(fileId);
-    };
-    selection.append(action(s.openIn, () => download(false)), action(s.pin, () => download(true)));
+      }),
+    );
   });
 }

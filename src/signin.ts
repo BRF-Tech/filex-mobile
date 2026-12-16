@@ -77,8 +77,13 @@ export function loadPending(): PendingSignIn | null {
   }
 }
 
-/** Opens the server's own sign-in page in the system browser. */
-export async function beginSignIn(input: string, biometric = false, launch = openBrowser): Promise<PendingSignIn> {
+/**
+ * Opens the server's own sign-in page in the system browser. `client` names
+ * this phone in the server's list of API keys ("filex Android - Google Pixel
+ * 8"); a server that does not know the parameter ignores it and lists a
+ * generic name.
+ */
+export async function beginSignIn(input: string, biometric = false, launch = openBrowser, client?: string): Promise<PendingSignIn> {
   const server = normalizeServerUrl(input);
   const state = randomB64url(24);
   const verifier = randomB64url(32);
@@ -87,6 +92,8 @@ export async function beginSignIn(input: string, biometric = false, launch = ope
   const url = serverUrl(server, '/admin/login');
   url.searchParams.set('desktop_state', state);
   url.searchParams.set('desktop_challenge', challenge);
+  const name = client?.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (name) url.searchParams.set('client', name);
   const pending: PendingSignIn = { biometric, state, verifier, serverUrl: server, authUrl: url.toString(), startedAt: Date.now() };
   savePending(pending);
   await launch(pending.authUrl);

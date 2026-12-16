@@ -4,7 +4,9 @@ import { App } from '@capacitor/app';
 import { FilexNative, hasNative } from './native';
 import { Capacitor } from '@capacitor/core';
 import { mountOfflineTools, supportsPins } from './offline';
-import { forgetAccount, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
+import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
+import { revokeToken } from './revoke';
+import { baseName, installSavePicker, interceptDownloads } from './save';
 import { initShare } from './share';
 import {
   beginSignIn,
@@ -31,12 +33,86 @@ let exchanging = false;
 
 let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
+/** The account the file view is open on, with its key; null outside the file view. */
+let current: { account: Account; token: string } | null = null;
 
-function show(view: 'connect' | 'waiting' | 'explorer' | 'signedout' | 'loading'): void {
-  for (const id of ['connect', 'waiting', 'signedout', 'loading']) $(`#${id}`).hidden = id !== view;
-  $('#shell').hidden = view === 'explorer';
-  $('#workspace').hidden = view !== 'explorer';
-  if (view === 'connect') renderAccounts();
+type View = 'connect' | 'waiting' | 'explorer' | 'signedout' | 'loading' | 'locked';
+let view: View = 'loading';
+
+function show(next: View): void {
+  view = next;
+  for (const id of ['connect', 'waiting', 'signedout', 'loading', 'locked']) $(`#${id}`).hidden = id !== next;
+  $('#shell').hidden = next === 'explorer';
+  // Locked keeps the file view (and its transfers) alive behind the lock screen.
+  $('#workspace').hidden = next !== 'explorer';
+  if (next === 'connect') renderAccounts();
+}
+
+/** A sentence for the Connect screen that is not an error (a finished sign-out). */
+function note(text: string): void {
+  const el = $('#connect-note');
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function errorCode(err: unknown): string | undefined {
+  const c = (err as { code?: unknown } | null)?.code;
+  return typeof c === 'string' ? c : undefined;
+}
+
+/**
+ * The saved sign-in cannot be used: the server refused its key (`refused`),
+ * or the phone's biometrics or screen lock changed and Android voided the
+ * key that sealed it (`invalidated`; the server still accepts the key).
+ */
+let signedOutWhy: 'refused' | 'invalidated' = 'refused';
+
+function signedOut(why: 'refused' | 'invalidated'): void {
+  signedOutWhy = why;
+  if (current) closeWorkspace();
+  $('#signedout-reason').textContent = why === 'refused' ? s.signedOut : s.biometricChanged;
+  show('signedout');
+}
+
+/** Leaves the file view: the explorer and its key are dropped. */
+function closeWorkspace(): void {
+  current = null;
+  $('#fx').replaceChildren();
+  $('#offline-tools').replaceChildren();
+  $('#switch-account').textContent = s.switchAccount;
+  $('#memory-note').hidden = true;
+  transfer('');
+}
+
+/**
+ * Sign out of an account on this phone: its key is revoked on the server when
+ * the server can (filex 0.70 and later), then forgotten here with its offline
+ * files. `token` is null when the server already refused it.
+ */
+async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
+  show('loading');
+  const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
+  await forgetAccount(account);
+  if (current && current.account.serverUrl === account.serverUrl && current.account.email === account.email) closeWorkspace();
+  sayError('connect', null);
+  show('connect');
+  note({
+    revoked: s.signedOutDone, unsupported: s.revokeUnsupported, failed: s.revokeFailed, skipped: s.revokeSkipped,
+  }[outcome]);
+}
+
+/**
+ * The saved account's key, behind the lock when it has one. `invalidated`
+ * (the phone's biometrics changed) lands on the signed-out screen; a
+ * cancelled prompt throws.
+ */
+async function unlockToken(account: Account): Promise<string | null | 'invalidated'> {
+  try {
+    return await readToken(account);
+  } catch (err) {
+    if (errorCode(err) === 'invalidated') return 'invalidated';
+    throw err;
+  }
 }
 
 function sayError(where: string, err: unknown): void {
@@ -125,6 +201,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
       $('#switch-account').textContent = `${s.switchAccount} · ${account.email} · ${account.serverUrl}`;
       $('#fx').textContent = s.unreachable;
       mountOfflineTools($('#offline-tools'), account, token);
+      current = { account, token };
       show('explorer');
       return;
     }
@@ -134,7 +211,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   }
   if (storages instanceof Response) {
     if (storages.status === 401 || storages.status === 403) {
-      show('signedout');
+      signedOut('refused');
       return;
     }
     show('connect');
@@ -163,6 +240,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   };
   mountOfflineTools($('#offline-tools'), account, token, el);
   slot.append(el);
+  current = { account, token };
   $('#switch-account').textContent = `${s.switchAccount} · ${account.email} · ${account.serverUrl}`;
   show('explorer');
 }
@@ -185,10 +263,16 @@ async function finish(state: string, code: string): Promise<void> {
     savePending(null);
     await closeAuth().catch(() => undefined);
     const account: Account = { serverUrl: p.serverUrl, email, biometric: p.biometric };
-    const home = await saveAccount(account, token);
+    const home = await saveAccount(account, token).catch(async (err: unknown) => {
+      // The lock could not be set up (no screen lock now): the new key goes
+      // back to the server rather than stay valid with nothing holding it.
+      if (errorCode(err) === 'none-enrolled') await revokeToken(p.serverUrl, token).catch(() => undefined);
+      throw err;
+    });
     $('#memory-note').hidden = home !== 'memory';
     await openExplorer(account, token);
   } catch (err) {
+    if (errorCode(err) === 'none-enrolled') return refuse(s.noBiometrics);
     // A refused code spends the attempt on the server; the waiting screen
     // stays, with "open the browser again" for a new one (desktop issue #36).
     show(pending ? 'waiting' : 'connect');
@@ -212,23 +296,31 @@ function renderAccounts(): void {
       selectAccount(account);
       show('loading');
       try {
-        const token = await readToken(account);
-        if (!token) return show('signedout');
+        const token = await unlockToken(account);
+        if (token === 'invalidated') return signedOut('invalidated');
+        if (!token) return signedOut('refused');
         await openExplorer(account, token);
       } catch (err) {
         show('connect');
         sayError('connect', err);
       }
     };
-    const forget = document.createElement('button');
-    forget.type = 'button';
-    forget.textContent = s.forget;
-    forget.onclick = async () => {
-      if (!confirm(s.confirmForget)) return;
-      await forgetAccount(account);
-      renderAccounts();
+    const out = document.createElement('button');
+    out.type = 'button';
+    out.textContent = s.signOut;
+    out.onclick = async () => {
+      if (!confirm(s.confirmSignOut)) return;
+      note('');
+      try {
+        const token = await unlockToken(account);
+        await signOut(account, token === 'invalidated' ? null : token, token === 'invalidated' ? 'invalidated' : 'refused');
+      } catch (err) {
+        // The lock was cancelled: nothing is signed out.
+        show('connect');
+        sayError('connect', err);
+      }
     };
-    row.append(open, forget);
+    row.append(open, out);
     list.append(row);
   }
 }
@@ -239,19 +331,29 @@ function closeAuth(): Promise<void> {
 
 async function startSignIn(server: string, biometric = false): Promise<void> {
   show('loading');
+  note('');
   sayError('waiting', null);
   $<HTMLInputElement>('#code').value = '';
   try {
     // Before the browser opens: a server below the floor is told plainly,
-    // not after the person has signed in.
+    // not after the person has signed in; so is a lock the phone cannot give.
     const refused = refusal(await checkServer(normalizeServerUrl(server)), true);
     if (refused) {
       pending = null;
       savePending(null);
       return refuse(refused);
     }
+    if (biometric && hasNative()) {
+      const { status } = await FilexNative.biometricStatus().catch(() => ({ status: 'unknown' as const }));
+      if (status === 'none-enrolled' || status === 'unavailable') {
+        pending = null;
+        savePending(null);
+        return refuse(s.noBiometrics);
+      }
+    }
+    const client = hasNative() ? (await FilexNative.deviceLabel().catch(() => ({ label: '' }))).label : undefined;
     const request = await beginSignIn(server, biometric, Capacitor.getPlatform() === 'ios'
-      ? (url) => FilexNative.openAuth({ url }) : openBrowser);
+      ? (url) => FilexNative.openAuth({ url }) : openBrowser, client);
     // On iOS Browser.open may finish after the URL callback.
     if (exchanging || loadPending()?.state !== request.state) return;
     pending = request;
@@ -268,11 +370,19 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
 function wire(): void {
   $('#switch-account').addEventListener('click', () => {
     if (!confirm(s.confirmSwitch)) return;
-    $('#fx').replaceChildren();
-    $('#offline-tools').replaceChildren();
-    $('#switch-account').textContent = s.switchAccount;
-    $('#memory-note').hidden = true;
+    closeWorkspace();
+    note('');
     sayError('connect', null);
+    show('connect');
+  });
+  $('#workspace-signout').addEventListener('click', async () => {
+    if (!current || !confirm(s.confirmSignOut)) return;
+    await signOut(current.account, current.token);
+  });
+  $('#unlock').addEventListener('click', () => void unlock());
+  $('#locked-other').addEventListener('click', () => {
+    closeWorkspace();
+    sayError('locked', null);
     show('connect');
   });
   $<HTMLFormElement>('#connect-form').addEventListener('submit', async (ev) => {
@@ -310,8 +420,9 @@ function wire(): void {
   });
   $('#signout').addEventListener('click', async () => {
     const a = loadAccount();
-    if (a) await forgetAccount(a);
-    show('connect');
+    if (!a) return show('connect');
+    // Refused: the server holds no valid key. Invalidated: it does, and says where.
+    await signOut(a, null, signedOutWhy);
   });
 
   // filex://auth?state=…&code=… - the browser handing the code back.
@@ -319,11 +430,118 @@ function wire(): void {
     const link = parseAuthLink(url);
     if (link) void finish(link.state, link.code);
   });
+  void App.addListener('backButton', () => void back());
+  void App.addListener('appStateChange', ({ isActive }) => {
+    if (!isActive) {
+      leftAt = Date.now();
+      return;
+    }
+    const away = leftAt ? Date.now() - leftAt : 0;
+    leftAt = 0;
+    if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock();
+  });
+}
+
+/** A locked account asks again after the app has been away this long. */
+const RELOCK_AFTER_MS = 5 * 60 * 1000;
+let leftAt = 0;
+
+/** The file view stays open (and its transfers go on) behind the lock screen. */
+function lock(): void {
+  if (!current) return;
+  $('#locked-account').textContent = `${current.account.email} · ${current.account.serverUrl}`;
+  sayError('locked', null);
+  show('locked');
+}
+
+async function unlock(): Promise<void> {
+  if (!current) return show('connect');
+  sayError('locked', null);
+  try {
+    const token = await unlockToken(current.account);
+    if (token === 'invalidated') return signedOut('invalidated');
+    if (!token) return signedOut('refused');
+    show('explorer');
+  } catch (err) {
+    sayError('locked', err);
+  }
+}
+
+/**
+ * Android's Back: closes what is open in the file view, then goes up a folder,
+ * then leaves the app (to the background, as Android does for its own apps).
+ * The explorer has these as keys (Esc, Alt+↑), so Back presses them.
+ */
+async function back(): Promise<void> {
+  switch (view) {
+    case 'waiting': return $('#cancel').click();
+    case 'signedout': return show('connect');
+    case 'loading': return;
+    case 'explorer': {
+      const fx = $('#fx');
+      const focused = document.activeElement;
+      if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+        focused.blur();
+        return;
+      }
+      // The explorer puts its dialogs, menus and tour on the page's body: the
+      // last one open is the one on top.
+      const open = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"], [role="dialog"], [role="menu"]')]
+        .filter((el) => !$('#shell').contains(el) && el.getClientRects().length > 0)
+        .pop();
+      if (open) {
+        press(open, { key: 'Escape', code: 'Escape' });
+        return;
+      }
+      const before = explorerPlace();
+      press(fx.querySelector('filex-explorer') ?? fx, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (explorerPlace() !== before) return;
+      return App.minimizeApp();
+    }
+    default: return App.minimizeApp();
+  }
+}
+
+/** Where the explorer stands: its breadcrumb's text. */
+function explorerPlace(): string {
+  return $('#fx').querySelector('.fe-breadcrumb')?.textContent ?? '';
+}
+
+function press(target: Element, init: KeyboardEventInit): void {
+  target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, ...init }));
+}
+
+/** A file from the explorer's Download, through the system's save dialog. */
+let transferTimer: ReturnType<typeof setTimeout> | undefined;
+function transfer(text: string, linger = false): void {
+  const el = $('#transfer');
+  clearTimeout(transferTimer);
+  el.textContent = text;
+  el.hidden = !text;
+  if (linger) transferTimer = setTimeout(() => { el.hidden = true; }, 5000);
+}
+
+async function saveFromServer(path: string): Promise<void> {
+  const here = current;
+  if (!here) return;
+  const name = baseName(path);
+  transfer(s.downloading(name));
+  try {
+    const { saved } = await FilexNative.saveFromServer({
+      account: keyOf(here.account), serverUrl: here.account.serverUrl, token: here.token, path, name,
+    });
+    transfer(saved ? s.saved(name) : '', true);
+  } catch {
+    transfer(s.fileFailed, true);
+  }
 }
 
 async function boot(): Promise<void> {
   fillStrings();
   show('loading');
+  installSavePicker();
+  if (supportsPins()) interceptDownloads(() => current?.account.serverUrl ?? null, (path) => void saveFromServer(path));
   wire();
   void initShare(() => $('#fx'));
   // An OS restart during sign-in must not restore the previously selected

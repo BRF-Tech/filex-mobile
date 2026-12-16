@@ -207,7 +207,7 @@ back. The token is a personal `user` token with the desktop's scopes.
 ### Shared code to move into filex
 
 The PoC copies or works around these; each belongs in filex itself so the
-desktop app and the phone app share one implementation. Points 1-4 and the
+desktop app and the phone app share one implementation. Points 1-4, 8 and the
 UnifiedPush half of 6 are wanted before phase 2, point 5 and the relay half
 of 6 before phase 4; the filex release each lands in is decided in filex's
 own weekly release rounds.
@@ -235,7 +235,11 @@ own weekly release rounds.
    parameter on the same deep-link pairing) so a phone can be told apart
    from a computer. And "Sign out" in the app must revoke its token on the
    server, not only forget it: a reinstall left three live tokens in the
-   PoC run.
+   PoC run. The app side is in (2026-12-16): it sends
+   `client=filex Android - <maker> <model>`, and on sign-out calls
+   `DELETE /api/auth/token` with the key when `/api/files/capabilities`
+   answers `token_self_revoke: true` (filex 0.70 and later); on older servers
+   it forgets the key here and says to remove it under API keys.
 5. **A resumable-upload door the iOS backup extension can speak.** PhotoKit's
    background upload extension uses the IETF resumable-upload draft
    (`OPTIONS` with `Upload-Limit`, a `104` response) [F15]; filex's staged
@@ -249,6 +253,16 @@ own weekly release rounds.
    is `https://localhost` (Android) or `capacitor://localhost` (iOS), which
    `FILEX_FRAME_ANCESTORS` does not list. To be measured in phase 1 and, if
    needed, allowed by default for the app's two origins.
+8. **Download and Back for a host that signs in with a key.** The explorer's
+   Download of one file opens the server's download link in a new window
+   (`window.open`): a browser signs that with its session cookie, a host with
+   a bearer key cannot, and Android hands the link to the browser. The shell
+   routes that link to a native save (`src/save.ts`), and gives the
+   explorer's other saves the system's dialog behind `showSaveFilePicker`.
+   Android's Back presses the explorer's own keys (Esc, Alt+↑) and reads the
+   breadcrumb to see whether it moved. A download hook (or the explorer's
+   own authenticated fetch-and-save for bearer hosts) and a navigation API
+   (`canGoUp`, a path-change event) would replace both.
 
 ### The camera-roll backup, concretely
 

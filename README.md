@@ -20,10 +20,12 @@ The two sessions are independent. It answers
 | Sign in through your server's own page (OIDC, passkeys, MFA) | ✅ PoC | written |
 | Token in the Keystore / Keychain, never in web storage | ✅ PoC | written, not compiled |
 | "Share to filex" from any app | ✅ PoC | needs a Share Extension target |
+| Download (the system's save dialog), open in another app, share a file | ✅ | not yet |
+| Lock with fingerprint, face or the screen lock (asks again after 5 minutes away) | ✅ | not yet |
+| Sign out revokes the phone's key on the server (servers that offer it) | ✅ | not yet |
 | Camera-roll backup in the background | planned | planned |
 | filex in the phone's Files app | planned | planned |
 | Uploads that continue in the background | planned | planned |
-| Fingerprint / face unlock | planned | planned |
 | Push notifications (no Firebase) | planned (UnifiedPush) | planned (APNs, encrypted end to end, through a relay that keeps nothing) |
 
 **What the app sends, and to whom:** only to the filex server you sign in to.
@@ -46,11 +48,15 @@ No analytics, no crash reports to us, no Firebase or Google Play Services
 | `src/server-version.ts` | The minimum filex server version and the check against `/api/files/capabilities` |
 | `src/account.ts` | The account; its token goes only to the native keystore |
 | `src/share.ts` | Files shared from other apps, handed to the explorer's own upload |
+| `src/save.ts` | The explorer's Download: the system's save dialog behind `showSaveFilePicker`, and the server's download links |
+| `src/revoke.ts` | Sign out: revokes the phone's key on the server when the server can |
+| `src/offline.ts` | Open in another app, share, offline copies |
 | `src/native.ts` | The one native bridge (`FilexNative`) |
 | `scripts/copy-explorer.mjs` | Copies the published explorer into `public/explorer/`, byte for byte |
 | `scripts/build-android.sh` | The whole Android build and check, in order (below) |
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
-| `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target + Keystore token store |
+| `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
+| `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share |
 | `ios/App/App/CapacitorView.swift` | Keychain token store, plugin registration (not compiled yet) |
 
 ## Build
@@ -69,17 +75,19 @@ On iOS: `npx cap open ios`, then build in Xcode.
 
 Everything the Android release gate runs, in order (npm ci, typecheck, Node
 tests, web build, `cap sync android`, then Gradle's unit tests, lint, debug
-APK and release APK), with each step's exit code and time, the unit-test and
-lint counts, and the APKs' sizes and SHA-256:
+APK, release APK and release bundle (AAB, for Google Play)), with each step's
+exit code and time, the unit-test and lint counts, and the APKs' and the
+bundle's sizes and SHA-256:
 
 ```bash
 scripts/build-android.sh                 # node and gradle phases on this machine
 scripts/build-android-container.sh \
   --android-image <image with JDK 21 and the Android SDK> \
-  --cache ~/.cache/filex-mobile --out ./build-out    # or in containers
+  --cache ~/.cache/filex-mobile --out ./build-out \
+  --bundletool bundletool-all.jar    # or in containers; the jar checks the bundle
 ```
 
-The release APK is unsigned unless signing is asked for: `FILEX_SIGNING=direct`
+The release APK and bundle are unsigned unless signing is asked for: `FILEX_SIGNING=direct`
 (or `upload`) and the variables `android/app/build.gradle` reads
 (`FILEX_DIRECT_KEYSTORE_FILE`, `_KEYSTORE_PASSWORD`, `_KEY_ALIAS`,
 `_KEY_PASSWORD`). No script creates a key.
@@ -102,6 +110,22 @@ Every release APK is signed with the same key; its certificate's SHA-256 is
 `E4:37:1F:8E:E3:D3:C2:B6:87:0C:59:E3:99:C2:94:4B:3D:C2:3C:0A:F4:45:15:E6:D8:1A:6E:87:33:EB:53:07`
 ([docs/store → Signing certificate](docs/store/README.md#signing-certificate)).
 
+## Smoke run
+
+On an emulator or a USB-connected phone, with a throwaway filex server the
+phone reaches (here over `adb reverse`); nothing is typed on the computer:
+
+```bash
+adb -s <serial> reverse tcp:5212 tcp:5212
+node scripts/smoke-android.mjs --serial <serial> --apk app-release.apk --fresh \
+  --server http://localhost:5212 --email <email> --password-file <file> \
+  --expect Docs,Photos --out ./smoke-out
+```
+
+It prints `NAME=pass|fail SECS=…` per step (INSTALL, LAUNCH, SIGN_IN, LIST,
+SHARE_UPLOAD) and `RESULT=pass` or `RESULT=fail`, and saves a screenshot per
+step.
+
 ## Try it
 
 1. Install the debug APK and open it.
@@ -114,6 +138,11 @@ Every release APK is signed with the same key; its certificate's SHA-256 is
    via `http://localhost` is backup-only.
 4. With the backup explorer open, share a photo to **filex**, select the
    folder and tap **Upload here**. Web sessions never receive shared files.
+5. Select one file for **Open in…**, **Share…** and **Save offline**; the
+   explorer's own **Download** opens the system's save dialog. **Back** closes
+   what is open, then goes up a folder, then leaves the app. **Sign out**
+   revokes the phone's key on servers that offer it (filex 0.70 and later);
+   on older ones it says to remove the key under API keys on the server.
 
 The PoC was built with and measured against a filex **0.66.0** server; the
 backup explorer is now 0.68.2. How servers between 0.54.0 and 0.66.0 behave

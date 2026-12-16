@@ -6,7 +6,8 @@
  *  - files another app shared to filex (Android ACTION_SEND / SEND_MULTIPLE;
  *    iOS needs a Share Extension target, see docs/PLAN.md);
  *  - the account's token, kept in the Android Keystore / iOS Keychain and
- *    never in the WebView's storage.
+ *    never in the WebView's storage;
+ *  - files on the phone: the save dialog, open in another app, share, save offline.
  *
  * Everything else - browsing, previews, upload, sharing links - is the shared
  * `<filex-explorer>`.
@@ -52,8 +53,26 @@ export interface FilexNativePlugin {
   download(options: { account: string; serverUrl: string; token: string; path: string; name: string; pin?: boolean }): Promise<{ fileId: string }>;
   listPins(options: { account: string }): Promise<{ files: { fileId: string; path: string; name: string; size: number }[] }>;
   removePin(options: { account: string; fileId: string }): Promise<void>;
+  /**
+   * Rejects with code `invalidated` when the phone's biometrics or screen lock
+   * changed: Android voided the key, the stored tokens sealed with it are gone.
+   */
   loadToken(options: { account: string }): Promise<{ token: string | null }>;
   deleteToken(options: { account: string }): Promise<void>;
+  /** Whether the lock can work here: `none-enrolled` = no screen lock; `unknown` on Android 9 and 10 (the prompt will say). */
+  biometricStatus(): Promise<{ status: 'available' | 'none-enrolled' | 'unavailable' | 'unknown' }>;
+  /** The name the server lists this phone's key under ("filex Android - Google Pixel 8"). */
+  deviceLabel(): Promise<{ label: string }>;
+  /** The system share sheet for a downloaded file. */
+  shareFile(options: { fileId: string }): Promise<{ shown: boolean }>;
+  /** The explorer's Download of a server file: the save dialog, then the file fetched with the key into it. */
+  saveFromServer(options: { account: string; serverUrl: string; token: string; path: string; name: string }): Promise<{ saved: boolean; bytes?: number }>;
+  /** The system save dialog (src/save.ts); no `targetId` when the person cancelled. */
+  pickSaveTarget(options: { name: string }): Promise<{ targetId?: string }>;
+  targetWrite(options: { targetId: string; data: string }): Promise<void>;
+  targetClose(options: { targetId: string }): Promise<void>;
+  /** Stops a save and deletes the half-written file. */
+  targetAbort(options: { targetId: string }): Promise<void>;
 }
 
 export const FilexNative = registerPlugin<FilexNativePlugin>('FilexNative');

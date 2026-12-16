@@ -17,6 +17,8 @@
 #   --signing-env FILE   docker --env-file with the FILEX_<CHANNEL>_* variables
 #                        (so no password is on a command line)
 #   --keys DIR           mounted read-only at /keys; FILEX_<CHANNEL>_KEYSTORE_FILE points there
+#   --bundletool JAR     bundletool's all-in-one jar: the release bundle (AAB) is
+#                        checked with `bundletool validate`
 #
 # It builds the checkout it sits in and writes node_modules and build outputs
 # into it: run it on a disposable copy, e.g. one extracted from `git archive`.
@@ -36,8 +38,9 @@ LOCK_WAIT=1800
 SIGNING=
 SIGNING_ENV=
 KEYS=
+BUNDLETOOL=
 
-usage() { sed -n '2,24p' "$0" >&2; exit 2; }
+usage() { sed -n '2,26p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --node-image) NODE_IMAGE=$2; shift 2 ;;
@@ -52,6 +55,7 @@ while [ $# -gt 0 ]; do
     --signing) SIGNING=$2; shift 2 ;;
     --signing-env) SIGNING_ENV=$2; shift 2 ;;
     --keys) KEYS=$2; shift 2 ;;
+    --bundletool) BUNDLETOOL=$2; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -61,6 +65,11 @@ case "$SIGNING" in
   direct|upload) [ -f "$SIGNING_ENV" ] && [ -d "$KEYS" ] || { echo "--signing needs --signing-env FILE and --keys DIR" >&2; exit 2; } ;;
   *) echo "--signing must be direct or upload" >&2; exit 2 ;;
 esac
+
+if [ -n "$BUNDLETOOL" ]; then
+  [ -f "$BUNDLETOOL" ] || { echo "--bundletool: no such file" >&2; exit 2; }
+  BUNDLETOOL=$(cd "$(dirname "$BUNDLETOOL")" && pwd)/$(basename "$BUNDLETOOL")
+fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 RUN=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -94,6 +103,9 @@ if [ -f "$ROOT/android/app/src/main/assets/capacitor.config.json" ]; then
   SIGN=()
   if [ -n "$SIGNING" ]; then
     SIGN=(-e "FILEX_SIGNING=$SIGNING" --env-file "$SIGNING_ENV" -v "$KEYS:/keys:ro")
+  fi
+  if [ -n "$BUNDLETOOL" ]; then
+    SIGN+=(-e BUNDLETOOL=/tools/bundletool.jar -v "$BUNDLETOOL:/tools/bundletool.jar:ro")
   fi
   echo "== gradle phase $(date -u +%FT%TZ)"
   docker run "${LIMITS[@]}" --name "filex-mobile-gradle-$RUN" ${SIGN[@]+"${SIGN[@]}"} \

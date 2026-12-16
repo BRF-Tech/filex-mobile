@@ -98,7 +98,10 @@ button.primary {
   flex-direction: column;
   height: 100%;
 }
-#switch-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex-shrink: 0; }
+#workspace .bar { display: flex; gap: 0.5rem; flex-shrink: 0; padding: 0.25rem 0.5rem 0; }
+#switch-account { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#workspace-signout { flex-shrink: 0; }
+#transfer { margin: 0.25rem 0.75rem; flex-shrink: 0; }
 #fx { flex: 1; min-height: 0; }
 details { margin-top: 1rem; }
 summary { padding: .75rem 0; cursor: pointer; }

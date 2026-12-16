@@ -1,27 +1,31 @@
 package sh.brf.filex;
 
+import android.app.Activity;
 import android.content.ClipData;
-import android.hardware.biometrics.BiometricPrompt;
-import android.os.CancellationSignal;
-import android.os.Handler;
-import android.os.Looper;
-import android.webkit.MimeTypeMap;
-import android.webkit.RenderProcessGoneDetail;
-import android.webkit.WebView;
-import androidx.core.content.FileProvider;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.net.Uri;
 import android.os.Build;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.webkit.MimeTypeMap;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
+
+import androidx.activity.result.ActivityResult;
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -29,10 +33,12 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.WebViewListener;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -41,8 +47,13 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -79,10 +90,19 @@ public class FilexNativePlugin extends Plugin {
     private volatile String server;
     private long operation;
 
+    /** Copies made to open, share or save a file, and unclaimed shares, live this long. */
+    private static final long CACHE_MAX_AGE_MS = 24L * 60 * 60 * 1000;
+
     @Override
     public void load() {
         offline = new OfflineFiles(getContext().getFilesDir(), getContext().getCacheDir());
         getBridge().addWebViewListener(new RendererWatch(this::rendererGone));
+        // Before any share of this run is copied in: only older entries go.
+        final long started = System.currentTimeMillis();
+        downloads.execute(() -> {
+            offline.sweepCache(CACHE_MAX_AGE_MS);
+            OfflineFiles.sweepEntries(new File(getContext().getCacheDir(), SHARE_DIR), CACHE_MAX_AGE_MS, started);
+        });
         handleShare(getActivity().getIntent());
     }
 
@@ -242,17 +262,89 @@ public class FilexNativePlugin extends Plugin {
             return ((KeyStore.SecretKeyEntry) ks.getEntry(alias, null)).getSecretKey();
         }
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
-        kg.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setUserAuthenticationRequired(biometric)
-            .setKeySize(256)
-            .build());
+            .setKeySize(256);
+        // Android 11 and later: the screen lock's PIN, pattern or password opens
+        // it too (each use asks again). Earlier: strong biometrics only.
+        if (biometric && Build.VERSION.SDK_INT >= 30) {
+            spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG | KeyProperties.AUTH_DEVICE_CREDENTIAL);
+        }
+        kg.init(spec.build());
         return kg.generateKey();
     }
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /**
+     * The biometric key is gone for good: the phone's screen lock was removed
+     * or a fingerprint or face was added or removed, and Android invalidates a
+     * key bound to biometrics then. Every token sealed with it is unreadable,
+     * so they go with it, and the next sign-in makes a new key. Offline files
+     * stay; nothing on the server changes.
+     */
+    private void dropBiometricKey() {
+        try {
+            KeyStore ks = KeyStore.getInstance(KEYSTORE);
+            ks.load(null);
+            ks.deleteEntry(KEY_ALIAS + ".biometric");
+        } catch (Exception ignored) { /* nothing to delete */ }
+        SharedPreferences.Editor edit = prefs().edit();
+        for (java.util.Map.Entry<String, ?> e : prefs().getAll().entrySet()) {
+            if (e.getValue() instanceof String v && v.startsWith("bio:")) {
+                edit.remove(e.getKey()).remove(e.getKey() + ".url");
+            }
+        }
+        edit.apply();
+    }
+
+    /** A cipher for sealing with the biometric key, made anew once when Android has invalidated the old one. */
+    private Cipher biometricEncryptor() throws Exception {
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        try {
+            c.init(Cipher.ENCRYPT_MODE, key(true));
+        } catch (KeyPermanentlyInvalidatedException gone) {
+            dropBiometricKey();
+            c.init(Cipher.ENCRYPT_MODE, key(true));
+        }
+        return c;
+    }
+
+    /**
+     * What the device offers for the lock: available, none-enrolled (no screen
+     * lock), unavailable, or unknown (Android 9 and 10: the prompt will say).
+     */
+    @PluginMethod
+    public void biometricStatus(PluginCall call) {
+        String status;
+        if (Build.VERSION.SDK_INT < 28) status = "unavailable";
+        else if (Build.VERSION.SDK_INT < 30) status = "unknown";
+        else {
+            BiometricManager bm = getContext().getSystemService(BiometricManager.class);
+            int r = bm == null ? BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE
+                : bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+            status = r == BiometricManager.BIOMETRIC_SUCCESS ? "available"
+                : r == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ? "none-enrolled" : "unavailable";
+        }
+        JSObject result = new JSObject();
+        result.put("status", status);
+        call.resolve(result);
+    }
+
+    /** The name the server shows for this phone's key: "filex Android - Google Pixel 8". */
+    @PluginMethod
+    public void deviceLabel(PluginCall call) {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String device = model.toLowerCase(Locale.ROOT).startsWith(maker.toLowerCase(Locale.ROOT)) ? model : (maker + " " + model).trim();
+        JSObject result = new JSObject();
+        result.put("label", device.isEmpty() ? "filex Android" : "filex Android - " + device);
+        call.resolve(result);
     }
 
     private static String prefKey(String account) throws Exception {
@@ -278,12 +370,18 @@ public class FilexNativePlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             if (signal.isCanceled()) { call.reject("cancelled"); return; }
             try {
-                BiometricPrompt dialog = new BiometricPrompt.Builder(getActivity())
+                BiometricPrompt.Builder builder = new BiometricPrompt.Builder(getActivity())
                     .setTitle(getContext().getString(R.string.unlock))
-                    .setDescription(call.getString("reason", getContext().getString(R.string.unlock_detail)))
-                    .setNegativeButton(getContext().getString(android.R.string.cancel), getContext().getMainExecutor(),
-                        (d, which) -> call.reject("cancelled"))
-                    .build();
+                    .setDescription(call.getString("reason", getContext().getString(R.string.unlock_detail)));
+                if (Build.VERSION.SDK_INT >= 30) {
+                    // The screen lock is the way out instead of a Cancel button.
+                    builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                        | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+                } else {
+                    builder.setNegativeButton(getContext().getString(android.R.string.cancel), getContext().getMainExecutor(),
+                        (d, which) -> call.reject("cancelled"));
+                }
+                BiometricPrompt dialog = builder.build();
                 BiometricPrompt.AuthenticationCallback callback = new BiometricPrompt.AuthenticationCallback() {
                     @Override public void onAuthenticationError(int code, CharSequence message) {
                         call.reject("biometric unavailable or cancelled");
@@ -323,8 +421,20 @@ public class FilexNativePlugin extends Plugin {
         offline.activate(null);
         try {
             OfflineFiles.endpoint(base, "");
-            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.ENCRYPT_MODE, key(biometric));
+            Cipher c;
+            if (biometric) {
+                try {
+                    c = biometricEncryptor();
+                } catch (Exception noEnrolment) {
+                    // Android refuses a key bound to biometrics when none is enrolled
+                    // (or the screen lock is off).
+                    call.reject("no biometrics enrolled", "none-enrolled");
+                    return;
+                }
+            } else {
+                c = Cipher.getInstance("AES/GCM/NoPadding");
+                c.init(Cipher.ENCRYPT_MODE, key(false));
+            }
             Verified store = authorized -> {
                 authorized.updateAAD((account + "\n" + base).getBytes(StandardCharsets.UTF_8));
                 byte[] ct = authorized.doFinal(token.getBytes(StandardCharsets.UTF_8));
@@ -360,7 +470,13 @@ public class FilexNativePlugin extends Plugin {
             boolean biometric = parts[0].equals("bio");
             int start = parts.length == 2 ? 0 : 1; // existing PoC ciphertext
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE, key(biometric), new GCMParameterSpec(128, Base64.decode(parts[start], Base64.NO_WRAP)));
+            try {
+                c.init(Cipher.DECRYPT_MODE, key(biometric), new GCMParameterSpec(128, Base64.decode(parts[start], Base64.NO_WRAP)));
+            } catch (KeyPermanentlyInvalidatedException gone) {
+                dropBiometricKey();
+                call.reject("biometrics changed", "invalidated");
+                return;
+            }
             Verified read = authorized -> {
                 if (start == 1) authorized.updateAAD((account + "\n" + base).getBytes(StandardCharsets.UTF_8));
                 ret.put("token", new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
@@ -431,22 +547,198 @@ public class FilexNativePlugin extends Plugin {
         } catch (Exception e) { call.reject("remove failed"); }
     }
 
+    private static String mimeOf(String name) {
+        int dot = name.lastIndexOf('.');
+        String type = dot < 0 ? null
+            : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        return type == null ? "application/octet-stream" : type;
+    }
+
+    private Uri shared(File file) {
+        return FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+    }
+
     @PluginMethod
     public void openFile(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             JSObject result = new JSObject();
             try {
                 File file = offline.resolve(call.getString("fileId"));
-                Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
-                String name = file.getName();
-                String ext = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT);
-                String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, type == null ? "application/octet-stream" : type)
+                Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(shared(file), mimeOf(file.getName()))
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 getActivity().startActivity(Intent.createChooser(view, null));
                 result.put("shown", true);
             } catch (Exception e) { result.put("shown", false); }
             call.resolve(result);
+        });
+    }
+
+    /** "Share…": the file to another app through the system share sheet. */
+    @PluginMethod
+    public void shareFile(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            JSObject result = new JSObject();
+            try {
+                File file = offline.resolve(call.getString("fileId"));
+                Uri uri = shared(file);
+                Intent send = new Intent(Intent.ACTION_SEND).setType(mimeOf(file.getName()))
+                    .putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                send.setClipData(ClipData.newRawUri(file.getName(), uri));
+                getActivity().startActivity(Intent.createChooser(send, null));
+                result.put("shown", true);
+            } catch (Exception e) { result.put("shown", false); }
+            call.resolve(result);
+        });
+    }
+
+    /**
+     * The page's save dialog (the File System Access API's
+     * showSaveFilePicker, which a WebView does not have; src/save.ts puts
+     * this behind it): the system's own dialog (Storage Access Framework)
+     * picks where the file goes, Downloads first, and the page then writes it
+     * there in pieces. No storage permission on any Android version.
+     */
+    private record Target(Uri uri, OutputStream out) {}
+    private final Map<String, Target> targets = new ConcurrentHashMap<>();
+    private final ExecutorService saves = Executors.newSingleThreadExecutor();
+
+    @PluginMethod
+    public void pickSaveTarget(PluginCall call) {
+        String name = call.getString("name", "");
+        if (name == null || name.trim().isEmpty() || name.matches("(?s).*[\\p{Cntrl}/\\\\].*")) {
+            call.reject("invalid name");
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mimeOf(name)).putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, pick, "picked");
+    }
+
+    @ActivityCallback
+    private void picked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        JSObject out = new JSObject();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            call.resolve(out);
+            return;
+        }
+        String id = UUID.randomUUID().toString();
+        saves.execute(() -> {
+            try {
+                OutputStream stream = getContext().getContentResolver().openOutputStream(data.getData(), "wt");
+                if (stream == null) throw new IOException("no stream");
+                targets.put(id, new Target(data.getData(), stream));
+                out.put("targetId", id);
+                call.resolve(out);
+            } catch (Exception e) { call.reject("save failed"); }
+        });
+    }
+
+    /**
+     * The explorer's Download of a file on the server: the system's save
+     * dialog first, then the file is fetched with the account's key and
+     * written where the person chose. The copy in the cache goes right after.
+     */
+    @PluginMethod
+    public void saveFromServer(PluginCall call) {
+        String base = call.getString("serverUrl");
+        if (base == null || !base.equals(server)) { call.reject("server mismatch"); return; }
+        try { offline.session(call.getString("account")); }
+        catch (Exception e) { call.reject("locked"); return; }
+        String name = call.getString("name", "");
+        if (name == null || name.trim().isEmpty() || name.matches("(?s).*[\\p{Cntrl}/\\\\].*")) {
+            call.reject("invalid name");
+            return;
+        }
+        Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mimeOf(name)).putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, pick, "pickedForServer");
+    }
+
+    @ActivityCallback
+    private void pickedForServer(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        if (result.getResultCode() != Activity.RESULT_OK || data == null || data.getData() == null) {
+            JSObject none = new JSObject();
+            none.put("saved", false);
+            call.resolve(none);
+            return;
+        }
+        Uri target = data.getData();
+        String account = call.getString("account");
+        String base = call.getString("serverUrl");
+        long session;
+        try { session = offline.session(account); }
+        catch (Exception e) { call.reject("locked"); return; }
+        downloads.execute(() -> {
+            OfflineFiles.Item item = null;
+            try {
+                item = offline.download(session, account, base, call.getString("token"),
+                    call.getString("path"), call.getString("name"), false);
+                long written = 0;
+                try (InputStream in = new java.io.FileInputStream(item.file());
+                     OutputStream out = getContext().getContentResolver().openOutputStream(target, "wt")) {
+                    if (out == null) throw new IOException("no stream");
+                    byte[] buf = new byte[1 << 16];
+                    for (int r; (r = in.read(buf)) > 0; ) {
+                        out.write(buf, 0, r);
+                        written += r;
+                    }
+                }
+                JSObject done = new JSObject();
+                done.put("saved", true);
+                done.put("bytes", written);
+                call.resolve(done);
+            } catch (Exception e) {
+                try { DocumentsContract.deleteDocument(getContext().getContentResolver(), target); }
+                catch (Exception ignored) { /* the provider keeps it */ }
+                call.reject("save failed");
+            } finally {
+                if (item != null) {
+                    try { offline.discard(item.fileId()); } catch (IOException ignored) { /* the sweep takes it */ }
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void targetWrite(PluginCall call) {
+        Target target = targets.get(call.getString("targetId", ""));
+        if (target == null) { call.reject("unknown target"); return; }
+        String data = call.getString("data", "");
+        saves.execute(() -> {
+            try {
+                target.out().write(Base64.decode(data, Base64.NO_WRAP));
+                call.resolve();
+            } catch (Exception e) { call.reject("save failed"); }
+        });
+    }
+
+    @PluginMethod
+    public void targetClose(PluginCall call) {
+        Target target = targets.remove(call.getString("targetId", ""));
+        if (target == null) { call.reject("unknown target"); return; }
+        saves.execute(() -> {
+            try {
+                target.out().close();
+                call.resolve();
+            } catch (Exception e) { call.reject("save failed"); }
+        });
+    }
+
+    /** A save that failed or was stopped: the half-written file goes. */
+    @PluginMethod
+    public void targetAbort(PluginCall call) {
+        Target target = targets.remove(call.getString("targetId", ""));
+        if (target == null) { call.resolve(); return; }
+        saves.execute(() -> {
+            try { target.out().close(); } catch (IOException ignored) { /* deleted next */ }
+            try { DocumentsContract.deleteDocument(getContext().getContentResolver(), target.uri()); }
+            catch (Exception ignored) { /* the provider keeps it; nothing more to do */ }
+            call.resolve();
         });
     }
 
@@ -518,6 +810,11 @@ public class FilexNativePlugin extends Plugin {
         invalidate();
         offline.activate(null);
         downloads.shutdownNow();
+        for (Target target : targets.values()) {
+            try { target.out().close(); } catch (IOException ignored) { /* going away */ }
+        }
+        targets.clear();
+        saves.shutdownNow();
         super.handleOnDestroy();
     }
 }

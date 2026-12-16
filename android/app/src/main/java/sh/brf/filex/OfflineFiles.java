@@ -80,9 +80,14 @@ final class OfflineFiles {
         } finally { http.disconnect(); }
     }
 
-    Item download(long expectedSession, String account, String server, String token, String path, String name, boolean pin) throws IOException {
+    private static void checkName(String name) throws IOException {
         if (name == null || name.trim().isEmpty() || name.equals(".") || name.equals("..")
-            || name.matches("(?s).*[\\p{Cntrl}/\\\\].*") || path == null || path.isEmpty()) throw new IOException("invalid name");
+            || name.matches("(?s).*[\\p{Cntrl}/\\\\].*")) throw new IOException("invalid name");
+    }
+
+    Item download(long expectedSession, String account, String server, String token, String path, String name, boolean pin) throws IOException {
+        checkName(name);
+        if (path == null || path.isEmpty()) throw new IOException("invalid name");
         URI uri = endpoint(server, path);
         long session;
         File staging;
@@ -114,6 +119,44 @@ final class OfflineFiles {
                 return issue(path, new File(new File(dest, "data"), name));
             }
         } finally { erase(staging); }
+    }
+
+    /**
+     * Downloads made only to open or share a file are copies the app keeps
+     * no record of: once older than {@code maxAgeMs} they go (each account's
+     * folder in the cache, and the leftovers of shares that were never
+     * uploaded). Pins are never touched. Returns how many entries went.
+     */
+    static int sweep(File base, long maxAgeMs, long now) {
+        int removed = 0;
+        File[] accounts = base.listFiles();
+        if (accounts == null) return 0;
+        for (File account : accounts) removed += sweepEntries(account, maxAgeMs, now);
+        return removed;
+    }
+
+    /** The direct children of {@code dir} whose newest file is older than {@code maxAgeMs}. */
+    static int sweepEntries(File dir, long maxAgeMs, long now) {
+        int removed = 0;
+        File[] entries = dir.listFiles();
+        if (entries == null) return 0;
+        for (File entry : entries) {
+            if (now - newest(entry) < maxAgeMs) continue;
+            try {
+                erase(entry);
+                removed++;
+            } catch (IOException busy) { /* next start */ }
+        }
+        return removed;
+    }
+
+    int sweepCache(long maxAgeMs) { return sweep(cache, maxAgeMs, System.currentTimeMillis()); }
+
+    private static long newest(File file) {
+        long t = file.lastModified();
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) t = Math.max(t, newest(child));
+        return t;
     }
 
     private Item issue(String path, File file) {
@@ -160,6 +203,17 @@ final class OfflineFiles {
         if (account.equals(active)) activate(null);
         erase(root(pins, account));
         erase(root(cache, account));
+    }
+
+    /** A copy downloaded only to be saved elsewhere goes as soon as it is (never a pin). */
+    synchronized void discard(String fileId) throws IOException {
+        Item item = handles.get(fileId);
+        if (item == null) return;
+        File entry = item.file.getParentFile().getParentFile();
+        File account = entry.getParentFile();
+        if (account == null || !cache.equals(account.getParentFile())) return;
+        handles.remove(fileId);
+        erase(entry);
     }
 
     private static void erase(File file) throws IOException {

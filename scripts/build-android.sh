@@ -4,15 +4,20 @@
 #   scripts/build-android.sh [node|gradle|all]       (default: all)
 #
 #   node    npm ci, typecheck, Node tests, web build, cap sync android    (Node 24)
-#   gradle  JVM unit tests, lint, debug APK, release APK                  (JDK 21 and
-#           the Android SDK with API 37; ANDROID_HOME points at it)
+#   gradle  JVM unit tests, lint, debug APK, release APK and release      (JDK 21 and
+#           bundle (AAB, for Play)                                        the Android SDK with
+#                                                                         API 37; ANDROID_HOME
+#                                                                         points at it)
 #
-# The release APK is signed only when FILEX_SIGNING is "direct" or "upload"
+# BUNDLETOOL, when set, is bundletool's all-in-one jar: the bundle is then
+# checked with `bundletool validate`.
+#
+# The release APK and bundle are signed only when FILEX_SIGNING is "direct" or "upload"
 # and the variables android/app/build.gradle reads are in the environment:
 # FILEX_<CHANNEL>_KEYSTORE_FILE, _KEYSTORE_PASSWORD, _KEY_ALIAS and
 # _KEY_PASSWORD. Without them it is unsigned. This script never creates a key.
 #
-# OUT, when set, is a directory that receives the APKs and the test and lint
+# OUT, when set, is a directory that receives the APKs, the bundle and the test and lint
 # reports. GRADLE_ARGS is passed to every Gradle call. Every step prints
 # NAME_EXIT=<code> SECS=<seconds>, the last line is RESULT=pass or
 # RESULT=fail, and the exit code is non-zero when any step failed.
@@ -61,6 +66,10 @@ report() {
     case "$apk" in *unsigned*) continue ;; esac
     "$bt/apksigner" verify --verbose --print-certs "$apk" 2>&1 | grep -E "^(Verified|Verifies|Signer|Number of signers|WARNING|DOES NOT|ERROR)"
   done
+  for aab in app/build/outputs/bundle/*/*.aab; do
+    [ -f "$aab" ] || continue
+    echo "AAB $aab bytes=$(wc -c < "$aab") sha256=$(sha256sum "$aab" | cut -d' ' -f1)"
+  done
   echo "== unit tests"
   grep -ho '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
     app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null \
@@ -73,8 +82,9 @@ report() {
     grep -o ' id="[A-Za-z0-9_]*"' "$lx" | sort | uniq -c | sort -rn
   fi
   if [ -n "${OUT:-}" ]; then
-    mkdir -p "$OUT/apk" "$OUT/reports"
+    mkdir -p "$OUT/apk" "$OUT/aab" "$OUT/reports"
     cp app/build/outputs/apk/*/*.apk "$OUT/apk/" 2>/dev/null
+    cp app/build/outputs/bundle/*/*.aab "$OUT/aab/" 2>/dev/null
     cp app/build/reports/lint-results-debug.* "$OUT/reports/" 2>/dev/null
     cp -r app/build/test-results/testDebugUnitTest "$OUT/reports/unit" 2>/dev/null
   fi
@@ -93,8 +103,16 @@ phase_gradle() {
   step ASSEMBLE_DEBUG $gradle assembleDebug
   if [ -n "${FILEX_SIGNING:-}" ]; then
     step ASSEMBLE_RELEASE_SIGNED $gradle assembleRelease "-PfilexSigning=$FILEX_SIGNING"
+    step BUNDLE_RELEASE_SIGNED $gradle bundleRelease "-PfilexSigning=$FILEX_SIGNING"
   else
     step ASSEMBLE_RELEASE_UNSIGNED $gradle assembleRelease
+    step BUNDLE_RELEASE_UNSIGNED $gradle bundleRelease
+  fi
+  if [ -n "${BUNDLETOOL:-}" ]; then
+    for aab in app/build/outputs/bundle/release/*.aab; do
+      [ -f "$aab" ] || continue
+      step BUNDLE_VALIDATE java -jar "$BUNDLETOOL" validate "--bundle=$aab"
+    done
   fi
   $gradle --stop >/dev/null 2>&1
   report
