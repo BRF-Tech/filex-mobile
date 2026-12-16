@@ -120,6 +120,16 @@ async function fileView() {
     await sleep(700);
   }
 }
+/** A text selection left by a long press or a return from the browser: its bar covers the screen's top. */
+async function clearSelection() {
+  const nodes = screen();
+  if (!nodes.some((n) => n.pkg === APP && /^(Kopyala|Copy|Tümünü seç|Select all)$/.test(n.text))) return;
+  // A tap on plain text in the same page ends it; Escape would also clear the explorer's selection.
+  const quiet = nodes.find((n) => n.pkg === APP && ((n.text === 'filex' && n.cls === 'TextView') || n.id === 'appbar-email'));
+  if (!quiet) return;
+  tap(quiet);
+  await sleep(600);
+}
 async function menu(itemId) {
   tap(await until('the menu button', byId('menu-button'), 10));
   tap(await until('the menu', (all) => { const n = byId(itemId)(all); return shown(n) && n; }, 10));
@@ -184,6 +194,7 @@ try {
     });
     if (!code) throw new Error('no code field');
     await keyboardDown();
+    await clearSelection();
     await shot('waiting');
     tap(await until('Cancel', byId('cancel'), 10));
     await toConnect();
@@ -215,6 +226,7 @@ try {
     const box = await until('its check box', appNode((n) => n.cls === 'CheckBox' && Math.abs(n.y - row.y) < 60), 8).catch(() => null);
     if (box) tap(box);
     else longPress(row);
+    await clearSelection();
     const bar = await until('the file actions', (nodes) => { const n = byId('file-actions')(nodes); return shown(n) && n; }, 10);
     await shot('file-actions');
     const save = await until('Save offline', appNode((n) => /^(Çevrimdışı kaydet|Save offline)$/.test(n.text) && Math.abs(n.y - bar.y) < bar.h), 10);
@@ -223,8 +235,11 @@ try {
     await shot('toast');
     await sleep(5500);
     await menu('menu-offline');
-    await until('the saved file', (nodes) => nodes.some((n) => n.pkg === APP && n.text.includes('readme.txt') && n.cls === 'Button'), 10);
+    // Shot either way, so the phases after this one start from the file view.
+    const listed = await until('the saved file', (nodes) => nodes.some((n) => n.pkg === APP && n.text.includes('readme.txt') && n.cls === 'Button'), 10)
+      .then(() => true, () => false);
     await shot('offline');
+    if (!listed) console.log('OFFLINE-LIST=empty after saving readme.txt');
     tap(byId('offline-close')(screen()));
     await menu('workspace-signout');
     await until('the question', askYes, 10);

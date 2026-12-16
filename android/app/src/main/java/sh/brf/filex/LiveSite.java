@@ -249,9 +249,14 @@ final class LiveSite {
 
     /** A question before the page goes: the answer names what happens ("Close"), the other keeps the page. */
     private void confirm(int message, int yes, Runnable action) {
-        new AlertDialog.Builder(host).setMessage(message)
+        AlertDialog question = new AlertDialog.Builder(host).setMessage(message)
             .setNegativeButton(R.string.live_stay, null)
             .setPositiveButton(yes, (d, which) -> { if (!finished) action.run(); }).show();
+        // Written as the app writes its buttons ("Kapat"), not in capitals.
+        for (int which : new int[]{ AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE }) {
+            android.widget.Button button = question.getButton(which);
+            if (button != null) button.setAllCaps(false);
+        }
     }
 
     private static void discard(String name) {

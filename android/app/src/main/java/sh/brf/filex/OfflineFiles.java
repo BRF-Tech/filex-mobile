@@ -176,7 +176,10 @@ final class OfflineFiles {
                 String path = meta.readUTF();
                 File data = new File(dir, "data");
                 File file = new File(data, meta.readUTF());
-                if (file.isFile() && data.equals(file.getCanonicalFile().getParentFile())) items.add(issue(path, file));
+                // Both sides canonical: the app's files folder can be reached
+                // through a link (/data/user/0 and /data/data), and comparing a
+                // resolved path with an unresolved one would drop every pin.
+                if (file.isFile() && data.getCanonicalFile().equals(file.getCanonicalFile().getParentFile())) items.add(issue(path, file));
             }
         }
         return items;

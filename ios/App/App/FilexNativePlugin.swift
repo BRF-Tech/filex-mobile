@@ -11,7 +11,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     public let jsName = "FilexNative"
     public let pluginMethods: [CAPPluginMethod] = [
         "openAuth", "closeAuth", "authenticate", "openExplorer", "takeShared", "releaseShared",
-        "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin"
+        "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let keychain = DispatchQueue(label: "sh.brf.filex.keychain", qos: .userInitiated)
@@ -33,6 +33,8 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     @objc func listPins(_ call: CAPPluginCall) { downloads.list(call) }
     @objc func removePin(_ call: CAPPluginCall) { downloads.remove(call) }
     @objc func openFile(_ call: CAPPluginCall) { downloads.present(call, from: self) }
+    // The status bar follows the page's colour scheme by itself here; Android needs to be told.
+    @objc func setBarStyle(_ call: CAPPluginCall) { call.resolve() }
 
     // No remote script gets the Capacitor bridge or a long-lived account token.
     @objc func openExplorer(_ call: CAPPluginCall) {
@@ -157,8 +159,11 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
             var result: CFTypeRef?
             let status = SecItemCopyMatching(key as CFDictionary, &result)
             if status == errSecItemNotFound { call.resolve(["token": NSNull()]); return }
+            // The same codes as Android: `cancelled` when the person turned the
+            // prompt away (nothing changed), `unavailable` when the system refused.
+            if status == errSecUserCanceled { call.reject("lock not opened", "cancelled"); return }
             guard status == errSecSuccess, let bytes = result as? Data else {
-                call.reject("Keychain locked", "AUTH_FAILED"); return
+                call.reject("", "unavailable"); return
             }
             if let value = try? JSONDecoder().decode(Credential.self, from: bytes) {
                 downloads.activate(account, value.server, value.token)

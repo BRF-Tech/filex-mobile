@@ -64,6 +64,12 @@ function updateInsecureNote(): void {
   $('#insecure-note').hidden = !isPlainHttp($<HTMLInputElement>('#server').value);
 }
 
+/** A new address: the last address's error no longer applies to it. */
+function addressChanged(): void {
+  updateInsecureNote();
+  sayError('connect', null);
+}
+
 /** "Connection not encrypted", for an http account's line. */
 function insecureMark(): HTMLElement {
   const mark = document.createElement('span');
@@ -210,7 +216,10 @@ function sayError(where: string, err: unknown): void {
 function lockWords(err: unknown): string | null {
   const code = errorCode(err);
   if (code === 'cancelled') return s.lockTurnedAway;
-  if (code === 'unavailable') return s.lockRefused(String((err as Error)?.message ?? ''));
+  if (code === 'unavailable') {
+    const why = String((err as Error)?.message ?? '').trim();
+    return why ? s.lockRefused(why) : s.unlockFailed;
+  }
   return null;
 }
 
@@ -617,7 +626,7 @@ function wire(): void {
     sayError('locked', null);
     show('connect');
   });
-  $('#server').addEventListener('input', updateInsecureNote);
+  $('#server').addEventListener('input', addressChanged);
   $<HTMLFormElement>('#connect-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     sayError('connect', null);

@@ -73,7 +73,7 @@ test('an http account is marked not encrypted wherever its address is shown', ()
     /lines\.append\(email, server\);\s*if \(label\.insecure\) lines\.append\(insecureMark\(\)\)/,
     /function accountLine[\s\S]*?label\.insecure \? \[' ', insecureMark\(\)\]/,
     /function lock\([\s\S]*?accountLine\(account\)/, /function signedOut\([\s\S]*?accountLine\(account\)/,
-    /\$\('#insecure-note'\)\.hidden = !isPlainHttp\(/, /\$\('#server'\)\.addEventListener\('input', updateInsecureNote\)/]) {
+    /\$\('#insecure-note'\)\.hidden = !isPlainHttp\(/, /\$\('#server'\)\.addEventListener\('input', addressChanged\)/, /function addressChanged[\s\S]*?updateInsecureNote\(\)/]) {
     assert.match(main, where);
   }
   assert.match(read('index.html'), /<p class="notice warn" id="insecure-note" role="status" hidden data-icon="warning"><span data-s="insecureNote">/);

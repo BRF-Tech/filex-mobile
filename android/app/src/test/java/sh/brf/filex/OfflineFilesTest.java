@@ -101,6 +101,17 @@ public class OfflineFilesTest {
         denied(() -> files.resolve(item.fileId()));
         assertEquals(item.file(), files.list("a").get(0).file());
     }
+    /** The app's files folder as Android hands it over can be a link to the real one: pins still list. */
+    @Test public void pinsListThroughALinkedFilesFolder() throws Exception {
+        File linked = new File(tmp.getRoot(), "linked-home");
+        Files.createSymbolicLink(linked.toPath(), home.toPath());
+        files = new OfflineFiles(linked, cache);
+        files.activate("a");
+        OfflineFiles.Item item = download(true);
+        assertEquals(1, files.list("a").size());
+        assertEquals(item.fileId(), files.list("a").get(0).fileId());
+    }
+
     @Test public void isolateAccountsAndForget() throws Exception {
         OfflineFiles.Item item = download(true), temporary = download(false);
         assertEquals(1, files.list("a").size());
