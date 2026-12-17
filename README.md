@@ -154,6 +154,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
 | `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share |
+| `android/core/` | Kotlin modules from [filex-android](https://github.com/mgarmash/filex-android): `model`, `api` (the server's REST client), `sync` (the two-way sync engine), `data` (accounts, pins and sync state in Room). MIT, their own [LICENSE](android/core/LICENSE) and [NOTICE](android/core/NOTICE) |
 | `ios/App/App/` | The iOS project: Keychain token store and the native plugin (not compiled yet) |
 
 ### Build
@@ -169,9 +170,10 @@ cd android && ./gradlew assembleDebug    # app/build/outputs/apk/debug/app-debug
 ```
 
 Everything the Android release gate runs, in order (npm ci, typecheck, Node
-tests, web build, `cap sync android`, then Gradle's unit tests, lint, debug
-APK, release APK and release bundle), with each step's exit code and time, the
-unit-test and lint counts, and the APKs' and the bundle's sizes and SHA-256:
+tests, web build, `cap sync android`, then Gradle's unit tests of the app and
+of `android/core`, lint, debug APK, release APK and release bundle), with each
+step's exit code and time, the unit-test and lint counts, and the APKs' and
+the bundle's sizes and SHA-256:
 
 ```bash
 scripts/build-android.sh                 # node and gradle phases on this machine
@@ -222,7 +224,9 @@ Thanks to Max Garmash ([@mgarmash](https://github.com/mgarmash)) for
 [filex-android](https://github.com/mgarmash/filex-android) (MIT). Its native
 Android pieces (sync engine, DocumentsProvider, background transfers,
 UnifiedPush) are coming into this app in phase 2, see
-[#1](https://github.com/BRF-Tech/filex-mobile/issues/1).
+[#1](https://github.com/BRF-Tech/filex-mobile/issues/1). The first ones, the
+API client, the sync engine and their storage, are in
+[`android/core`](android/core/NOTICE) with its copyright notice.
 
 ## License
 
