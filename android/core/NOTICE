@@ -1,0 +1,28 @@
+The Gradle modules in this directory come from filex-android by Max Garmash
+(https://github.com/mgarmash/filex-android), version 0.5.0, commit
+91250c13d0faa771ccd6a316f52b6842e6f90190:
+
+  model  the data model: accounts, remote entries, remote paths
+  api    the filex server's REST client: listing, transfers, staged uploads,
+         shares, notifications, PKCE sign-in
+  sync   the two-way sync engine: planner, ledger, conflict names, holds
+  data   accounts, pins, sync state and transfers in Room; the token store
+         (Android Keystore); settings; the runner that syncs one pin
+
+They are under the MIT License in LICENSE next to this file
+(Copyright (c) 2026 mgarmash). The rest of this repository is under the MIT
+License in the repository root.
+
+The sources, the tests and the Room schemas are as in filex-android, package
+names included (io.github.mgarmash.filex.*). Only the build files differ:
+
+- the plugins are applied by id; their versions are on android/build.gradle's
+  buildscript classpath, the libraries' in android/gradle/libs.versions.toml;
+- jvmToolchain(21) instead of 17: the JDK the app builds with;
+- data takes compileSdk and minSdk from android/variables.gradle and the
+  Android SDK's default build tools.
+
+The integration tests (api's src/integrationTest, data's
+io.github.mgarmash.filex.data.integration) need a disposable filex server
+(FILEX_IT_URL, FILEX_IT_TOKEN, FILEX_IT_ADMIN_PASSWORD) and are not part of
+the app's build; without the server they are skipped.

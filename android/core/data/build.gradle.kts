@@ -1,15 +1,14 @@
 plugins {
-    alias(libs.plugins.android.library)
-    alias(libs.plugins.ksp)
+    id("com.android.library")
+    id("com.google.devtools.ksp")
 }
 
 android {
     namespace = "io.github.mgarmash.filex.data"
-    compileSdk = libs.versions.compileSdk.get().toInt()
-    buildToolsVersion = libs.versions.buildTools.get()
+    compileSdk = rootProject.extra["compileSdkVersion"] as Int
 
     defaultConfig {
-        minSdk = libs.versions.minSdk.get().toInt()
+        minSdk = rootProject.extra["minSdkVersion"] as Int
     }
 
     testOptions {
@@ -29,7 +28,7 @@ ksp {
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
 }
 
 dependencies {

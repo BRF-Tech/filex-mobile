@@ -1,3 +1,7 @@
 include ':app'
+// Kotlin modules from filex-android (core/NOTICE): the data model, the
+// server's API client, the sync engine, and accounts, pins and sync state
+// in Room.
+include ':core:model', ':core:api', ':core:sync', ':core:data'
 
 apply from: 'capacitor.settings.gradle'

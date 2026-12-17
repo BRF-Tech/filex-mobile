@@ -8,6 +8,12 @@ buildscript {
     }
     dependencies {
         classpath 'com.android.tools.build:gradle:9.4.1'
+        // Kotlin, its serialization plugin and KSP (Room's code generator)
+        // for the Kotlin modules under core/ (core/NOTICE). Their libraries
+        // are in gradle/libs.versions.toml.
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21'
+        classpath 'org.jetbrains.kotlin:kotlin-serialization:2.4.21'
+        classpath 'com.google.devtools.ksp:symbol-processing-gradle-plugin:2.3.14'
         // No com.google.gms:google-services: the app has no Firebase / FCM at
         // all (push on Android is UnifiedPush, docs/PLAN.md), so one APK can go
         // to Google Play, GitHub Releases and F-Droid unchanged.
