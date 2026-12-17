@@ -43,6 +43,11 @@ dark theme.</sub>
   after five minutes away.
 - **Offline files**: keep a copy of a file on the phone and open it without a
   connection.
+- **Folders kept on the phone**: a server folder synced both ways in the
+  background, also while the account is locked, and shown in the Files app
+  (an account behind the lock only while it is open in the app). Many
+  deletions made on the phone at once wait for you before they reach the
+  server. Notifications show a long sync and say when a folder needs you.
 - **Share to filex** from any app, then pick the folder and upload.
 - **Open in…**, **Share…** and **Download** (the system's save dialog) for a
   selected file.
@@ -110,7 +115,9 @@ no Firebase, no Google Play Services, no advertising ID. Details:
 2. The menu (⋮) in the top bar has **Offline files**, **Switch or add
    account** and **Sign out**.
 3. Select one file: the bar under the list has **Open in…**, **Share…** and
-   **Save offline**.
+   **Save offline**. Select one folder: **Keep on phone**. Kept folders are
+   listed under **Offline files** with their state, **Sync now** and
+   **Remove**, and appear in the Files app.
 4. To upload from another app, share the file to **filex**, open the folder
    and tap **Upload here**.
 5. **Back** closes what is open, then goes up a folder, then leaves the app.
@@ -144,7 +151,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/share.ts` | Files shared from other apps, handed to the explorer's own upload |
 | `src/save.ts` | The explorer's Download: the system's save dialog behind `showSaveFilePicker`, and the server's download links |
 | `src/revoke.ts` | Sign out: revokes the phone's key on the server when the server can |
-| `src/offline.ts` | Open in another app, share, offline copies |
+| `src/offline.ts` | Open in another app, share, offline copies, kept folders |
 | `src/theme.ts` | Light and dark, from the phone's setting, for the shell and the system bars |
 | `src/native.ts` | The one native bridge (`FilexNative`) |
 | `scripts/copy-explorer.mjs` | Copies the published explorer into `public/explorer/`, byte for byte |
@@ -153,7 +160,8 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
 | `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
-| `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share |
+| `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
+| `android/app/src/main/java/sh/brf/filex/sync/` | Kept folders: each folder's own server key, the background sync (WorkManager), the Files app provider, the deletion hold, notifications |
 | `android/core/` | Kotlin modules from [filex-android](https://github.com/mgarmash/filex-android): `model`, `api` (the server's REST client), `sync` (the two-way sync engine), `data` (accounts, pins and sync state in Room). MIT, their own [LICENSE](android/core/LICENSE) and [NOTICE](android/core/NOTICE) |
 | `ios/App/App/` | The iOS project: Keychain token store and the native plugin (not compiled yet) |
 
@@ -226,7 +234,9 @@ Android pieces (sync engine, DocumentsProvider, background transfers,
 UnifiedPush) are coming into this app in phase 2, see
 [#1](https://github.com/BRF-Tech/filex-mobile/issues/1). The first ones, the
 API client, the sync engine and their storage, are in
-[`android/core`](android/core/NOTICE) with its copyright notice.
+[`android/core`](android/core/NOTICE) with its copyright notice; the Files
+app provider and the sync scheduling are adapted from it in
+`android/app/src/main/java/sh/brf/filex/sync`.
 
 ## License
 
