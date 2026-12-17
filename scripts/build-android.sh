@@ -4,8 +4,8 @@
 #   scripts/build-android.sh [node|gradle|all]       (default: all)
 #
 #   node    npm ci, typecheck, Node tests, web build, cap sync android    (Node 24)
-#   gradle  JVM unit tests, lint, debug APK, release APK and release      (JDK 21 and
-#           bundle (AAB, for Play)                                        the Android SDK with
+#   gradle  JVM unit tests (the app and android/core), lint, debug APK,   (JDK 21 and
+#           release APK and release bundle (AAB, for Play)                the Android SDK with
 #                                                                         API 37; ANDROID_HOME
 #                                                                         points at it)
 #
@@ -71,24 +71,50 @@ report() {
     echo "AAB $aab bytes=$(wc -c < "$aab") sha256=$(sha256sum "$aab" | cut -d' ' -f1)"
   done
   echo "== unit tests"
-  grep -ho '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
-    app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null \
-    | awk -F'"' '{print $2, "tests=" $4, "failures=" $8, "errors=" $10; t += $4; s += $6; f += $8; e += $10}
+  # The app's and android/core's: data is an Android library
+  # (testDebugUnitTest), model, api and sync plain JVM modules (test).
+  suites='<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"'
+  for m in $UNIT_MODULES; do
+    grep -ho "$suites" "$(unit_dir "$m")"/*.xml 2>/dev/null \
+      | awk -F'"' -v m="$m" '{t += $4; s += $6; f += $8; e += $10}
+                             END {printf "UNIT_TESTS_MODULE %s tests=%d skipped=%d failures=%d errors=%d\n", m, t, s, f, e}'
+  done
+  for m in $UNIT_MODULES; do cat "$(unit_dir "$m")"/*.xml 2>/dev/null; done \
+    | grep -o "$suites" \
+    | awk -F'"' '$8 + $10 > 0 {print $2, "tests=" $4, "failures=" $8, "errors=" $10}
+                 {t += $4; s += $6; f += $8; e += $10}
                  END {printf "UNIT_TESTS=%d SKIPPED=%d FAILURES=%d ERRORS=%d\n", t, s, f, e}'
   echo "== lint"
+  for lx in app/build/reports/lint-results-debug.xml core/data/build/reports/lint-results-debug.xml; do
+    [ -f "$lx" ] || continue
+    echo "LINT ${lx%%/build/*} ERRORS=$(grep -cE 'severity="(Error|Fatal)"' "$lx") WARNINGS=$(grep -c 'severity="Warning"' "$lx")"
+    grep -o ' id="[A-Za-z0-9_]*"' "$lx" | sort | uniq -c | sort -rn
+  done
   lx=app/build/reports/lint-results-debug.xml
   if [ -f "$lx" ]; then
     echo "LINT_ERRORS=$(grep -cE 'severity="(Error|Fatal)"' "$lx") LINT_WARNINGS=$(grep -c 'severity="Warning"' "$lx")"
-    grep -o ' id="[A-Za-z0-9_]*"' "$lx" | sort | uniq -c | sort -rn
   fi
   if [ -n "${OUT:-}" ]; then
     mkdir -p "$OUT/apk" "$OUT/aab" "$OUT/reports"
     cp app/build/outputs/apk/*/*.apk "$OUT/apk/" 2>/dev/null
     cp app/build/outputs/bundle/*/*.aab "$OUT/aab/" 2>/dev/null
     cp app/build/reports/lint-results-debug.* "$OUT/reports/" 2>/dev/null
-    cp -r app/build/test-results/testDebugUnitTest "$OUT/reports/unit" 2>/dev/null
+    for m in $UNIT_MODULES; do
+      cp -r "$(unit_dir "$m")" "$OUT/reports/unit-$(echo "$m" | tr / -)" 2>/dev/null
+    done
+    mkdir -p "$OUT/reports/core-data"
+    cp core/data/build/reports/lint-results-debug.* "$OUT/reports/core-data/" 2>/dev/null
   fi
   return 0
+}
+
+# Modules whose unit tests the gate runs and counts, and where Gradle puts the results.
+UNIT_MODULES='app core/data core/model core/api core/sync'
+unit_dir() {
+  case "$1" in
+    app|core/data) echo "$1/build/test-results/testDebugUnitTest" ;;
+    *) echo "$1/build/test-results/test" ;;
+  esac
 }
 
 phase_gradle() {
@@ -98,7 +124,7 @@ phase_gradle() {
     yes | sdkmanager --licenses >/dev/null 2>&1
   fi
   gradle="sh ./gradlew --console=plain --warning-mode=summary ${GRADLE_ARGS:-}"
-  step UNIT_TEST $gradle testDebugUnitTest
+  step UNIT_TEST $gradle testDebugUnitTest :core:model:test :core:api:test :core:sync:test
   step LINT $gradle lintDebug
   step ASSEMBLE_DEBUG $gradle assembleDebug
   if [ -n "${FILEX_SIGNING:-}" ]; then
