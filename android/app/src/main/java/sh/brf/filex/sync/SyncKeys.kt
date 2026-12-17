@@ -1,5 +1,6 @@
 package sh.brf.filex.sync
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
@@ -76,7 +77,8 @@ class SyncKeys(private val store: KeyValueStore, private val sealer: Sealer) {
         "$accountId\n$pinId\n$server".toByteArray(Charsets.UTF_8)
 }
 
-/** SharedPreferences under the app's private storage, written with commit(). */
+/** SharedPreferences under the app's private storage, written with commit() (its answer is checked). */
+@SuppressLint("UseKtx")
 class PrefsStore(context: Context, name: String) : KeyValueStore {
     private val prefs = context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 

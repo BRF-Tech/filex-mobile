@@ -8,7 +8,7 @@ package sh.brf.filex.sync
 import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -319,7 +319,7 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         pinPath.name.ifEmpty { pinPath.storage }.ifEmpty { pin.remotePath }
 
     private fun rootTitle(account: ProviderAccount): String {
-        val host = runCatching { Uri.parse(account.serverUrl).host?.takeUnless { it.isBlank() } }.getOrNull()
+        val host = runCatching { account.serverUrl.toUri().host?.takeUnless { it.isBlank() } }.getOrNull()
         return "filex – ${host ?: account.serverUrl}"
     }
 

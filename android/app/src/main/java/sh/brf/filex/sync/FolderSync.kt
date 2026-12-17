@@ -1,5 +1,6 @@
 package sh.brf.filex.sync
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -306,6 +307,8 @@ class FolderSync private constructor(context: Context) {
         private const val KEYS = "filex.sync.keys"
         private const val REGISTRY = "filex.sync"
 
+        // Holds only the application context, which lives as long as the process.
+        @SuppressLint("StaticFieldLeak")
         @Volatile
         private var instance: FolderSync? = null
 
