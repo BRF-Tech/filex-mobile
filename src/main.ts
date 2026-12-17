@@ -186,14 +186,19 @@ function closeWorkspace(): void {
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
   loading(s.loading, account.serverUrl);
+  // The kept folders' own keys first: the account's key can still revoke them on an older server.
+  const folders = hasNative()
+    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined }).catch(() => ({ revoked: 0, left: 0 }))
+    : { revoked: 0, left: 0 };
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
   if (current && current.account.serverUrl === account.serverUrl && current.account.email === account.email) closeWorkspace();
   sayError('connect', null);
   show('connect');
-  note({
+  const said = {
     revoked: s.signedOutDone, unsupported: s.revokeUnsupported, failed: s.revokeFailed, skipped: s.revokeSkipped,
-  }[outcome]);
+  }[outcome];
+  note(folders.left > 0 ? `${said} ${s.folderKeysLeft}` : said);
 }
 
 /**
@@ -417,7 +422,7 @@ function unreachableState(account: Account, token: string, tools: OfflineTools):
 }
 
 function offlineUi() {
-  return { list: $('#offline-list'), actions: $('#file-actions'), showSheet, notify: transfer };
+  return { list: $('#offline-list'), actions: $('#file-actions'), showSheet, notify: transfer, ask };
 }
 
 async function finish(state: string, code: string): Promise<void> {
@@ -701,6 +706,8 @@ let leftAt = 0;
  */
 function lock(account: Account): void {
   lockedFor = account;
+  // Its kept folders leave the Files app until the lock opens again.
+  if (hasNative()) void FilexNative.lockAccount({ account: keyOf(account) }).catch(() => undefined);
   $('#locked-account').replaceChildren(...accountLine(account));
   sayError('locked', null);
   show('locked');

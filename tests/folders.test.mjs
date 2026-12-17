@@ -1,0 +1,96 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'vite';
+
+// Kept folders: the page's half (src/offline.ts, src/main.ts) and its bridge
+// to android/…/sync (FilexNativePlugin.java).
+const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
+after(() => vite.close());
+const offline = await vite.ssrLoadModule('/src/offline.ts');
+const { s } = await vite.ssrLoadModule('/src/strings.ts');
+
+const folder = (over = {}) => ({
+  pinId: 3, path: 'Files://Team/Reports', name: 'Reports', status: 'idle', bytes: 0,
+  heldUploads: 0, heldDeletes: 0, hasKey: true, ...over,
+});
+
+test('only a single folder in the Vue selection can be kept', () => {
+  const dir = { type: 'dir', path: 'Files://Team/Reports', basename: 'Reports' };
+  assert.deepEqual(offline.singleFolder([[dir]]), dir);
+  assert.equal(offline.singleFile([[dir]]), null);
+  for (const invalid of [null, [], [[]], [dir], [[dir, dir]], [[{ ...dir, type: 'file' }]], [[{ ...dir, path: '' }]]]) {
+    assert.equal(offline.singleFolder(invalid), null);
+  }
+});
+
+test('a kept folder says what it waits for before how it went', () => {
+  const now = Date.UTC(2026, 11, 17, 12, 0);
+  assert.equal(offline.folderLine(folder({ lastSync: undefined }), now), s.folderNever);
+  assert.equal(offline.folderLine(folder({ status: 'queued' }), now), s.folderNever);
+  assert.equal(offline.folderLine(folder({ status: 'queued', lastSync: now }), now), s.folderQueued);
+  assert.equal(offline.folderLine(folder({ status: 'syncing' }), now), s.folderSyncing);
+  assert.equal(offline.folderLine(folder({ status: 'error', lastSync: now }), now), s.folderError);
+  assert.equal(offline.folderLine(folder({ status: 'remote_missing' }), now), s.folderGone);
+  assert.equal(offline.folderLine(folder({ status: 'local_missing' }), now), s.folderLocalGone);
+  assert.equal(offline.folderLine(folder({ status: 'auth_required' }), now), s.folderKeyGone);
+  assert.equal(offline.folderLine(folder({ hasKey: false }), now), s.folderKeyGone);
+  assert.equal(offline.folderLine(folder({ status: 'holding', heldUploads: 120 }), now), s.folderHeldUploads(120));
+  // Deletions waiting come first, whatever the last pass did.
+  assert.equal(offline.folderLine(folder({ status: 'error', heldDeletes: 30, hasKey: false }), now), s.folderHeldDeletes(30));
+  assert.equal(offline.folderLine(folder({ lastSync: now - 60000 }), now, 'en-GB'), s.folderSynced(offline.syncedWhen(now - 60000, now, 'en-GB')));
+  assert.match(offline.syncedWhen(now - 60000, now, 'en-GB'), /^\d\d:\d\d$/);
+  assert.equal(offline.syncedWhen(now - 3 * 86400000, now, 'en-GB'), '14 Dec');
+});
+
+test('the choices a held or stopped folder offers', () => {
+  assert.deepEqual(offline.folderChoices(folder()), []);
+  assert.deepEqual(offline.folderChoices(folder({ heldDeletes: 9 })), ['delete', 'restore']);
+  assert.deepEqual(offline.folderChoices(folder({ status: 'auth_required' })), ['resume']);
+  assert.deepEqual(offline.folderChoices(folder({ hasKey: false })), ['resume']);
+  assert.deepEqual(offline.folderChoices(folder({ status: 'holding', heldUploads: 101 })), ['upload']);
+});
+
+test('a refused folder key is told in the app’s words', () => {
+  assert.equal(offline.folderError({ code: 'forbidden' }), s.folderForbidden);
+  assert.equal(offline.folderError({ code: 'unreachable' }), s.folderUnreachable);
+  assert.equal(offline.folderError({ code: 'refused' }), s.signedOut);
+  assert.equal(offline.folderError(new Error('x')), s.folderFailed);
+});
+
+test('every native call the page makes exists on Android', () => {
+  const java = read('android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java');
+  const methods = new Set([...java.matchAll(/@PluginMethod\s+public (?:synchronized )?void (\w+)\(PluginCall/g)].map(m => m[1]));
+  const used = new Set();
+  for (const file of ['main.ts', 'offline.ts', 'account.ts', 'save.ts', 'share.ts', 'live.ts']) {
+    for (const m of read(`src/${file}`).matchAll(/FilexNative\.(\w+)\(/g)) used.add(m[1]);
+  }
+  // The browser sign-in hand-off is iOS's (ASWebAuthenticationSession); listeners are Capacitor's own.
+  for (const other of ['openAuth', 'closeAuth', 'addListener', 'removeAllListeners']) used.delete(other);
+  for (const name of ['keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission']) {
+    assert.ok(used.has(name), `the page calls ${name}`);
+  }
+  for (const name of used) assert.ok(methods.has(name), `FilexNativePlugin.java has @PluginMethod ${name}`);
+});
+
+test('sign-out lets the folder keys go before the account key, and the lock hides the folders', () => {
+  const main = read('src/main.ts');
+  const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
+  assert.ok(signOut.indexOf('forgetFolders') > 0 && signOut.indexOf('forgetFolders') < signOut.indexOf('revokeToken('));
+  const lock = main.slice(main.indexOf('function lock(account: Account)'), main.indexOf('async function unlock()'));
+  assert.match(lock, /FilexNative\.lockAccount\(/);
+  // The native relock waits as long as the page's.
+  assert.match(main, /RELOCK_AFTER_MS = 5 \* 60 \* 1000/);
+  assert.match(read('android/app/src/main/java/sh/brf/filex/sync/LockState.kt'), /RELOCK_AFTER_MS = 5L \* 60L \* 1000L/);
+});
+
+test('the Files app provider is bound only by the system, and no foreground service is declared', () => {
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  const provider = manifest.slice(manifest.indexOf('.sync.FolderDocumentsProvider'), manifest.indexOf('</provider>', manifest.indexOf('.sync.FolderDocumentsProvider')));
+  assert.match(provider, /android:permission="android.permission.MANAGE_DOCUMENTS"/);
+  assert.match(provider, /android.content.action.DOCUMENTS_PROVIDER/);
+  assert.match(manifest, /POST_NOTIFICATIONS/);
+  assert.match(manifest, /FOREGROUND_SERVICE" tools:node="remove"/);
+  assert.doesNotMatch(manifest, /FOREGROUND_SERVICE_DATA_SYNC|foregroundServiceType/);
+});

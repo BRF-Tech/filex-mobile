@@ -1,20 +1,73 @@
 import { Capacitor } from '@capacitor/core';
 import { keyOf, type Account } from './account';
 import { icon, iconButton, type IconName } from './icons';
-import { FilexNative, hasNative } from './native';
+import { FilexNative, hasNative, type FolderPin } from './native';
 import { s } from './strings';
 
 export const supportsPins = () => hasNative() && Capacitor.isNativePlatform();
+/** Kept folders have their native half on Android only so far (android/…/sync). */
+export const supportsFolders = () => supportsPins() && Capacitor.getPlatform() === 'android';
 
 interface FileSelection { path: string; basename: string; type: string }
 
 /** Vue wraps the emitted argument list around the selection array. */
-export function singleFile(detail: unknown): FileSelection | null {
+function single(detail: unknown): FileSelection | null {
   const items = Array.isArray(detail) ? detail[0] : null;
   if (!Array.isArray(items) || items.length !== 1) return null;
   const item = items[0];
-  return item?.type === 'file' && typeof item.path === 'string' && item.path &&
-    typeof item.basename === 'string' && item.basename ? item : null;
+  return typeof item?.path === 'string' && item.path && typeof item.basename === 'string' && item.basename ? item : null;
+}
+
+export function singleFile(detail: unknown): FileSelection | null {
+  const item = single(detail);
+  return item?.type === 'file' ? item : null;
+}
+
+/** One folder selected (the explorer's `dir`). */
+export function singleFolder(detail: unknown): FileSelection | null {
+  const item = single(detail);
+  return item?.type === 'dir' ? item : null;
+}
+
+/** When a folder last synced, as the person reads it: the time today, else the date. */
+export function syncedWhen(at: number, now: number, locale?: string): string {
+  const then = new Date(at);
+  const sameDay = new Date(now).toDateString() === then.toDateString();
+  return sameDay
+    ? then.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })
+    : then.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+}
+
+/** The line under a kept folder's name: what it waits for, or how it went. */
+export function folderLine(folder: FolderPin, now: number, locale?: string): string {
+  if (folder.heldDeletes > 0) return s.folderHeldDeletes(folder.heldDeletes);
+  if (!folder.hasKey || folder.status === 'auth_required') return s.folderKeyGone;
+  switch (folder.status) {
+    case 'holding': return s.folderHeldUploads(folder.heldUploads);
+    case 'syncing': return s.folderSyncing;
+    case 'queued': return folder.lastSync ? s.folderQueued : s.folderNever;
+    case 'error': return s.folderError;
+    case 'remote_missing': return s.folderGone;
+    case 'local_missing': return s.folderLocalGone;
+    default: return folder.lastSync ? s.folderSynced(syncedWhen(folder.lastSync, now, locale)) : s.folderNever;
+  }
+}
+
+/** What the person can do about a kept folder now, besides Sync now and Remove. */
+export function folderChoices(folder: FolderPin): ('delete' | 'restore' | 'upload' | 'resume')[] {
+  if (folder.heldDeletes > 0) return ['delete', 'restore'];
+  if (!folder.hasKey || folder.status === 'auth_required') return ['resume'];
+  if (folder.status === 'holding' && folder.heldUploads > 0) return ['upload'];
+  return [];
+}
+
+/** A folder call's refusal in the app's words. */
+export function folderError(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === 'forbidden') return s.folderForbidden;
+  if (code === 'unreachable') return s.folderUnreachable;
+  if (code === 'refused') return s.signedOut;
+  return s.folderFailed;
 }
 
 /**
@@ -26,6 +79,8 @@ export interface OfflineUi {
   actions: HTMLElement;
   showSheet: () => void;
   notify: (text: string, linger?: boolean) => void;
+  /** A question with two answers (src/main.ts ask). */
+  ask: (text: string, yes: string, tone?: 'primary' | 'danger') => Promise<boolean>;
 }
 
 export interface OfflineTools {
@@ -36,17 +91,26 @@ export interface OfflineTools {
 }
 
 /** Runs the button's work once at a time; a failure is said in the status line. */
-function wireButton(button: HTMLButtonElement, work: () => Promise<void>, ui: OfflineUi): HTMLButtonElement {
+function wireButton(button: HTMLButtonElement, work: () => Promise<void>, ui: OfflineUi, words: (err: unknown) => string = () => s.fileFailed): HTMLButtonElement {
   button.onclick = async () => {
     button.disabled = true;
     try {
       await work();
-    } catch {
-      if (button.isConnected) ui.notify(s.fileFailed, true);
+    } catch (err) {
+      if (button.isConnected) ui.notify(words(err), true);
     } finally {
       button.disabled = false;
     }
   };
+  return button;
+}
+
+/** A small text button under a kept folder (Delete on server, Bring back, ...). */
+function choiceButton(label: string, tone?: 'primary' | 'secondary'): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  if (tone) button.className = tone;
+  button.textContent = label;
   return button;
 }
 
@@ -112,11 +176,78 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
       ui.notify('');
     }
   };
-  const refresh = async () => {
-    const { files } = await FilexNative.listPins({ account: id });
+  const folderRow = (folder: FolderPin): HTMLElement => {
+    const row = document.createElement('div');
+    row.className = 'pin folder';
+    const main = document.createElement('div');
+    main.className = 'pin-row';
+    const name = document.createElement('button');
+    name.type = 'button';
+    name.className = 'pin-open';
+    const lines = document.createElement('span');
+    lines.className = 'lines';
+    const title = document.createElement('span');
+    title.className = 'pin-name';
+    title.textContent = folder.name;
+    const where = document.createElement('span');
+    where.className = 'pin-where';
+    where.textContent = folderLine(folder, Date.now(), navigator.language);
+    lines.append(title, where);
+    name.append(icon('folder'), lines);
+    name.title = s.folderSyncNow;
+    const sync = iconButton('refresh', `${s.folderSyncNow}: ${folder.name}`);
+    const remove = iconButton('remove', `${s.folderRemove}: ${folder.name}`);
+    const syncNow = async () => {
+      await FilexNative.syncFolders({ account: id, pinId: folder.pinId });
+      await refresh();
+    };
+    main.append(
+      wireButton(name, syncNow, ui),
+      wireButton(sync, syncNow, ui),
+      wireButton(remove, async () => {
+        if (!(await ui.ask(s.folderRemoveConfirm(folder.name), s.folderRemove, 'danger'))) return;
+        const base = { account: id, serverUrl: account.serverUrl, token, pinId: folder.pinId };
+        let result = await FilexNative.releaseFolder(base);
+        if (!result.removed) {
+          const pending = (result.uploads ?? 0) + (result.deletes ?? 0);
+          if (!(await ui.ask(s.folderPending(pending), s.removeAnyway, 'danger'))) return;
+          result = await FilexNative.releaseFolder({ ...base, discard: true });
+        }
+        if (result.removed && result.revoked && result.revoked !== 'revoked') ui.notify(s.folderKeyLeft, true);
+        await refresh();
+      }, ui),
+    );
+    row.append(main);
+    const choices = folderChoices(folder);
+    if (choices.length) {
+      const decide = document.createElement('div');
+      decide.className = 'pin-choices';
+      for (const choice of choices) {
+        const label = { delete: s.folderDeleteThere, restore: s.folderBringBack, upload: s.folderUpload, resume: s.folderResume }[choice];
+        decide.append(wireButton(choiceButton(label, choice === 'delete' ? undefined : 'secondary'), async () => {
+          if (choice === 'resume') {
+            await FilexNative.resumeFolder({ account: id, serverUrl: account.serverUrl, token, pinId: folder.pinId });
+          } else {
+            await FilexNative.settleFolder({ account: id, pinId: folder.pinId, action: choice });
+          }
+          await refresh();
+        }, ui, folderError));
+      }
+      row.append(decide);
+    }
+    return row;
+  };
+  const refresh = async (): Promise<void> => {
+    const [{ files }, { folders }] = await Promise.all([
+      FilexNative.listPins({ account: id }),
+      supportsFolders()
+        ? FilexNative.folderPins({ account: id }).catch(() => ({ folders: [] as FolderPin[] }))
+        : { folders: [] as FolderPin[] },
+    ]);
     if (!live()) return;
     ui.list.replaceChildren();
-    if (!files.length) ui.list.append(emptyPins());
+    if (!files.length && !folders.length) ui.list.append(emptyPins());
+    for (const folder of folders) ui.list.append(folderRow(folder));
     for (const file of files) {
       const row = document.createElement('div');
       row.className = 'pin';
@@ -158,7 +289,21 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
   if (!supportsPins()) return tools;
   explorer?.addEventListener('selection-change', (event) => {
     ui.actions.replaceChildren();
-    const file = singleFile((event as CustomEvent).detail);
+    const detail = (event as CustomEvent).detail;
+    const folder = supportsFolders() ? singleFolder(detail) : null;
+    if (folder) {
+      ui.actions.hidden = false;
+      ui.actions.append(wireButton(barButton('pin', s.keepFolder), async () => {
+        // Android 13 and later ask once, here: the sync's progress and problems are notifications.
+        await FilexNative.notificationPermission().catch(() => undefined);
+        const kept = await FilexNative.keepFolder({ account: id, serverUrl: account.serverUrl, token, path: folder.path });
+        if (!live()) return;
+        const parent = kept.parent ? kept.parent.replace(/^.*?:\/\//, '').split('/').filter(Boolean).pop() || kept.parent : '';
+        ui.notify(kept.outcome === 'covered' ? s.folderCovered(parent) : kept.outcome === 'already' ? s.folderAlready(folder.basename) : s.folderKept(folder.basename), true);
+      }, ui, folderError));
+      return;
+    }
+    const file = singleFile(detail);
     ui.actions.hidden = !file;
     if (!file) return;
     const { path, basename: name } = file;

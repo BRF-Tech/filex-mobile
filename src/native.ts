@@ -7,7 +7,8 @@
  *    iOS needs a Share Extension target, see docs/PLAN.md);
  *  - the account's token, kept in the Android Keystore / iOS Keychain and
  *    never in the WebView's storage;
- *  - files on the phone: the save dialog, open in another app, share, save offline.
+ *  - files on the phone: the save dialog, open in another app, share, save offline;
+ *  - folders kept on the phone, synced in the background and shown in the Files app.
  *
  * Everything else - browsing, previews, upload, sharing links - is the shared
  * `<filex-explorer>`.
@@ -22,6 +23,29 @@ export interface SharedFile {
   name: string;
   mime: string;
   size: number;
+}
+
+/**
+ * A server folder kept on this phone (android/…/sync/FolderSync.kt): synced
+ * both ways in the background with a key of its own, shown in the Files app.
+ */
+export interface FolderPin {
+  pinId: number;
+  /** The server path, `Files://Docs`. */
+  path: string;
+  name: string;
+  status: 'idle' | 'queued' | 'syncing' | 'error' | 'remote_missing' | 'local_missing' | 'holding' | 'auth_required';
+  detail?: string;
+  /** When a pass last finished (ms since the epoch). */
+  lastSync?: number;
+  /** Bytes of the copy on this phone. */
+  bytes: number;
+  /** Files only on this phone that wait before a first upload. */
+  heldUploads: number;
+  /** Files deleted on this phone that wait before they are deleted on the server. */
+  heldDeletes: number;
+  /** False when the folder has no key of its own here any more. */
+  hasKey: boolean;
 }
 
 export interface FilexNativePlugin {
@@ -73,6 +97,32 @@ export interface FilexNativePlugin {
   shareFile(options: { fileId: string }): Promise<{ shown: boolean }>;
   /** The explorer's Download of a server file: the save dialog, then the file fetched with the key into it. */
   saveFromServer(options: { account: string; serverUrl: string; token: string; path: string; name: string }): Promise<{ saved: boolean; bytes?: number }>;
+  /**
+   * Keeps a server folder on this phone. The account must be the one open
+   * now; `token` is its key, used once to ask the server for the folder's
+   * own key. Rejects with code `forbidden` (the server would not give one),
+   * `refused` (it no longer accepts the account's key) or `unreachable`.
+   */
+  keepFolder(options: { account: string; serverUrl: string; token: string; path: string }): Promise<{ outcome: 'kept' | 'already' | 'covered'; pinId?: number; parent?: string }>;
+  folderPins(options: { account: string }): Promise<{ folders: FolderPin[] }>;
+  /** A pass now, for one folder or all of the account's. */
+  syncFolders(options: { account: string; pinId?: number }): Promise<void>;
+  /**
+   * Stops keeping a folder: its copy here is deleted and its key revoked
+   * where the server can. Without `discard`, changes not on the server yet
+   * stop it (`removed: false` with their counts).
+   */
+  releaseFolder(options: { account: string; serverUrl: string; token: string; pinId: number; discard?: boolean }): Promise<{ removed: boolean; uploads?: number; deletes?: number; revoked?: 'revoked' | 'unsupported' | 'failed' }>;
+  /** A new key for a folder whose key the server no longer accepts. */
+  resumeFolder(options: { account: string; serverUrl: string; token: string; pinId: number }): Promise<void>;
+  /** The answer to a held pass: upload the files only here, delete on the server what was deleted here, or bring it back. */
+  settleFolder(options: { account: string; pinId: number; action: 'upload' | 'delete' | 'restore' }): Promise<void>;
+  /** Signing out: every folder key revoked where the server can (`left` could not be), the copies deleted. */
+  forgetFolders(options: { account: string; token?: string }): Promise<{ revoked: number; left: number }>;
+  /** The page locked the account: its kept folders leave the Files app until it is unlocked. */
+  lockAccount(options: { account: string }): Promise<void>;
+  /** Android 13 and later ask the person once; `granted` says whether notifications will show. */
+  notificationPermission(): Promise<{ granted: boolean }>;
   /** The system save dialog (src/save.ts); no `targetId` when the person cancelled. */
   pickSaveTarget(options: { name: string }): Promise<{ targetId?: string }>;
   targetWrite(options: { targetId: string; data: string }): Promise<void>;

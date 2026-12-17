@@ -774,6 +774,28 @@ body:has(#workspace:not([hidden])) {
   color: var(--fe-text-muted);
   overflow-wrap: anywhere;
 }
+/* A kept folder: its row, then what it waits for the person to decide. */
+.pin.folder {
+  display: block;
+  padding: 0;
+}
+.pin-row {
+  display: flex;
+  align-items: center;
+  gap: var(--fe-gap-xs);
+  padding: 0 4px 0 8px;
+}
+.pin-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--fe-gap-xs);
+  padding: 0 12px 12px 48px;
+}
+#offline-sheet .pin-choices button {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: var(--fe-text-sm);
+}
 
 /* A line about a file being fetched or saved. */
 #transfer {
