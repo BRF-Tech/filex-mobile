@@ -1,0 +1,13 @@
+# gitleaks: its default rules, and two made-up tokens it would flag.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "android/core's redaction tests: made-up tokens the tests check never reach a report"
+condition = "AND"
+paths = [
+  '''^android/core/data/src/test/java/io/github/mgarmash/filex/data/diagnostics/RedactorTest\.kt$''',
+  '''^android/core/data/src/test/java/io/github/mgarmash/filex/data/repo/DiagnosticsRepositoryTest\.kt$''',
+]
+regexTarget = "line"
+regexes = ['''^\s*val (hexToken|secretToken) = "''']
