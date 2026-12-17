@@ -46,6 +46,9 @@ offer it. Uninstalling the app deletes everything it kept.
 - **Notifications**, asked the first time you keep a folder: a long sync's
   progress and what a folder needs from you. Both kinds can be turned off on
   their own in the phone's settings.
+- For kept folders' background sync, three that Android grants at install
+  without asking: whether there is a network, keeping the phone awake while a
+  sync runs, and scheduling the sync again after a restart.
 
 The app asks for nothing else: no contacts, no location, no camera or
 microphone.
