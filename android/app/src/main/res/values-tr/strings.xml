@@ -10,4 +10,27 @@
     <string name="live_insecure">Bağlantı şifresiz</string>
     <string name="live_stay">Vazgeç</string>
     <string name="live_confirm_refresh">Sayfa yenilensin mi? Aktarımlar durabilir.</string>
+    <!-- Klasör eşitleme bildirimleri (sync/SyncNotifier). -->
+    <string name="sync_channel_progress">Klasör eşitleme</string>
+    <string name="sync_channel_problems">Klasör eşitleme sorunları</string>
+    <string name="sync_progress_title">%1$s eşitleniyor</string>
+    <string name="sync_progress_text">%1$d / %2$d · %3$s / %4$s</string>
+    <string name="sync_conflict_title">%1$s içinde çakışma</string>
+    <string name="sync_conflict_text">Bir dosya hem burada hem sunucuda değişti. İki sürüm de saklandı: görmek için filex\'i aç.</string>
+    <string name="sync_failed_title">%1$s eşitlenemedi</string>
+    <string name="sync_failed_text">filex daha sonra yeniden dener. Klasörün durumunu görmek için filex\'i aç.</string>
+    <string name="sync_key_title">%1$s eşitlemesi durdu</string>
+    <string name="sync_key_text">Sunucu bu klasörün anahtarını artık kabul etmiyor. Sürdürmek için filex\'i aç.</string>
+    <string name="sync_deletes_title">%1$s: silmeler bekliyor</string>
+    <plurals name="sync_deletes_text">
+        <item quantity="one">Bu telefonda %1$d dosya silindi. Sunucuda da silmek ya da geri getirmek için filex\'i aç.</item>
+        <item quantity="other">Bu telefonda %1$d dosya silindi. Sunucuda da silmek ya da geri getirmek için filex\'i aç.</item>
+    </plurals>
+    <string name="sync_uploads_title">%1$s: yeni dosyalar bekliyor</string>
+    <plurals name="sync_uploads_text">
+        <item quantity="one">%1$d dosya yalnız bu telefonda. Yüklemek için filex\'i aç.</item>
+        <item quantity="other">%1$d dosya yalnız bu telefonda. Yüklemek için filex\'i aç.</item>
+    </plurals>
+    <string name="sync_public_progress">Bir klasör eşitleniyor</string>
+    <string name="sync_public_problem">Telefonda tutulan bir klasör seni bekliyor</string>
 </resources>

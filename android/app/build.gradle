@@ -90,9 +90,25 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.webkit:webkit:${rootProject.ext.androidxWebkitVersion}"
     implementation project(':capacitor-android')
+    // Folder sync (sh.brf.filex.sync): the engine and its storage in android/core.
+    implementation project(':core:model')
+    implementation project(':core:api')
+    implementation project(':core:sync')
+    implementation project(':core:data')
+    implementation libs.work.runtime.ktx
+    implementation libs.okhttp
+    implementation libs.kotlinx.coroutines.core
+    implementation libs.kotlinx.serialization.json
     testImplementation "junit:junit:$junitVersion"
+    testImplementation libs.mockwebserver
+    testImplementation libs.kotlinx.coroutines.test
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+// The folder sync is Kotlin (AGP's built-in Kotlin), on the JDK the Java code builds with.
+kotlin {
+    jvmToolchain(21)
 }
 
 apply from: 'capacitor.build.gradle'

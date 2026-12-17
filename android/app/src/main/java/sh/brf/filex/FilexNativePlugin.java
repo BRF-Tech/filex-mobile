@@ -1,6 +1,8 @@
 package sh.brf.filex;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -31,12 +33,15 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.WebViewListener;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -62,6 +67,10 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+import sh.brf.filex.sync.FolderSync;
+import sh.brf.filex.sync.FolderSyncException;
+import sh.brf.filex.sync.LockState;
+
 /**
  * The app's native half: what the WebView cannot do.
  *
@@ -73,8 +82,13 @@ import javax.crypto.spec.GCMParameterSpec;
  *    Android Keystore (non-exportable), the ciphertext in private
  *    SharedPreferences. No keystore, no stored token (the page keeps it in
  *    memory and says so), as the desktop app refuses to write one in clear.
+ * 3. Folders kept on the phone (sync/FolderSync): synced both ways in the
+ *    background with a key of their own, shown in the Files app.
  */
-@CapacitorPlugin(name = "FilexNative")
+@CapacitorPlugin(
+    name = "FilexNative",
+    permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) }
+)
 public class FilexNativePlugin extends Plugin {
 
     private static final String SHARE_DIR = "share";
@@ -377,12 +391,27 @@ public class FilexNativePlugin extends Plugin {
     /** The name the server shows for this phone's key: "filex Android - Google Pixel 8". */
     @PluginMethod
     public void deviceLabel(PluginCall call) {
-        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
-        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
-        String device = model.toLowerCase(Locale.ROOT).startsWith(maker.toLowerCase(Locale.ROOT)) ? model : (maker + " " + model).trim();
+        String device = deviceName();
         JSObject result = new JSObject();
         result.put("label", device.isEmpty() ? "filex Android" : "filex Android - " + device);
         call.resolve(result);
+    }
+
+    /** "Google Pixel 8"; empty when the phone does not say. */
+    private static String deviceName() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String model = Build.MODEL == null ? "" : Build.MODEL.trim();
+        return model.toLowerCase(Locale.ROOT).startsWith(maker.toLowerCase(Locale.ROOT)) ? model : (maker + " " + model).trim();
+    }
+
+    /** Whether an account's stored key is sealed with the fingerprint key (the app's lock), for FolderSync. */
+    public static boolean sealedWithLock(Context context, String account) {
+        try {
+            String value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(prefKey(account), null);
+            return value != null && value.startsWith("bio:");
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     private static String prefKey(String account) throws Exception {
@@ -465,6 +494,7 @@ public class FilexNativePlugin extends Plugin {
         if (account == null || token == null || base == null) { call.reject("missing account"); return; }
         long op = invalidate();
         offline.activate(null);
+        folders().getLock().opened(null);
         try {
             OfflineFiles.endpoint(base, "");
             Cipher c;
@@ -490,6 +520,8 @@ public class FilexNativePlugin extends Plugin {
                 if (!prefs().edit().putString(id, value).putString(id + ".url", base).commit()) throw new IllegalStateException();
                 server = base;
                 offline.activate(account);
+                folders().getLock().opened(account);
+                folders().rootsChanged();
                 call.resolve();
             };
             if (biometric) verify(call, c, op, store);
@@ -503,6 +535,7 @@ public class FilexNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         long op = invalidate();
         offline.activate(null);
+        folders().getLock().opened(null);
         try {
             String id = prefKey(account);
             String value = prefs().getString(id, null);
@@ -534,6 +567,8 @@ public class FilexNativePlugin extends Plugin {
                 ret.put("token", new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
                 server = base;
                 offline.activate(account);
+                folders().getLock().opened(account);
+                folders().rootsChanged();
                 call.resolve(ret);
             };
             if (biometric) verify(call, c, op, read);
@@ -549,6 +584,8 @@ public class FilexNativePlugin extends Plugin {
             String id = prefKey(account);
             boolean deleted = prefs().edit().remove(id).remove(id + ".url").commit();
             offline.forget(account);
+            folders().getLock().closed(account);
+            folders().rootsChanged();
             if (!deleted) throw new IllegalStateException();
             call.resolve();
         } catch (Exception e) { call.reject("delete failed"); }
@@ -794,6 +831,151 @@ public class FilexNativePlugin extends Plugin {
         });
     }
 
+    // --- Folders kept on the phone (sync/FolderSync) ------------------------
+
+    private final ExecutorService folderWork = Executors.newSingleThreadExecutor();
+
+    private FolderSync folders() { return FolderSync.get(getContext()); }
+
+    private interface FolderStep { JSObject run() throws Exception; }
+
+    /** Runs a folder call off the main thread; a FolderSyncException's code reaches the page. */
+    private void folderCall(PluginCall call, String failure, FolderStep step) {
+        folderWork.execute(() -> {
+            try {
+                JSObject result = step.run();
+                if (result == null) call.resolve(); else call.resolve(result);
+            } catch (FolderSyncException e) {
+                call.reject(e.getMessage(), e.getCode());
+            } catch (Exception e) {
+                call.reject(failure);
+            }
+        });
+    }
+
+    /** The account the page names must be the one open now, on its own server; null when it is not. */
+    private String openAccount(PluginCall call) {
+        String account = call.getString("account");
+        String base = call.getString("serverUrl");
+        if (account == null || base == null || !base.equals(server)) return null;
+        try { offline.session(account); } catch (Exception e) { return null; }
+        return account;
+    }
+
+    /** Keeps a server folder on the phone: a key of its own, then a first sync. */
+    @PluginMethod
+    public void keepFolder(PluginCall call) {
+        String account = openAccount(call);
+        String token = call.getString("token");
+        String path = call.getString("path");
+        if (account == null || token == null || path == null) { call.reject("locked", "locked"); return; }
+        String base = server;
+        folderCall(call, "keep failed", () -> folders().keep(account, base, token, path, deviceName().isEmpty() ? "Android" : deviceName()));
+    }
+
+    @PluginMethod
+    public void folderPins(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "folders unavailable", () -> folders().list(account));
+    }
+
+    @PluginMethod
+    public void syncFolders(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        Long pinId = call.getLong("pinId");
+        folderCall(call, "sync failed", () -> { folders().syncNow(account, pinId); return null; });
+    }
+
+    /** Lets a folder go; answers `removed: false` with the changes not on the server yet unless `discard`. */
+    @PluginMethod
+    public void releaseFolder(PluginCall call) {
+        String account = openAccount(call);
+        Long pinId = call.getLong("pinId");
+        if (account == null || pinId == null) { call.reject("locked", "locked"); return; }
+        String base = server;
+        String token = call.getString("token");
+        boolean discard = call.getBoolean("discard", false);
+        folderCall(call, "remove failed", () -> folders().release(account, base, token, pinId, discard));
+    }
+
+    /** A new key for a folder whose key the server no longer accepts. */
+    @PluginMethod
+    public void resumeFolder(PluginCall call) {
+        String account = openAccount(call);
+        Long pinId = call.getLong("pinId");
+        String token = call.getString("token");
+        if (account == null || pinId == null || token == null) { call.reject("locked", "locked"); return; }
+        String base = server;
+        folderCall(call, "resume failed", () -> {
+            folders().resume(account, base, token, pinId, deviceName().isEmpty() ? "Android" : deviceName());
+            return null;
+        });
+    }
+
+    /** The person's answer to a held pass: `upload`, `delete` or `restore`. */
+    @PluginMethod
+    public void settleFolder(PluginCall call) {
+        String account = call.getString("account");
+        Long pinId = call.getLong("pinId");
+        String action = call.getString("action");
+        if (account == null || pinId == null || action == null) { call.reject("missing folder"); return; }
+        folderCall(call, "settle failed", () -> { folders().settle(account, pinId, action); return null; });
+    }
+
+    /** Sign-out: every folder key of the account revoked where the server can, its copies deleted. */
+    @PluginMethod
+    public void forgetFolders(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        String token = call.getString("token");
+        folderCall(call, "forget failed", () -> folders().forget(account, token));
+    }
+
+    /** The page locked the account: its folders leave the Files app. */
+    @PluginMethod
+    public void lockAccount(PluginCall call) {
+        folders().getLock().closed(call.getString("account"));
+        folders().rootsChanged();
+        call.resolve();
+    }
+
+    /** Asked when a folder is first kept (Android 13 and later ask the person). */
+    @PluginMethod
+    public void notificationPermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
+            notificationsAnswered(call);
+            return;
+        }
+        requestPermissionForAlias("notifications", call, "notificationsAnswered");
+    }
+
+    @PermissionCallback
+    private void notificationsAnswered(PluginCall call) {
+        NotificationManager manager = getContext().getSystemService(NotificationManager.class);
+        JSObject result = new JSObject();
+        result.put("granted", manager != null && manager.areNotificationsEnabled());
+        call.resolve(result);
+    }
+
+    /** The app's own relock (src/main.ts RELOCK_AFTER_MS) also takes a locked account's folders out of the Files app. */
+    private final Runnable relock = () -> folders().rootsChanged();
+
+    @Override protected void handleOnPause() {
+        folders().getLock().background();
+        main.removeCallbacks(relock);
+        main.postDelayed(relock, LockState.RELOCK_AFTER_MS);
+        super.handleOnPause();
+    }
+
+    @Override protected void handleOnResume() {
+        main.removeCallbacks(relock);
+        folders().getLock().foreground();
+        folders().rootsChanged();
+        super.handleOnResume();
+    }
+
     @PluginMethod
     public void openExplorer(PluginCall call) {
         getActivity().runOnUiThread(() -> {
@@ -867,6 +1049,8 @@ public class FilexNativePlugin extends Plugin {
         }
         targets.clear();
         saves.shutdownNow();
+        folderWork.shutdown();
+        main.removeCallbacks(relock);
         super.handleOnDestroy();
     }
 }

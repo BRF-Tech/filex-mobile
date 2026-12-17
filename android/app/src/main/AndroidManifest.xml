@@ -1,8 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Folder sync: its progress and what needs the person (sync/SyncNotifier). Asked when a folder is first kept. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+      No foreground service (docs/PLAN.md, "Foreground services"): folder sync
+      is plain WorkManager work. WorkManager's own manifest brings the
+      permission and its service for work that asks to run in the foreground;
+      none here does, so both are left out.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
 
     <!--
       No backup and no device-to-device transfer: the stored token is sealed
@@ -58,6 +68,22 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Kept folders in the Files app (sync/FolderDocumentsProvider); only the system's file picker may bind to it. -->
+        <provider
+            android:name=".sync.FolderDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            tools:node="remove" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

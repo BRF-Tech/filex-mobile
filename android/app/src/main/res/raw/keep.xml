@@ -3,7 +3,7 @@
   Resources no code of this app names, which the app still needs; the release
   resource shrinker keeps them and lint does not report them as unused:
   - raw/filex_android_license: the MIT notice of the code OfflineFiles.java
-    ports. The license asks for it in every copy.
+    and sync/ port, and of android/core. The license asks for it in every copy.
   (style/AppTheme.NoActionBar, set by Capacitor's BridgeActivity, is marked
   in values/styles.xml instead: lint still reported it with tools:keep here.)
 -->

@@ -13,4 +13,27 @@
     <string name="live_insecure">Connection not encrypted</string>
     <string name="live_stay">Stay</string>
     <string name="live_confirm_refresh">Reload this page? Active transfers may stop.</string>
+    <!-- Folder sync notifications (sync/SyncNotifier). -->
+    <string name="sync_channel_progress">Folder sync</string>
+    <string name="sync_channel_problems">Folder sync problems</string>
+    <string name="sync_progress_title">Syncing %1$s</string>
+    <string name="sync_progress_text">%1$d of %2$d · %3$s of %4$s</string>
+    <string name="sync_conflict_title">Conflict in %1$s</string>
+    <string name="sync_conflict_text">A file changed both here and on the server. Both versions are kept: open filex to see them.</string>
+    <string name="sync_failed_title">%1$s could not sync</string>
+    <string name="sync_failed_text">filex tries again later. Open filex to see the folder’s state.</string>
+    <string name="sync_key_title">%1$s stopped syncing</string>
+    <string name="sync_key_text">The server no longer accepts this folder’s key. Open filex to resume it.</string>
+    <string name="sync_deletes_title">%1$s: deletions are waiting</string>
+    <plurals name="sync_deletes_text">
+        <item quantity="one">%1$d file was removed on this phone. Open filex to delete it on the server too, or to bring it back.</item>
+        <item quantity="other">%1$d files were removed on this phone. Open filex to delete them on the server too, or to bring them back.</item>
+    </plurals>
+    <string name="sync_uploads_title">%1$s: new files are waiting</string>
+    <plurals name="sync_uploads_text">
+        <item quantity="one">%1$d file is only on this phone. Open filex to upload it.</item>
+        <item quantity="other">%1$d files are only on this phone. Open filex to upload them.</item>
+    </plurals>
+    <string name="sync_public_progress">Syncing a folder</string>
+    <string name="sync_public_problem">A kept folder needs you</string>
 </resources>

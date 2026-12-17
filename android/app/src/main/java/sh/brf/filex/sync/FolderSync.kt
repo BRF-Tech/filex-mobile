@@ -1,0 +1,321 @@
+package sh.brf.filex.sync
+
+import android.content.Context
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import io.github.mgarmash.filex.api.FilexClient
+import io.github.mgarmash.filex.data.db.AccountRow
+import io.github.mgarmash.filex.data.db.FilexDatabase
+import io.github.mgarmash.filex.data.db.PinKind
+import io.github.mgarmash.filex.data.db.PinRow
+import io.github.mgarmash.filex.data.repo.PinRepository
+import io.github.mgarmash.filex.data.repo.PinResult
+import io.github.mgarmash.filex.data.repo.UnpinResult
+import io.github.mgarmash.filex.data.syncstore.SyncRunner
+import io.github.mgarmash.filex.model.AccountId
+import io.github.mgarmash.filex.model.EntryType
+import io.github.mgarmash.filex.model.RemoteEntry
+import io.github.mgarmash.filex.model.RemotePath
+import io.github.mgarmash.filex.sync.RunMode
+import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import sh.brf.filex.BuildConfig
+
+/**
+ * Folders kept on this phone, synced both ways in the background (the engine
+ * in android/core), and shown in the Files app.
+ *
+ * The page names an account by its key in src/account.ts (`server|email`);
+ * the engine by a UUID with a row in its own database. This maps the one to
+ * the other, holds each folder's own server key (SyncKeys) and answers the
+ * plugin (FilexNativePlugin: keepFolder, folderPins, ...). Every call here
+ * blocks; the plugin calls from its own thread.
+ */
+class FolderSync private constructor(context: Context) {
+    val context: Context = context.applicationContext
+
+    /** The engine's mirrors live under `files/sync/pins`, apart from the single offline files (`files/pins`). */
+    val syncDir = File(this.context.filesDir, "sync")
+    val database: FilexDatabase by lazy { FilexDatabase.get(this.context) }
+    val pins: PinRepository by lazy { PinRepository(syncDir, database) }
+    val keys = SyncKeys(PrefsStore(this.context, KEYS), KeystoreSealer())
+    val notifier = SyncNotifier(this.context).also { it.channels() }
+    val lock = LockState(clock = { SystemClock.elapsedRealtime() })
+    val userAgent = "filex-android/${BuildConfig.VERSION_NAME}"
+    val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(120, TimeUnit.SECONDS)
+            .build()
+    }
+    private val credentials by lazy { FolderCredentials(http, userAgent) }
+    private val registry = PrefsStore(this.context, REGISTRY)
+
+    // --- accounts -------------------------------------------------------
+
+    fun accountId(account: String): AccountId? =
+        registry.get("id." + digest(account))?.let { runCatching { AccountId(it) }.getOrNull() }
+
+    fun accountKey(id: AccountId): String? = registry.get("a.${id.value}")
+
+    fun server(id: AccountId): String? = registry.get("s.${id.value}")
+
+    /** The page's account in the engine's database, made on first use from `/api/auth/me`. */
+    private suspend fun ensureAccount(account: String, server: String, token: String): AccountId {
+        val known = accountId(account)
+        if (known != null && database.accountDao().get(known) != null) return known
+        val me = try {
+            FilexClient(
+                FilexClient.Config(
+                    baseUrl = server,
+                    tokenProvider = { token },
+                    userAgent = userAgent,
+                    okHttp = http,
+                ),
+            ).me()
+        } catch (error: Exception) {
+            throw FolderSyncException("unreachable", error.message ?: "server unreachable")
+        }
+        val dao = database.accountDao()
+        val id = known ?: dao.getByServerAndUser(server, me.userId)?.id
+            ?: AccountId(UUID.nameUUIDFromBytes(account.toByteArray(Charsets.UTF_8)).toString().lowercase(Locale.ROOT))
+        val now = System.currentTimeMillis()
+        dao.upsert(
+            AccountRow(
+                id = id,
+                serverUrl = server,
+                userId = me.userId,
+                email = me.email,
+                username = me.username,
+                locale = me.locale,
+                displayName = null,
+                serverInfoJson = null,
+                serverInfoFetchedAt = null,
+                createdAt = now,
+                lastUsedAt = now,
+            ),
+        )
+        registry.put(mapOf("id." + digest(account) to id.value, "a.${id.value}" to account, "s.${id.value}" to server))
+        return id
+    }
+
+    /** Whether the account is behind the app's lock: its key is sealed with the fingerprint key. */
+    fun isLocked(id: AccountId): Boolean = accountKey(id)?.let { sh.brf.filex.FilexNativePlugin.sealedWithLock(context, it) } ?: false
+
+    /** Whether the Files app may show the account now (LockState). */
+    fun shows(id: AccountId): Boolean {
+        val key = accountKey(id) ?: return false
+        return lock.shows(key, isLocked(id))
+    }
+
+    // --- the page's calls ------------------------------------------------
+
+    fun keep(account: String, server: String, token: String, path: String, device: String): JSObject = runBlocking {
+        val folder = runCatching { RemotePath.parse(path) }.getOrNull()
+            ?: throw FolderSyncException("failed", "not a folder path")
+        val id = ensureAccount(account, server, token)
+        val entry = RemoteEntry(folder, EntryType.DIR, size = 0, lastModified = 0, nodeId = 0, mimeType = null, thumbUrl = null)
+        val result = JSObject()
+        when (val pinned = pins.pin(id, entry)) {
+            is PinResult.AlreadyPinned -> {
+                if (keys.read(id.value, pinned.pinId, server) == null) mintFor(id, pinned.pinId, server, token, folder, device)
+                result.put("outcome", "already").put("pinId", pinned.pinId)
+            }
+            is PinResult.CoveredByParent -> result.put("outcome", "covered").put("parent", pinned.parentPath)
+            is PinResult.Error -> throw FolderSyncException("failed", pinned.message)
+            is PinResult.Pinned -> {
+                try {
+                    mintFor(id, pinned.pinId, server, token, folder, device)
+                } catch (error: Exception) {
+                    pins.unpin(id, pinned.pinId, discardLocalChanges = true)
+                    throw error
+                }
+                // Folders inside this one are synced with it from now on: their keys go.
+                for (inner in pinned.absorbedPinIds) letGoKey(id, inner, server, token)
+                result.put("outcome", "kept").put("pinId", pinned.pinId)
+                FolderSchedule.enqueue(context, id, pinned.pinId, RunMode.MANUAL)
+                FolderSchedule.ensurePeriodic(context, wanted = true)
+                rootsChanged()
+            }
+        }
+        result
+    }
+
+    private fun mintFor(id: AccountId, pinId: Long, server: String, token: String, folder: RemotePath, device: String) {
+        val minted = credentials.mint(server, token, folder, FolderCredentials.label(device, folder))
+        keys.put(id.value, pinId, server, minted.token, minted.id)
+    }
+
+    /** Revokes a folder's key where it can and forgets it here, with the folder's work and notifications. */
+    private fun letGoKey(id: AccountId, pinId: Long, server: String?, accountToken: String?): Revocation {
+        FolderSchedule.cancel(context, id, pinId)
+        val key = server?.let { keys.read(id.value, pinId, it) }
+        val outcome = if (key == null || server == null) Revocation.REVOKED
+        else credentials.revoke(server, key.token, key.serverId, accountToken)
+        keys.remove(id.value, pinId)
+        registry.put(mapOf(holdName(pinId) to null, approvedName(pinId) to null))
+        notifier.clearAll(pinId)
+        return outcome
+    }
+
+    fun list(account: String): JSObject = runBlocking {
+        val folders = JSArray()
+        val id = accountId(account)
+        if (id != null) {
+            val server = server(id)
+            for (pin in folderPins(id)) {
+                val row = JSObject()
+                    .put("pinId", pin.id)
+                    .put("path", pin.remotePath)
+                    .put("name", RemotePath.parse(pin.remotePath).let { it.name.ifEmpty { it.storage } })
+                    .put("status", pin.status.name.lowercase(Locale.ROOT))
+                    .put("bytes", pin.localBytes)
+                    .put("heldUploads", if (pin.holding) pin.heldCount else 0)
+                    .put("heldDeletes", registry.get(holdName(pin.id))?.toIntOrNull() ?: 0)
+                    .put("hasKey", server != null && keys.read(id.value, pin.id, server) != null)
+                pin.statusDetail?.let { row.put("detail", it) }
+                pin.lastSuccessAt?.let { row.put("lastSync", it) }
+                folders.put(row)
+            }
+        }
+        JSObject().put("folders", folders)
+    }
+
+    fun syncNow(account: String, pinId: Long?) = runBlocking {
+        val id = accountId(account) ?: return@runBlocking
+        for (pin in folderPins(id)) {
+            if (pinId != null && pin.id != pinId) continue
+            pins.markQueued(id, pin.id)
+            FolderSchedule.enqueue(context, id, pin.id, RunMode.MANUAL, replaceWhenIdle = true)
+        }
+    }
+
+    /** Lets a folder go; `pending` when changes made here are not on the server yet and [discard] is false. */
+    fun release(account: String, server: String, token: String?, pinId: Long, discard: Boolean): JSObject = runBlocking {
+        val id = accountId(account) ?: return@runBlocking JSObject().put("removed", true).put("revoked", "revoked")
+        FolderSchedule.cancel(context, id, pinId)
+        when (val result = pins.unpin(id, pinId, discard)) {
+            is UnpinResult.NeedsDecision -> {
+                FolderSchedule.enqueue(context, id, pinId, RunMode.SCHEDULED)
+                JSObject().put("removed", false).put("uploads", result.uploads).put("deletes", result.deletes)
+            }
+            is UnpinResult.Error -> throw FolderSyncException("failed", result.message)
+            UnpinResult.Removed, UnpinResult.Missing -> {
+                val outcome = letGoKey(id, pinId, server, token)
+                if (folderPins(id).isEmpty()) FolderSchedule.ensurePeriodic(context, wanted = anyFolders())
+                rootsChanged()
+                JSObject().put("removed", true).put("revoked", outcome.name.lowercase(Locale.ROOT))
+            }
+        }
+    }
+
+    /** A new key for a folder whose key the server no longer accepts. */
+    fun resume(account: String, server: String, token: String, pinId: Long, device: String) = runBlocking {
+        val id = accountId(account) ?: throw FolderSyncException("failed", "unknown account")
+        val pin = folderPins(id).firstOrNull { it.id == pinId } ?: throw FolderSyncException("failed", "unknown folder")
+        keys.read(id.value, pinId, server)?.let { old -> credentials.revoke(server, old.token, old.serverId, token) }
+        mintFor(id, pinId, server, token, RemotePath.parse(pin.remotePath), device)
+        notifier.clear(pinId, SyncNotifier.Problem.KEY)
+        pins.markQueued(id, pinId)
+        FolderSchedule.enqueue(context, id, pinId, RunMode.MANUAL, replaceWhenIdle = true)
+    }
+
+    /**
+     * The person's answer to a held pass: `upload` the files that are only
+     * here (the engine's first-pass hold), `delete` on the server what was
+     * deleted here (DeleteGuard), or `restore` it from the server.
+     */
+    fun settle(account: String, pinId: Long, action: String) = runBlocking {
+        val id = accountId(account) ?: throw FolderSyncException("failed", "unknown account")
+        val pin = folderPins(id).firstOrNull { it.id == pinId } ?: throw FolderSyncException("failed", "unknown folder")
+        when (action) {
+            "upload" -> {
+                pins.clearHold(id, pinId)
+                notifier.clear(pinId, SyncNotifier.Problem.UPLOADS)
+            }
+            "delete" -> registry.put(mapOf(approvedName(pinId) to (registry.get(holdName(pinId)) ?: "0")))
+            "restore" -> {
+                val root = SyncRunner.localRoot(syncDir, id, RemotePath.parse(pin.remotePath), isFile = false)
+                root.mkdirs()
+                val baseline = database.baselineDao().load(id, pinId)
+                val gone = DeleteGuard.missing(baseline, root).map { it.rel }.toSet()
+                // Without their rows the engine sees them as new on the server and downloads them.
+                database.baselineDao().replaceAll(id, pinId, baseline.filter { it.rel !in gone })
+                registry.put(mapOf(holdName(pinId) to null, approvedName(pinId) to null))
+                notifier.clear(pinId, SyncNotifier.Problem.DELETES)
+            }
+            else -> throw FolderSyncException("failed", "unknown action")
+        }
+        pins.markQueued(id, pinId)
+        FolderSchedule.enqueue(context, id, pinId, RunMode.MANUAL, replaceWhenIdle = true)
+    }
+
+    /** Sign-out: every folder key revoked where the server can, the copies and the account's rows gone. */
+    fun forget(account: String, token: String?): JSObject = runBlocking {
+        val id = accountId(account) ?: return@runBlocking JSObject().put("revoked", 0).put("left", 0)
+        val server = server(id)
+        var revoked = 0
+        var left = 0
+        val all = database.pinDao().observeForAccount(id).first().map { it.id }.toSet() + keys.pins(id.value)
+        for (pinId in all) {
+            if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
+        }
+        database.accountDao().delete(id)
+        File(File(syncDir, "pins"), id.value).deleteRecursively()
+        registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null))
+        lock.closed(account)
+        FolderSchedule.ensurePeriodic(context, wanted = anyFolders())
+        rootsChanged()
+        JSObject().put("revoked", revoked).put("left", left)
+    }
+
+    // --- shared with the worker and the provider --------------------------
+
+    suspend fun folderPins(id: AccountId): List<PinRow> =
+        database.pinDao().observeForAccount(id).first().filter { it.offlineEnabled && it.kind == PinKind.DIR }
+
+    suspend fun anyFolders(): Boolean =
+        database.pinDao().observeAll().first().any { it.offlineEnabled && it.kind == PinKind.DIR }
+
+    fun heldDeletes(pinId: Long): Int = registry.get(holdName(pinId))?.toIntOrNull() ?: 0
+    fun approvedDeletes(pinId: Long): Int = registry.get(approvedName(pinId))?.toIntOrNull() ?: 0
+    fun setHeldDeletes(pinId: Long, count: Int?) = registry.put(mapOf(holdName(pinId) to count?.toString()))
+    fun clearDeleteHold(pinId: Long) = registry.put(mapOf(holdName(pinId) to null, approvedName(pinId) to null))
+
+    fun localRoot(pin: PinRow): File = SyncRunner.localRoot(syncDir, pin.accountId, RemotePath.parse(pin.remotePath), pin.kind == PinKind.FILE)
+
+    /** The Files app reads the roots again (an account was locked, unlocked or a folder kept or let go). */
+    fun rootsChanged() {
+        context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(FolderDocumentsProvider.authority(context)), null)
+    }
+
+    private fun holdName(pinId: Long) = "hold.$pinId"
+    private fun approvedName(pinId: Long) = "approved.$pinId"
+
+    companion object {
+        private const val KEYS = "filex.sync.keys"
+        private const val REGISTRY = "filex.sync"
+
+        @Volatile
+        private var instance: FolderSync? = null
+
+        @JvmStatic
+        fun get(context: Context): FolderSync = instance ?: synchronized(this) {
+            instance ?: FolderSync(context).also { instance = it }
+        }
+
+        private fun digest(value: String): String =
+            Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)))
+    }
+}
