@@ -8,10 +8,10 @@ the phone and get what a browser tab cannot do: a lock with fingerprint or
 face, files kept offline, "Share to filex" from any app, and "Open in…" for
 your files.
 
-> **Beta.** This is `0.2.0-beta.1`, the first public build. It works for
-> daily use against a filex server, and it changes between betas. Every beta
-> and every later release is signed with the same key, so updates install over
-> each other without losing your accounts. iOS follows after the Android beta.
+> **Beta.** This is `0.2.0-beta.2`. It works for daily use against a filex
+> server, and it changes between betas. Every beta and every later release is
+> signed with the same key, so updates install over each other without losing
+> your accounts. iOS follows after the Android beta.
 
 <p>
 <img src="docs/screenshots/connect-light.png" alt="Connect screen" width="200">
