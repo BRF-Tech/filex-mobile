@@ -89,7 +89,7 @@ Dates from deps.dev [53].
 | Background upload | `@capgo/capacitor-uploader` | 9.0.0, 2026-12-01; 30★; MPL-2.0 | iOS half is a background URLSession, usable. Android half is `net.gotev:uploadservice` (a service with a notification), which cannot start from the background on Android 12+ [25]: fine for uploads a person starts, not for automatic backup. |
 | Biometrics + keychain | `@capgo/capacitor-native-biometric` | 9.0.0, 2026-12-01; 87★ | Candidate for the lock. The PoC already keeps the token in the Keystore / Keychain itself. |
 | Photo library listing | `@capgo/capacitor-photo-library` | 9.0.0, 2026-12-01; 12★ | Candidate for the backup's listing on both platforms (`@capacitor-community/media` lists on iOS only). |
-| Sign-in browser | `@capacitor/browser` | 9.0.2 | Used in the PoC. On iOS it is SFSafariViewController; ASWebAuthenticationSession (which captures `filex://` itself) is a small local plugin to write. |
+| Sign-in browser | `@capacitor/browser` | 9.0.2 | Used in the PoC. On iOS it is SFSafariViewController; ASWebAuthenticationSession (which captures `filex://` itself) is a small local plugin to write. Later: Android opens the Custom Tab itself too (`FilexNativePlugin.openAuth`), because 9.0.2 starts its own activity before it sets the listener that activity reads and can open nothing. |
 | Push | `@capacitor/push-notifications` | - | iOS APNs token only. Android uses FCM, which we do not ship: wrap `org.unifiedpush.android:connector` 3.3.6 (2026-11-19) ourselves. |
 | File Provider, DocumentsProvider, PhotoKit upload extension | none | - | Written by us. |
 

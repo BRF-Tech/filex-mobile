@@ -238,17 +238,23 @@ export function serverApi(base) {
 export const TEST_BROWSER = 'sh.brf.filex.test';
 const BROWSER_PREFIX = 'FILEX_TEST_BROWSER ';
 
+/** The stand-in browser's page, once the app has opened it. */
+export function testBrowserPage(dev, seconds = 30) {
+  return dev.until('the test browser', (nodes) => nodes.find((n) => n.pkg === TEST_BROWSER && n.text.startsWith(BROWSER_PREFIX)), seconds);
+}
+
 /**
  * Signs in after "Add the account" was tapped, with the stand-in browser in
  * front: it shows the address the app opened, the server's half is done over
  * the API (what a person does in the server's page), and the code goes back to
  * the app the way the page sends it, as a filex://auth link. Returns when the
  * file view is there; `unlock` answers the device's lock when the new key is
- * sealed with it.
+ * sealed with it. `page` is the browser's page when the caller already waited
+ * for it.
  */
-export async function signInWithTestBrowser(dev, { api, email, password, unlock }) {
+export async function signInWithTestBrowser(dev, { api, email, password, unlock, page }) {
   const { sh, tap, until } = dev;
-  const page = await until('the test browser', (nodes) => nodes.find((n) => n.pkg === TEST_BROWSER && n.text.startsWith(BROWSER_PREFIX)), 30);
+  page ??= await testBrowserPage(dev);
   const url = new URL(page.text.slice(BROWSER_PREFIX.length));
   const state = url.searchParams.get('desktop_state');
   const challenge = url.searchParams.get('desktop_challenge');

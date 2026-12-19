@@ -89,6 +89,8 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.webkit:webkit:${rootProject.ext.androidxWebkitVersion}"
+    // The sign-in page's Custom Tab (FilexNativePlugin.openAuth); the same version @capacitor/browser takes.
+    implementation "androidx.browser:browser:${rootProject.ext.androidxBrowserVersion}"
     implementation project(':capacitor-android')
     // Folder sync (sh.brf.filex.sync): the engine and its storage in android/core.
     implementation project(':core:model')

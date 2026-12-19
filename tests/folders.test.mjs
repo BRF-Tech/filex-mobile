@@ -66,9 +66,9 @@ test('every native call the page makes exists on Android', () => {
   for (const file of ['main.ts', 'offline.ts', 'account.ts', 'save.ts', 'share.ts', 'live.ts']) {
     for (const m of read(`src/${file}`).matchAll(/FilexNative\.(\w+)\(/g)) used.add(m[1]);
   }
-  // The browser sign-in hand-off is iOS's (ASWebAuthenticationSession); listeners are Capacitor's own.
-  for (const other of ['openAuth', 'closeAuth', 'addListener', 'removeAllListeners']) used.delete(other);
-  for (const name of ['keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission']) {
+  // Listeners are Capacitor's own.
+  for (const other of ['addListener', 'removeAllListeners']) used.delete(other);
+  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission']) {
     assert.ok(used.has(name), `the page calls ${name}`);
   }
   for (const name of used) assert.ok(methods.has(name), `FilexNativePlugin.java has @PluginMethod ${name}`);

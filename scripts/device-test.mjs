@@ -24,7 +24,7 @@
 //   --pin PIN          the emulator's screen lock, which the app's lock needs
 //                      (default 1111; set at the start, removed at the end)
 //   --only STEPS       comma-separated step and test class names (default: all).
-//                      keep, list and share need upgrade before them.
+//                      signin, keep, list and share need upgrade before them.
 //
 // The steps (README.md, "Checks, device tests and the release gate", lists
 // what each one measures):
@@ -34,6 +34,7 @@
 //                  app's lock; this release installed over it: both accounts
 //                  are still there, the locked one still asks for the PIN, the
 //                  other opens without it
+//   SIGNIN         this release's own sign-in, a third account
 //   KEEP           "Keep on phone" on a folder asks for notifications, and the
 //                  folder is listed in Offline files with its last sync
 //   LIST, SHARE    the file list, and a file shared from another app uploaded
@@ -52,7 +53,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep,
+  APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
 
 const CLASSES = [
@@ -76,7 +77,7 @@ mkdirSync(args.out, { recursive: true });
 
 const ADB = args.adb || process.env.ADB || 'adb';
 const dev = device(args.serial, ADB);
-const { adb, sh, screen, tap, longPress, fill, until, keyboardDown } = dev;
+const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus } = dev;
 const api = serverApi(args['host-server']);
 const address = args.server.replace(/\/$/, '');
 const secs = (t0) => Math.round((Date.now() - t0) / 1000);
@@ -85,6 +86,7 @@ const person = (tag) => ({ email: `dt-${tag}-${fresh()}@example.org`, password: 
 
 let uiSteps = 0;
 let uiFailures = 0;
+let browserRetries = 0;
 const totals = { tests: 0, passed: 0, failures: 0, skipped: 0, broken: 0 };
 
 /** The screen and its UI tree, for a step that failed. */
@@ -190,7 +192,23 @@ async function signIn(who, withLock) {
     tap(box);
   }
   tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
-  await signInWithTestBrowser(dev, { api, email: who.email, password: who.password, unlock: withLock ? enterPin : undefined });
+  let page = null;
+  for (let attempt = 1; !page; attempt++) {
+    page = await testBrowserPage(dev, 15).catch(() => null);
+    if (page) break;
+    // A release before the native hand-off (FilexNativePlugin.openAuth) opened
+    // the page through @capacitor/browser, whose own activity can come up
+    // before its listener is set and then opens nothing. The app keeps the
+    // attempt: started again, it offers "Open the browser again".
+    const stuck = focus().includes('BrowserControllerActivity');
+    if (!stuck || attempt >= 4) throw new Error(`the app opened no browser${stuck ? ` in ${attempt} tries` : ` (${focus() || 'no window'} in front)`}`);
+    browserRetries++;
+    sh('input', 'keyevent', '4');
+    sh('am', 'force-stop', APP);
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    tap(await until('Open the browser again', (nodes) => { const n = byId('open-again')(nodes); return shown(n) && n; }, 30));
+  }
+  await signInWithTestBrowser(dev, { api, page, email: who.email, password: who.password, unlock: withLock ? enterPin : undefined });
   await fileView(who.email);
 }
 
@@ -273,7 +291,19 @@ if (prepared && wants('upgrade')) {
     if (!savedAccount(locked.email)(nodes)) throw new Error('the locked account is not listed on Connect after the update');
     tap(await until(`${plain.email} on Connect`, savedAccount(plain.email), 10));
     await fileView(plain.email, { noPrompt: true });
-    return `from=${before} to=${after}`;
+    return `from=${before} to=${after} browser_retries=${browserRetries}`;
+  });
+
+  await step('SIGNIN', async () => {
+    // This release's own sign-in: a third account, added beside the two.
+    const third = person('third');
+    await api.createUser(await api.login(args['admin-email'], adminPassword), third.email, third.password);
+    const before = browserRetries;
+    await menu('switch-account');
+    tap(await until('the question', askYes, 10));
+    await signIn(third, false);
+    if (browserRetries !== before) throw new Error('this release needed the browser opened again');
+    return `account=${third.email}`;
   });
 
   await step('KEEP', async () => {

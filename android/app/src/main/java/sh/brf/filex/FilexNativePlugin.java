@@ -3,6 +3,7 @@ package sh.brf.filex;
 import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -27,6 +28,7 @@ import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 
 import androidx.activity.result.ActivityResult;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -126,6 +128,41 @@ public class FilexNativePlugin extends Plugin {
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         handleShare(intent);
+    }
+
+    // ---------------------------------------------------------------- sign-in page
+
+    /**
+     * Opens the server's sign-in page in the system browser (a Custom Tab where
+     * the browser has them), started from the app's own activity.
+     * @capacitor/browser 9.0.2 starts an activity of its own first and sets the
+     * listener that activity reads in onCreate only after starting it: when the
+     * activity is created first (an Android 16 emulator did it on the first
+     * sign-in), no page opens and the app stays on "Connecting". The
+     * filex://auth link brings the app's singleTask activity back over the tab.
+     */
+    @PluginMethod
+    public void openAuth(PluginCall call) {
+        String url = call.getString("url");
+        Uri uri = url == null ? null : Uri.parse(url);
+        if (uri == null || !("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))) {
+            call.reject("not a web address");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                new CustomTabsIntent.Builder().build().launchUrl(getActivity(), uri);
+                call.resolve();
+            } catch (ActivityNotFoundException e) {
+                call.reject("no browser");
+            }
+        });
+    }
+
+    /** Nothing to close: the filex://auth link has already brought the app back over the tab. */
+    @PluginMethod
+    public void closeAuth(PluginCall call) {
+        call.resolve();
     }
 
     // ---------------------------------------------------------------- share

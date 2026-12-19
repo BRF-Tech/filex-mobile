@@ -103,7 +103,7 @@ into this repository. What is platform-specific:
 |---|---|---|
 | Share to filex | `ACTION_SEND` / `SEND_MULTIPLE` intent filter (**in the PoC**) | Share Extension target + App Group |
 | Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only (**written, not compiled**) |
-| Sign-in browser | Custom Tabs via `@capacitor/browser` (**in the PoC**) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
+| Sign-in browser | Custom Tab opened from the app's own activity (`FilexNativePlugin.openAuth`; the PoC used `@capacitor/browser`, whose 9.0.2 starts its own activity before setting the listener that activity reads, and on an Android 16 emulator opened nothing) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
 | Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+) |
 | Camera-roll backup | periodic WorkManager work over MediaStore | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
 | Uploads in the background | user-initiated data transfer job (API 34+) | background `URLSession` |

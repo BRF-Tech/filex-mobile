@@ -49,7 +49,11 @@ export interface FolderPin {
 }
 
 export interface FilexNativePlugin {
-  /** iOS: ASWebAuthenticationSession hands completion to App.appUrlOpen. */
+  /**
+   * The sign-in page in the system browser. iOS: ASWebAuthenticationSession
+   * hands completion to App.appUrlOpen. Android: a Custom Tab; the filex://auth
+   * link brings the app back.
+   */
   openAuth(options: { url: string }): Promise<void>;
   closeAuth(): Promise<void>;
   authenticate(options: { reason: string }): Promise<{ verified: boolean }>;

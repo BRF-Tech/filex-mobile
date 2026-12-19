@@ -252,6 +252,7 @@ accepts only commits that passed both:
 | What is measured | Where |
 |---|---|
 | The previous release (built from its tag) with two accounts, one behind the app's lock, updated in place: both accounts still saved, the locked one still asks for the PIN, the other opens without it | `UPGRADE` step |
+| This release's own sign-in opens the browser on the first tap and adds a third account | `SIGNIN` step |
 | "Keep on phone" asks for notifications, and the folder is listed in Offline files with its last sync | `KEEP` step |
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |

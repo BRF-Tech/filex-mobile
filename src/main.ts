@@ -2,7 +2,6 @@
 import { openLive } from './live';
 import { App } from '@capacitor/app';
 import { FilexNative, hasNative } from './native';
-import { Capacitor } from '@capacitor/core';
 import { icon, iconButton, placeIcons } from './icons';
 import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
@@ -550,7 +549,7 @@ async function openSaved(account: Account): Promise<void> {
 }
 
 function closeAuth(): Promise<void> {
-  return Capacitor.getPlatform() === 'ios' ? FilexNative.closeAuth() : closeBrowser();
+  return hasNative() ? FilexNative.closeAuth() : closeBrowser();
 }
 
 async function startSignIn(server: string, biometric = false): Promise<void> {
@@ -578,7 +577,9 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
       }
     }
     const client = hasNative() ? (await FilexNative.deviceLabel().catch(() => ({ label: '' }))).label : undefined;
-    const request = await beginSignIn(address, biometric, Capacitor.getPlatform() === 'ios'
+    // The native hand-off on both platforms: ASWebAuthenticationSession on iOS,
+    // a Custom Tab started from the app's own activity on Android.
+    const request = await beginSignIn(address, biometric, hasNative()
       ? (url) => FilexNative.openAuth({ url }) : openBrowser, client);
     // On iOS Browser.open may finish after the URL callback.
     if (exchanging || loadPending()?.state !== request.state) return;
