@@ -104,11 +104,33 @@ function evidence(name) {
   }
 }
 
+/**
+ * The lock screen out of the way. Right after a boot it can come up seconds
+ * after the emulator says it has booted, after PREPARE dismissed it and set
+ * the PIN, and then covers the app and the system picker until the PIN is
+ * entered. While it shows, the focused window is SystemUI's NotificationShade.
+ */
+async function unlockScreen() {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (!/NotificationShade/.test(focus())) return;
+    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+    sh('wm', 'dismiss-keyguard');
+    await sleep(1500);
+    if (/NotificationShade/.test(focus())) {
+      dev.type(pin);
+      sh('input', 'keyevent', '66');
+      await sleep(2000);
+    }
+  }
+  if (/NotificationShade/.test(focus())) throw new Error('the lock screen does not go away');
+}
+
 async function step(name, fn, always = false) {
   if (!always && !wants(name)) return true;
   uiSteps++;
   const t0 = Date.now();
   try {
+    if (name !== 'PREPARE') await unlockScreen();
     const note = await fn();
     console.log(`${name.toUpperCase()}=pass SECS=${secs(t0)}${note ? ` ${note}` : ''}`);
     return true;
@@ -429,7 +451,12 @@ if (prepared && classes.length) {
     install(args['test-apk'], '-r', '-t');
     return `version=${versionName()}`;
   }, true);
-  if (ready) for (const cls of classes) runClass(cls);
+  if (ready) {
+    for (const cls of classes) {
+      await unlockScreen().catch((err) => console.log(`LOCK_SCREEN before ${cls}: ${err.message}`));
+      runClass(cls);
+    }
+  }
 }
 
 // --- the end ----------------------------------------------------------------------
