@@ -24,7 +24,7 @@
 // found by their ids, which uiautomator shows as resource-id.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { APP, byId, device, parseArgs, shown, signInThroughBrowser, sleep } from './lib/device.mjs';
+import { APP, byId, device, parseArgs, shareToApp, shown, signInThroughBrowser, sleep } from './lib/device.mjs';
 
 const args = parseArgs(process.argv.slice(2), ['fresh']);
 if (!args.serial || !args.server) {
@@ -116,26 +116,13 @@ if (ok) {
 
   if (signedIn) await step('SHARE_UPLOAD', async () => {
     const name = `filex-smoke-${Date.now()}.txt`;
-    sh(`echo filex smoke ${name} > /sdcard/Download/${name}`);
-    sh('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file:///sdcard/Download/${name}`);
-    let id;
-    for (let i = 0; i < 10 && !id; i++) {
-      await sleep(500);
-      id = (sh('content', 'query', '--uri', 'content://media/external/file', '--projection', '_id',
-        '--where', `"_display_name='${name}'"`).match(/_id=(\d+)/) || [])[1];
-    }
-    if (!id) throw new Error('the media store did not list the test file');
-    // The URI is the intent's data as well: `am` grants read access to the
-    // data, not to EXTRA_STREAM (an app's startActivity copies it into ClipData).
-    const uri = `content://media/external/file/${id}`;
+    const shared = await shareToApp(dev, name);
     try {
-      sh('am', 'start', '-a', 'android.intent.action.SEND', '-d', uri, '-t', 'text/plain',
-        '--eu', 'android.intent.extra.STREAM', uri, '--grant-read-uri-permission', '-n', `${APP}/.MainActivity`);
       tap(await until('Upload here', byId('share-upload'), 20));
       await until(`${name} in the folder`, (nodes) => nodes.find((n) => n.text === name && n.pkg === APP), 30);
       return `file=${name}`;
     } finally {
-      sh('content', 'delete', '--uri', uri);
+      shared.done();
     }
   });
 }

@@ -128,7 +128,8 @@ Bug reports and ideas are welcome in
 [issues](https://github.com/BRF-Tech/filex-mobile/issues). For a security
 problem, please do not open an issue: see [SECURITY.md](SECURITY.md).
 Pull requests are welcome too; for anything larger than a fix, open an issue
-first so we can agree on the shape. Questions about filex itself go to
+first so we can agree on the shape. [CONTRIBUTING.md](CONTRIBUTING.md) has
+the checks a change goes through. Questions about filex itself go to
 [filex's discussions](https://github.com/BRF-Tech/filex/discussions).
 
 ## Development
@@ -158,6 +159,11 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/build-android.sh` | The whole Android build and check, in order (below) |
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
+| `scripts/device-test.mjs` | The device tests on an emulator with a throwaway server: the upgrade from the previous release, kept folders, the Files app, the lock, notifications (below) |
+| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with both checks passed |
+| `scripts/ci/` | The CI runner's part: the SDK, the APKs the device tests install, the throwaway server |
+| `.github/workflows/android.yml` | The two checks, `android-checks` and `android-device-tests`, on every push and pull request |
+| `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
 | `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
@@ -177,9 +183,10 @@ npx cap sync                  # web assets + plugins into android/ and ios/
 cd android && ./gradlew assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Everything the Android release gate runs, in order (npm ci, typecheck, Node
+Everything the `android-checks` check runs, in order (npm ci, typecheck, Node
 tests, web build, `cap sync android`, then Gradle's unit tests of the app and
-of `android/core`, lint, debug APK, release APK and release bundle), with each
+of `android/core`, lint, debug APK, the device tests' APK, release APK and
+release bundle), with each
 step's exit code and time, the unit-test and lint counts, and the APKs' and
 the bundle's sizes and SHA-256:
 
@@ -194,7 +201,9 @@ scripts/build-android-container.sh \
 The release APK and bundle are unsigned unless signing is asked for:
 `FILEX_SIGNING=direct` (or `upload`) and the variables
 `android/app/build.gradle` reads (`FILEX_DIRECT_KEYSTORE_FILE`,
-`_KEYSTORE_PASSWORD`, `_KEY_ALIAS`, `_KEY_PASSWORD`). No script creates a key.
+`_KEYSTORE_PASSWORD`, `_KEY_ALIAS`, `_KEY_PASSWORD`). No script creates a
+release key. `scripts/build-android-container.sh --signing` signs only a
+commit that passed the release gate (below).
 
 ### Versions
 
@@ -225,6 +234,56 @@ from whatever the app opens; it refuses to sign in to an address and email the
 device already has saved, as that would replace the account and its lock. A
 locked account stops it at LAUNCH: unlock it by hand first. With `--out` it
 saves a screenshot per step.
+
+### Checks, device tests and the release gate
+
+Every push and pull request runs two checks on GitHub Actions
+([.github/workflows/android.yml](.github/workflows/android.yml)); `main`
+accepts only commits that passed both:
+
+- **`android-checks`**: `scripts/build-android.sh all` (above).
+- **`android-device-tests`**: an Android 16 emulator and a throwaway filex
+  server in Docker (`ghcr.io/brf-tech/filex:latest`), driven by
+  `scripts/device-test.mjs` with nobody at the screen. The app's sign-in page
+  opens in a stand-in browser from the test APK; the server's half of the
+  sign-in goes over its API, and the code comes back as the `filex://auth`
+  link the real page sends.
+
+| What is measured | Where |
+|---|---|
+| The previous release (built from its tag) with two accounts, one behind the app's lock, updated in place: both accounts still saved, the locked one still asks for the PIN, the other opens without it | `UPGRADE` step |
+| "Keep on phone" asks for notifications, and the folder is listed in Offline files with its last sync | `KEEP` step |
+| The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
+| A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
+| Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
+| Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
+| 25 deletions, or half a folder from 5 files, wait for the person; "bring back" restores, "delete there too" deletes; fewer go through | `DeleteGuardTest` |
+| Each folder's own server key; removing the folder, or signing out, revokes it on the server | `FolderKeyTest` |
+| A locked account's folders leave the Files app when it is locked, when another account is opened, after five minutes in the background and after a restart, and keep syncing meanwhile | `LockTest`, `LockAfterRestartTest` |
+
+It prints one line per step and per test class and `RESULT=pass` or
+`RESULT=fail`; a skipped test counts as a failure. On a failure the run keeps
+the screen, its UI tree, the device log and the server log as an artifact for
+a week. To run it on your own emulator (API 36, with KVM):
+
+```bash
+sh scripts/ci/test-server.sh ./dt-server          # Docker; the admin password goes to ./dt-server/admin-password
+sh scripts/ci/build-apks.sh ./dt-apks             # this commit and the previous release, with a throwaway key
+node scripts/device-test.mjs --serial emulator-5554 \
+  --server http://10.0.2.2:5212 --host-server http://127.0.0.1:5212 \
+  --admin-email admin@example.org --admin-password-file ./dt-server/admin-password \
+  --old-apk ./dt-apks/old-release.apk --apk ./dt-apks/new-release.apk \
+  --debug-apk ./dt-apks/debug.apk --test-apk ./dt-apks/device-tests.apk --out ./dt-out
+```
+
+`--only DeleteGuardTest,LockTest` (step or class names) runs a part of it.
+
+**The release gate.** Releases are signed on our build machine, never on
+CI, and only from a commit that `scripts/release-gate.mjs` passes: it is on
+`main`, and its latest `android-checks` and `android-device-tests` runs on
+GitHub concluded `success`. `scripts/build-android-container.sh --signing`
+runs it first and builds nothing when it fails; there is no override. A copy
+made with `git archive` carries its commit in `scripts/source-commit`.
 
 ## Acknowledgements
 

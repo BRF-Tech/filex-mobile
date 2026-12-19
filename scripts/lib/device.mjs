@@ -170,3 +170,97 @@ export async function signInThroughBrowser(dev, { email, password, unlock }) {
     }
   });
 }
+
+/**
+ * A file shared to the app from another app, as `am` can send it: a text file in
+ * Downloads, listed by the media store, its URI granted to the app. The app's
+ * share bar is open when this returns; `done()` removes the file again.
+ */
+export async function shareToApp(dev, name) {
+  const { sh } = dev;
+  sh(`echo filex share ${name} > /sdcard/Download/${name}`);
+  sh('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file:///sdcard/Download/${name}`);
+  let id;
+  for (let i = 0; i < 10 && !id; i++) {
+    await sleep(500);
+    id = (sh('content', 'query', '--uri', 'content://media/external/file', '--projection', '_id',
+      '--where', `"_display_name='${name}'"`).match(/_id=(\d+)/) || [])[1];
+  }
+  if (!id) throw new Error('the media store did not list the test file');
+  // The URI is the intent's data as well: `am` grants read access to the
+  // data, not to EXTRA_STREAM (an app's startActivity copies it into ClipData).
+  const uri = `content://media/external/file/${id}`;
+  sh('am', 'start', '-a', 'android.intent.action.SEND', '-d', uri, '-t', 'text/plain',
+    '--eu', 'android.intent.extra.STREAM', uri, '--grant-read-uri-permission', '-n', `${APP}/.MainActivity`);
+  return { done: () => sh('content', 'delete', '--uri', uri) };
+}
+
+/**
+ * A filex server's HTTP API from this computer, for the half of a sign-in a
+ * person does in the server's page: a browser session, the admin's new users,
+ * the code the page hands back to the app. Passwords are never printed.
+ */
+export function serverApi(base) {
+  const root = base.replace(/\/$/, '');
+  async function call(method, path, { body, cookie } = {}) {
+    const headers = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (cookie) headers.Cookie = cookie;
+    const res = await fetch(root + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await res.text();
+    return { status: res.status, text, res };
+  }
+  return {
+    call,
+    async login(email, password) {
+      const { status, text, res } = await call('POST', '/api/auth/login', { body: { email, password } });
+      if (status !== 200) throw new Error(`sign-in as ${email}: HTTP ${status} ${text.slice(0, 200)}`);
+      const cookie = res.headers.getSetCookie().map((c) => c.split(';')[0]).filter((c) => c.includes('=')).join('; ');
+      if (!cookie) throw new Error(`sign-in as ${email} set no cookie`);
+      return cookie;
+    },
+    async createUser(adminCookie, email, password) {
+      const { status, text } = await call('POST', '/api/admin/users', {
+        cookie: adminCookie, body: { email, display_name: email.split('@')[0], role: 'user', password },
+      });
+      if (status < 200 || status > 299) throw new Error(`create ${email}: HTTP ${status} ${text.slice(0, 200)}`);
+    },
+    /** The page's half of the desktop sign-in: the code for the app's state and challenge. */
+    async complete(cookie, state, challenge, label) {
+      const { status, text } = await call('POST', '/api/auth/desktop/complete', { cookie, body: { state, challenge, label } });
+      if (status !== 200) throw new Error(`desktop/complete: HTTP ${status} ${text.slice(0, 200)}`);
+      return JSON.parse(text).code;
+    },
+  };
+}
+
+/** The device tests' stand-in browser (android/app/src/androidTest, sh.brf.filex.device.TestBrowserActivity). */
+export const TEST_BROWSER = 'sh.brf.filex.test';
+const BROWSER_PREFIX = 'FILEX_TEST_BROWSER ';
+
+/**
+ * Signs in after "Add the account" was tapped, with the stand-in browser in
+ * front: it shows the address the app opened, the server's half is done over
+ * the API (what a person does in the server's page), and the code goes back to
+ * the app the way the page sends it, as a filex://auth link. Returns when the
+ * file view is there; `unlock` answers the device's lock when the new key is
+ * sealed with it.
+ */
+export async function signInWithTestBrowser(dev, { api, email, password, unlock }) {
+  const { sh, tap, until } = dev;
+  const page = await until('the test browser', (nodes) => nodes.find((n) => n.pkg === TEST_BROWSER && n.text.startsWith(BROWSER_PREFIX)), 30);
+  const url = new URL(page.text.slice(BROWSER_PREFIX.length));
+  const state = url.searchParams.get('desktop_state');
+  const challenge = url.searchParams.get('desktop_challenge');
+  if (!state || !challenge) throw new Error(`the app opened ${url.origin}${url.pathname} without a sign-in request`);
+  const code = await api.complete(await api.login(email, password), state, challenge, url.searchParams.get('client') || 'filex Android');
+  sh('am', 'start', '-a', 'android.intent.action.VIEW', '-d', `'filex://auth?state=${encodeURIComponent(state)}&code=${encodeURIComponent(code)}'`);
+  await until('the file view after sign-in', byId('menu-button'), 60, async (all) => {
+    if (unlock && all.some((n) => n.pkg !== APP && n.pkg !== TEST_BROWSER && /systemui/.test(n.pkg))) {
+      await unlock();
+      return;
+    }
+    const skip = all.find((n) => n.pkg === APP && /^(Skip tour|Turu atla)$/.test(n.text));
+    if (skip) tap(skip);
+  });
+}

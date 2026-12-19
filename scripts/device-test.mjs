@@ -1,0 +1,397 @@
+#!/usr/bin/env node
+// The device tests: what a person would otherwise check by hand on a phone,
+// measured on an emulator against a throwaway filex server, with nobody at the
+// screen. .github/workflows/android.yml runs it on every push and pull
+// request; a signed release is refused without a green run
+// (scripts/release-gate.mjs).
+//
+//   node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL
+//        --admin-email EMAIL --admin-password-file FILE --out DIR
+//        [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK]
+//        [--pin PIN] [--only STEPS] [--adb PATH]
+//
+//   --server URL       the server as the emulator reaches it (http://10.0.2.2:5212)
+//   --host-server URL  the same server from this computer (http://127.0.0.1:5212)
+//   --admin-email, --admin-password-file
+//                      its administrator; every test makes users of its own.
+//                      The password is never printed.
+//   --old-apk APK      the previous release, built from its tag and signed with
+//                      the same key as --apk
+//   --apk APK          this commit's release APK
+//   --debug-apk, --test-apk
+//                      this commit's debug APK and its device tests
+//                      (assembleDebug, assembleDebugAndroidTest)
+//   --pin PIN          the emulator's screen lock, which the app's lock needs
+//                      (default 1111; set at the start, removed at the end)
+//   --only STEPS       comma-separated step and test class names (default: all).
+//                      keep, list and share need upgrade before them.
+//
+// The steps (README.md, "Checks, device tests and the release gate", lists
+// what each one measures):
+//   PREPARE        screen kept on, the PIN, the stand-in browser as the
+//                  default browser (the test APK's TestBrowserActivity)
+//   UPGRADE        the previous release with two accounts, one behind the
+//                  app's lock; this release installed over it: both accounts
+//                  are still there, the locked one still asks for the PIN, the
+//                  other opens without it
+//   KEEP           "Keep on phone" on a folder asks for notifications, and the
+//                  folder is listed in Offline files with its last sync
+//   LIST, SHARE    the file list, and a file shared from another app uploaded
+//   then the instrumented test classes (src/androidTest), each in a process
+//   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
+//   DeleteGuardTest, FolderKeyTest, LockTest and LockAfterRestartTest
+//
+// Each step prints NAME=pass|fail SECS=<s>, each class CLASS=<name> tests=
+// passed= failures= skipped=, then DEVICE_TESTS= PASSED= FAILURES= SKIPPED=,
+// UI_STEPS= UI_FAILURES= and last RESULT=pass|fail; the exit code is non-zero
+// on a failure. A skipped test is a failure: every test needs the server. On a
+// failure the screen and its UI tree are saved in DIR, the device's log at the
+// end.
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep,
+} from './lib/device.mjs';
+
+const CLASSES = [
+  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest',
+  'LockTest', 'LockAfterRestartTest',
+];
+const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;
+
+const args = parseArgs(process.argv.slice(2));
+for (const need of ['serial', 'server', 'host-server', 'admin-email', 'admin-password-file', 'out']) {
+  if (!args[need]) {
+    console.error('usage: node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL --admin-email EMAIL --admin-password-file FILE --out DIR [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK] [--pin PIN] [--only STEPS] [--adb PATH]');
+    process.exit(2);
+  }
+}
+const adminPassword = readFileSync(args['admin-password-file'], 'utf8').trim();
+const pin = args.pin ?? '1111';
+const only = args.only ? new Set(args.only.split(',').map((s) => s.trim().toLowerCase())) : null;
+const wants = (name) => !only || only.has(name.toLowerCase());
+mkdirSync(args.out, { recursive: true });
+
+const ADB = args.adb || process.env.ADB || 'adb';
+const dev = device(args.serial, ADB);
+const { adb, sh, screen, tap, longPress, fill, until, keyboardDown } = dev;
+const api = serverApi(args['host-server']);
+const address = args.server.replace(/\/$/, '');
+const secs = (t0) => Math.round((Date.now() - t0) / 1000);
+const fresh = () => randomBytes(4).toString('hex');
+const person = (tag) => ({ email: `dt-${tag}-${fresh()}@example.org`, password: randomBytes(18).toString('hex') });
+
+let uiSteps = 0;
+let uiFailures = 0;
+const totals = { tests: 0, passed: 0, failures: 0, skipped: 0, broken: 0 };
+
+/** The screen and its UI tree, for a step that failed. */
+function evidence(name) {
+  try {
+    writeFileSync(join(args.out, `${name}.png`), dev.screenshot());
+    sh('uiautomator', 'dump', '/sdcard/fx-dt-ui.xml');
+    writeFileSync(join(args.out, `${name}.xml`), adb('exec-out', 'cat', '/sdcard/fx-dt-ui.xml').raw);
+  } catch {
+    // Evidence is best effort; the failure is already counted.
+  }
+}
+
+async function step(name, fn, always = false) {
+  if (!always && !wants(name)) return true;
+  uiSteps++;
+  const t0 = Date.now();
+  try {
+    const note = await fn();
+    console.log(`${name.toUpperCase()}=pass SECS=${secs(t0)}${note ? ` ${note}` : ''}`);
+    return true;
+  } catch (err) {
+    uiFailures++;
+    console.log(`${name.toUpperCase()}=fail SECS=${secs(t0)} reason=${JSON.stringify(String(err?.message ?? err))}`);
+    evidence(name.toLowerCase());
+    return false;
+  }
+}
+
+function install(apk, ...flags) {
+  const r = adb('install', ...flags, apk);
+  if (r.code !== 0 || !/Success/.test(r.out)) throw new Error(`install ${apk}: ${(r.out + r.err).trim()}`);
+}
+const versionName = () => (sh('dumpsys', 'package', APP).match(/versionName=(\S+)/) || [])[1];
+
+// --- the app's screens, as the person sees them ------------------------------
+
+const appNode = (match) => (nodes) => nodes.find((n) => n.pkg === APP && match(n));
+const connectShown = (nodes) => { const n = byId('server')(nodes); return shown(n) && n; };
+const askYes = (nodes) => { const n = byId('ask-yes')(nodes); return shown(n) && n; };
+const appbarEmail = (nodes) => byId('appbar-email')(nodes)?.text ?? '';
+/** The device's own lock prompt (systemui), over the app. */
+const lockPrompt = (nodes) => nodes.some((n) => n.pkg !== APP && n.pkg !== TEST_BROWSER && /systemui/.test(n.pkg));
+
+async function enterPin() {
+  await sleep(800);
+  dev.type(pin);
+  sh('input', 'keyevent', '66');
+  await sleep(1500);
+}
+
+async function toConnect() {
+  await until('Connect', connectShown, 20);
+  await keyboardDown();
+}
+
+async function menu(itemId) {
+  tap(await until('the menu button', byId('menu-button'), 10));
+  tap(await until('the menu', (all) => { const n = byId(itemId)(all); return shown(n) && n; }, 10));
+}
+
+/** A text selection left by a long press: its bar covers the app's own. */
+async function clearSelection() {
+  const nodes = screen();
+  if (!nodes.some((n) => n.pkg === APP && /^(Kopyala|Copy|Tümünü seç|Select all)$/.test(n.text))) return;
+  const quiet = nodes.find((n) => n.pkg === APP && ((n.text === 'filex' && n.cls === 'TextView') || n.id === 'appbar-email'));
+  if (quiet) {
+    tap(quiet);
+    await sleep(600);
+  }
+}
+
+/** The file view of `email`, the explorer's first-run tour skipped. */
+async function fileView(email, { noPrompt = false } = {}) {
+  const skipTour = (nodes) => {
+    const skip = nodes.find((n) => n.pkg === APP && /^(Skip tour|Turu atla)$/.test(n.text));
+    if (skip) tap(skip);
+  };
+  await until(`the file view of ${email}`, (nodes) => appbarEmail(nodes) === email
+    && nodes.some((n) => n.pkg === APP && n.text === 'readme.txt'), 60, async (nodes) => {
+    if (noPrompt && lockPrompt(nodes)) throw new Error(`${email} asked for the device's lock`);
+    skipTour(nodes);
+  });
+  // The tour comes a moment after the list, over everything.
+  const end = Date.now() + 6000;
+  while (Date.now() < end) {
+    skipTour(screen());
+    await sleep(700);
+  }
+  await clearSelection();
+}
+
+async function signIn(who, withLock) {
+  await toConnect();
+  fill(await until('the address field', connectShown, 10), address);
+  await sleep(400);
+  await keyboardDown();
+  const box = byId('biometric')(screen());
+  if (withLock) {
+    if (!shown(box)) throw new Error('the app does not offer its lock (is the screen lock set?)');
+    if (!box.checked) tap(box);
+  } else if (shown(box) && box.checked) {
+    tap(box);
+  }
+  tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
+  await signInWithTestBrowser(dev, { api, email: who.email, password: who.password, unlock: withLock ? enterPin : undefined });
+  await fileView(who.email);
+}
+
+/** Connect's saved account of `email` (not its sign-out button). */
+const savedAccount = (email) => appNode((n) => n.cls === 'Button' && n.text.includes(email)
+  && !/Sign out|Çıkış/.test(`${n.text} ${n.desc}`));
+
+// --- the run -------------------------------------------------------------------
+
+console.log(`== device ${args.serial}: ${sh('getprop', 'ro.product.model').trim()}, Android ${sh('getprop', 'ro.build.version.release').trim()} (API ${sh('getprop', 'ro.build.version.sdk').trim()})`);
+adb('logcat', '-c');
+const plain = person('plain');
+const locked = person('locked');
+
+const prepared = await step('PREPARE', async () => {
+  sh('svc', 'power', 'stayon', 'true');
+  sh('settings', 'put', 'system', 'screen_off_timeout', '1800000');
+  sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+  sh('wm', 'dismiss-keyguard');
+  sh('locksettings', 'clear', '--old', pin);
+  const set = sh('locksettings', 'set-pin', pin);
+  if (!/set/i.test(set)) throw new Error(`the screen lock: ${set.trim()}`);
+  if (args['test-apk']) install(args['test-apk'], '-r', '-t');
+  // The stand-in browser takes the sign-in page: the default browser.
+  const view = ['-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', `${address}/admin/login`];
+  const resolve = () => sh('cmd', 'package', 'resolve-activity', '--brief', ...view).trim().split(/\r?\n/).pop();
+  sh('cmd', 'role', 'add-role-holder', '--user', '0', 'android.app.role.BROWSER', TEST_BROWSER);
+  if (!resolve().startsWith(`${TEST_BROWSER}/`)) {
+    // No browser role on this image: the other browsers are turned off for the run
+    // (never the WebView's provider, which the app itself needs).
+    const webview = (sh('cmd', 'webviewupdate', 'getCurrentWebViewPackage').match(/\(([\w.]+),/) || [])[1];
+    const others = new Set([...sh('cmd', 'package', 'query-activities', '--brief', ...view).matchAll(/^\s*([\w.]+)\/[\w.$]+\s*$/gm)]
+      .map((m) => m[1]).filter((p) => p !== TEST_BROWSER && p !== webview));
+    for (const p of others) sh('pm', 'disable-user', '--user', '0', p);
+  }
+  const resolved = resolve();
+  if (!resolved.startsWith(`${TEST_BROWSER}/`)) throw new Error(`the server's page would open in ${resolved}, not the test browser`);
+  const health = await api.call('GET', '/healthz');
+  if (health.status !== 200) throw new Error(`the server answers /healthz with ${health.status}`);
+  return `browser=${resolved}`;
+}, true);
+
+if (prepared && wants('upgrade')) {
+  await step('UPGRADE', async () => {
+    if (!args['old-apk'] || !args.apk) throw new Error('needs --old-apk and --apk');
+    const admin = await api.login(args['admin-email'], adminPassword);
+    await api.createUser(admin, plain.email, plain.password);
+    await api.createUser(admin, locked.email, locked.password);
+
+    adb('uninstall', APP);
+    install(args['old-apk']);
+    const before = versionName();
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    await signIn(plain, false);
+    await menu('switch-account');
+    tap(await until('the question', askYes, 10));
+    await signIn(locked, true);
+
+    // This release over the previous one, as an update from the store does it.
+    install(args.apk, '-r');
+    const after = versionName();
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    // The account used last opens behind its lock, and only with the PIN.
+    await until('the lock', (nodes) => {
+      if (shown(byId('menu-button')(nodes))) throw new Error('the locked account opened without its lock after the update');
+      return lockPrompt(nodes) || shown(byId('unlock')(nodes));
+    }, 40);
+    if (!lockPrompt(screen())) {
+      tap(byId('unlock')(screen()));
+      await until('the lock prompt', lockPrompt, 20);
+    }
+    await enterPin();
+    await fileView(locked.email);
+
+    // The other account is still saved and opens without the lock.
+    await menu('switch-account');
+    tap(await until('the question', askYes, 10));
+    await toConnect();
+    const nodes = screen();
+    if (!savedAccount(locked.email)(nodes)) throw new Error('the locked account is not listed on Connect after the update');
+    tap(await until(`${plain.email} on Connect`, savedAccount(plain.email), 10));
+    await fileView(plain.email, { noPrompt: true });
+    return `from=${before} to=${after}`;
+  });
+
+  await step('KEEP', async () => {
+    const row = await until('Docs', appNode((n) => n.text === 'Docs' && n.cls === 'TextView'), 10);
+    // Its row's check box; a long press would also start a text selection.
+    const box = await until('its check box', appNode((n) => n.cls === 'CheckBox' && Math.abs(n.y - row.y) < 60), 8).catch(() => null);
+    if (box) tap(box);
+    else longPress(row);
+    await clearSelection();
+    const bar = await until('the file actions', (nodes) => { const n = byId('file-actions')(nodes); return shown(n) && n; }, 10);
+    tap(await until('Keep on phone', appNode((n) => /^(Keep on phone|Telefonda tut)$/.test(n.text) && Math.abs(n.y - bar.y) < bar.h), 10));
+    // Android asks once, here: the sync's progress and problems are notifications.
+    tap(await until('the notification question', (nodes) => nodes.find((n) => /permissioncontroller/.test(n.pkg)
+      && n.id === 'permission_allow_button'), 20));
+    await sleep(1500);
+    const granted = /POST_NOTIFICATIONS: granted=true/.test(sh('dumpsys', 'package', APP));
+    if (!granted) throw new Error('notifications are not allowed after "Allow"');
+    await menu('menu-offline');
+    const synced = await until('Docs in Offline files, synced', (nodes) => {
+      const when = nodes.find((n) => n.pkg === APP && /^(Last synced|Son eşitleme)/.test(n.text));
+      return when && nodes.some((n) => n.pkg === APP && n.text === 'Docs' && Math.abs(n.y - when.y) < 160) && when;
+    }, 120);
+    tap(byId('offline-close')(screen()));
+    await sleep(800);
+    return `status=${JSON.stringify(synced.text)}`;
+  });
+
+  await step('LIST', async () => {
+    const want = ['readme.txt', 'Docs', 'Photos'];
+    await until(`the names ${want.join(', ')}`, (nodes) => want.every((w) => nodes.some((n) => n.pkg === APP && n.text === w)), 20);
+    return `names=${want.length}`;
+  });
+
+  await step('SHARE', async () => {
+    const name = `filex-dt-${Date.now()}.txt`;
+    const shared = await shareToApp(dev, name);
+    try {
+      tap(await until('Upload here', byId('share-upload'), 20));
+      await until(`${name} in the folder`, appNode((n) => n.text === name), 30);
+    } finally {
+      shared.done();
+    }
+    return `file=${name}`;
+  });
+}
+
+// --- the instrumented tests ------------------------------------------------------
+
+/** One class in a process of its own; `am instrument -r` reports every test with a status code. */
+function runClass(cls) {
+  const t0 = Date.now();
+  const r = spawnSync(ADB, ['-s', args.serial, 'shell', 'am', 'instrument', '-w', '-r',
+    '-e', 'class', `sh.brf.filex.device.${cls}`,
+    '-e', 'server', address, '-e', 'adminEmail', args['admin-email'], '-e', 'adminPassword', adminPassword,
+    RUNNER], { encoding: 'utf8', timeout: 25 * 60 * 1000, maxBuffer: 64 << 20 });
+  const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
+  writeFileSync(join(args.out, `${cls}.txt`), out);
+  const results = [];
+  let current = {};
+  let last = null;
+  for (const line of out.split(/\r?\n/)) {
+    let m = line.match(/^INSTRUMENTATION_STATUS: (\w+)=(.*)$/);
+    if (m) {
+      current[m[1]] = m[2];
+      last = m[1];
+      continue;
+    }
+    m = line.match(/^INSTRUMENTATION_STATUS_CODE: (-?\d+)$/);
+    if (m) {
+      const code = Number(m[1]);
+      if (code !== 1 && code !== 2) results.push({ test: current.test, code, stack: current.stack ?? '' });
+      current = {};
+      last = null;
+      continue;
+    }
+    if (last && !line.startsWith('INSTRUMENTATION_')) current[last] += `\n${line}`;
+  }
+  const crashed = /INSTRUMENTATION_RESULT: shortMsg=|INSTRUMENTATION_FAILED|Process crashed/.test(out) || r.error;
+  const passed = results.filter((x) => x.code === 0).length;
+  const failures = results.filter((x) => x.code === -1 || x.code === -2);
+  const skipped = results.filter((x) => x.code === -3 || x.code === -4).length;
+  totals.tests += results.length;
+  totals.passed += passed;
+  totals.failures += failures.length;
+  totals.skipped += skipped;
+  const broken = crashed || results.length === 0;
+  if (broken) totals.broken++;
+  console.log(`CLASS=${cls} tests=${results.length} passed=${passed} failures=${failures.length} skipped=${skipped} SECS=${secs(t0)}${broken ? ` broken=${JSON.stringify(r.error ? String(r.error.message) : (out.match(/shortMsg=(.*)/) || [])[1] ?? 'no test ran')}` : ''}`);
+  for (const f of failures) {
+    console.log(`  FAILED ${cls}.${f.test}`);
+    for (const l of f.stack.split('\n').slice(0, 14)) console.log(`    ${l}`);
+  }
+  if (broken || failures.length || skipped) evidence(cls);
+}
+
+const classes = CLASSES.filter(wants);
+if (prepared && classes.length) {
+  const ready = await step('INSTALL_DEBUG', async () => {
+    if (!args['debug-apk'] || !args['test-apk']) throw new Error('needs --debug-apk and --test-apk');
+    // The release is signed with another key than the debug build and its tests.
+    adb('uninstall', APP);
+    install(args['debug-apk']);
+    install(args['test-apk'], '-r', '-t');
+    return `version=${versionName()}`;
+  }, true);
+  if (ready) for (const cls of classes) runClass(cls);
+}
+
+// --- the end ----------------------------------------------------------------------
+
+writeFileSync(join(args.out, 'logcat.txt'), adb('logcat', '-d', '-v', 'threadtime').raw);
+sh('locksettings', 'clear', '--old', pin);
+sh('cmd', 'role', 'remove-role-holder', '--user', '0', 'android.app.role.BROWSER', TEST_BROWSER);
+sh('rm', '-f', '/sdcard/fx-dt-ui.xml', '/sdcard/fx-smoke-ui.xml');
+
+console.log(`DEVICE_TESTS=${totals.tests} PASSED=${totals.passed} FAILURES=${totals.failures} SKIPPED=${totals.skipped} BROKEN_CLASSES=${totals.broken}`);
+console.log(`UI_STEPS=${uiSteps} UI_FAILURES=${uiFailures}`);
+const pass = uiFailures === 0 && totals.failures === 0 && totals.skipped === 0 && totals.broken === 0
+  && (classes.length === 0 || totals.tests > 0);
+console.log(pass ? 'RESULT=pass' : 'RESULT=fail');
+process.exit(pass ? 0 : 1);

@@ -104,6 +104,11 @@ dependencies {
     testImplementation libs.kotlinx.coroutines.test
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    // The device tests (src/androidTest, scripts/device-test.mjs): the runner,
+    // ActivityScenario, and UiAutomator for the system's file picker.
+    androidTestImplementation "androidx.test:runner:${rootProject.ext.androidxTestVersion}"
+    androidTestImplementation "androidx.test:core:${rootProject.ext.androidxTestVersion}"
+    androidTestImplementation "androidx.test.uiautomator:uiautomator:${rootProject.ext.uiautomatorVersion}"
 }
 
 // The folder sync is Kotlin (AGP's built-in Kotlin), on the JDK the Java code builds with.

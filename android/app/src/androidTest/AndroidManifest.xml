@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The device tests' own APK (sh.brf.filex.test). The tests themselves run in
+  the app's process. The APK also carries a stand-in browser
+  (device/TestBrowserActivity): on a test emulator with no other browser, the
+  app's "Continue in the browser" opens it, and scripts/device-test.mjs does
+  the server's half of the sign-in over the API, as a person would in the
+  server's page.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <activity
+            android:name="sh.brf.filex.device.TestBrowserActivity"
+            android:exported="true"
+            android:label="Test browser">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

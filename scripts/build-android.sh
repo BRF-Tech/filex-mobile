@@ -5,8 +5,8 @@
 #
 #   node    npm ci, typecheck, Node tests, web build, cap sync android    (Node 24)
 #   gradle  JVM unit tests (the app and android/core), lint, debug APK,   (JDK 21 and
-#           release APK and release bundle (AAB, for Play)                the Android SDK with
-#                                                                         API 37; ANDROID_HOME
+#           the device tests' APK, release APK and release bundle         the Android SDK with
+#           (AAB, for Play)                                               API 37; ANDROID_HOME
 #                                                                         points at it)
 #
 # BUNDLETOOL, when set, is bundletool's all-in-one jar: the bundle is then
@@ -127,6 +127,9 @@ phase_gradle() {
   step UNIT_TEST $gradle testDebugUnitTest :core:model:test :core:api:test :core:sync:test
   step LINT $gradle lintDebug
   step ASSEMBLE_DEBUG $gradle assembleDebug
+  # The device tests (src/androidTest): compiled here, run on an emulator by
+  # .github/workflows/android.yml (scripts/device-test.mjs).
+  step ASSEMBLE_DEVICE_TESTS $gradle assembleDebugAndroidTest
   if [ -n "${FILEX_SIGNING:-}" ]; then
     step ASSEMBLE_RELEASE_SIGNED $gradle assembleRelease "-PfilexSigning=$FILEX_SIGNING"
     step BUNDLE_RELEASE_SIGNED $gradle bundleRelease "-PfilexSigning=$FILEX_SIGNING"

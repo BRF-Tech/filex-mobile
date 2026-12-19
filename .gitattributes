@@ -3,3 +3,6 @@
 *.png binary
 *.jpg binary
 *.jar binary
+# The commit a `git archive` copy was made from, for the release gate
+# (scripts/build-android-container.sh, scripts/release-gate.mjs).
+scripts/source-commit export-subst

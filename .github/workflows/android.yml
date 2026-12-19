@@ -1,0 +1,118 @@
+# The Android app's gates. Both checks are required on main (branch
+# protection), and a signed release is refused unless both passed on its
+# commit (scripts/release-gate.mjs, run by scripts/build-android-container.sh).
+#
+#   android-checks        Node tests, typecheck, web build, JVM unit tests,
+#                         lint, the debug, device-test and release builds
+#                         (scripts/build-android.sh all)
+#   android-device-tests  an emulator and a throwaway filex server: the upgrade
+#                         from the previous release, the folder sync, the Files
+#                         app, the lock, notifications (scripts/device-test.mjs)
+#
+# No secret is used: releases are signed elsewhere, with a key that never
+# comes here; the device tests sign with a key made for the run.
+name: android
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  checks:
+    name: android-checks
+    # A branch of this repository is tested on push; pull_request is for forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Android SDK
+        run: sh scripts/ci/android-sdk.sh
+      - name: Build and check
+        run: sh scripts/build-android.sh all
+        env:
+          OUT: ${{ runner.temp }}/android-checks
+      - name: Reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-checks-reports
+          path: ${{ runner.temp }}/android-checks/reports
+          retention-days: 7
+          if-no-files-found: ignore
+
+  device-tests:
+    name: android-device-tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The previous release is built from its tag for the upgrade test.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Android SDK
+        run: sh scripts/ci/android-sdk.sh
+      - name: APKs (this commit and the previous release)
+        run: sh scripts/ci/build-apks.sh "$RUNNER_TEMP/apks"
+      - name: Test server
+        run: sh scripts/ci/test-server.sh "$RUNNER_TEMP/server"
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Device tests
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: node scripts/device-test.mjs --serial emulator-5554 --server http://10.0.2.2:5212 --host-server http://127.0.0.1:5212 --admin-email admin@example.org --admin-password-file "$RUNNER_TEMP/server/admin-password" --old-apk "$RUNNER_TEMP/apks/old-release.apk" --apk "$RUNNER_TEMP/apks/new-release.apk" --debug-apk "$RUNNER_TEMP/apks/debug.apk" --test-apk "$RUNNER_TEMP/apks/device-tests.apk" --out "$RUNNER_TEMP/device-tests"
+      - name: Server log
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/device-tests"
+          docker logs filex-device-tests > "$RUNNER_TEMP/device-tests/server.log" 2>&1 || true
+      - name: Evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-device-tests
+          path: ${{ runner.temp }}/device-tests
+          retention-days: 7
+          if-no-files-found: ignore

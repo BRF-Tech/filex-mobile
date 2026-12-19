@@ -13,7 +13,10 @@
 #   --cpus N             per container (default 4)
 #   --lock FILE          hold this lock file (flock) for the whole run
 #   --lock-wait SECONDS  give up waiting for the lock after this long (default 1800)
-#   --signing CHANNEL    direct or upload: sign the release APK
+#   --signing CHANNEL    direct or upload: sign the release APK. Only for a
+#                        commit that passed the release gate (scripts/release-gate.mjs:
+#                        on main, its GitHub checks android-checks and
+#                        android-device-tests green); otherwise nothing is built
 #   --signing-env FILE   docker --env-file with the FILEX_<CHANNEL>_* variables
 #                        (so no password is on a command line)
 #   --keys DIR           mounted read-only at /keys; FILEX_<CHANNEL>_KEYSTORE_FILE points there
@@ -21,7 +24,9 @@
 #                        checked with `bundletool validate`
 #
 # It builds the checkout it sits in and writes node_modules and build outputs
-# into it: run it on a disposable copy, e.g. one extracted from `git archive`.
+# into it: run it on a disposable copy, e.g. one extracted from `git archive`
+# (which writes the commit into scripts/source-commit, for the release gate;
+# a git checkout must be clean, its HEAD is the commit).
 # Containers run with --rm on the default network; the exit code is
 # non-zero when a phase failed.
 set -euo pipefail
@@ -40,7 +45,7 @@ SIGNING_ENV=
 KEYS=
 BUNDLETOOL=
 
-usage() { sed -n '2,26p' "$0" >&2; exit 2; }
+usage() { sed -n '2,31p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --node-image) NODE_IMAGE=$2; shift 2 ;;
@@ -77,13 +82,27 @@ mkdir -p "$CACHE/npm-cache" "$CACHE/gradle-home" "$CACHE/android-sdk" "$OUT"
 CACHE=$(cd "$CACHE" && pwd)
 OUT=$(cd "$OUT" && pwd)
 
+LIMITS=(--rm --memory "$MEMORY" --memory-swap "$MEMORY" --cpus "$CPUS" --cpu-shares 256)
+
+# The release gate, before anything is built or the lock is taken.
+if [ -n "$SIGNING" ]; then
+  if [ "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" = "$ROOT" ]; then
+    [ -z "$(git -C "$ROOT" status --porcelain)" ] || { echo "RELEASE_GATE=fail reason=\"the checkout has uncommitted changes\""; exit 3; }
+    COMMIT=$(git -C "$ROOT" rev-parse HEAD)
+  else
+    COMMIT=$(tr -d '[:space:]' < "$ROOT/scripts/source-commit")
+  fi
+  echo "== release gate for $COMMIT"
+  docker run "${LIMITS[@]}" --name "filex-mobile-gate-$RUN" -v "$ROOT/scripts:/gate:ro" "$NODE_IMAGE" \
+    node /gate/release-gate.mjs "$COMMIT" || { echo "== the release gate refused the commit: nothing was built or signed"; exit 3; }
+fi
+
 if [ -n "$LOCK" ]; then
   exec 9>>"$LOCK"
   echo "== waiting for $LOCK (at most ${LOCK_WAIT}s)"
   flock -w "$LOCK_WAIT" 9 || { echo "LOCK_TIMEOUT"; exit 75; }
 fi
 echo "== start $(date -u +%FT%TZ) run=$RUN"
-LIMITS=(--rm --memory "$MEMORY" --memory-swap "$MEMORY" --cpus "$CPUS" --cpu-shares 256)
 
 if [ ! -d "$CACHE/android-sdk/platform-tools" ]; then
   echo "== copying the image's SDK into $CACHE/android-sdk"

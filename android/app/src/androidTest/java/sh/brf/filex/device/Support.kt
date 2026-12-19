@@ -1,0 +1,71 @@
+package sh.brf.filex.device
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.service.notification.StatusBarNotification
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import java.security.MessageDigest
+import java.util.Base64
+import sh.brf.filex.FilexNativePlugin
+import sh.brf.filex.sync.FolderSchedule
+
+/** A server folder name no other test (or earlier run) uses. */
+fun unique(prefix: String): String = "$prefix-${System.currentTimeMillis()}-${SystemClock.uptimeMillis() % 1000}"
+
+/** What a person grants at the first "Keep on phone" (Android 13 and later ask). */
+fun grantNotifications() {
+    if (Build.VERSION.SDK_INT >= 33) {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .grantRuntimePermission(DeviceEnv.context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+    }
+}
+
+fun notifications(): NotificationManager = DeviceEnv.context.getSystemService(NotificationManager::class.java)
+
+/** The app's notifications showing now for one kept folder (SyncNotifier tags them `folder-<pin>`). */
+fun shownFor(kept: Kept): List<StatusBarNotification> =
+    notifications().activeNotifications.filter { it.tag == "folder-${kept.pinId}" }
+
+/**
+ * Marks an account as behind the app's lock, as the plugin stores a token
+ * sealed with the fingerprint key (`bio:` in filex.tokens). FolderSync only
+ * reads that mark; sealing for real needs the person (scripts/device-test.mjs
+ * does it on the screen with the emulator's PIN).
+ */
+fun markLocked(person: Person) {
+    val digest = MessageDigest.getInstance("SHA-256").digest(person.account.toByteArray(Charsets.UTF_8))
+    val key = "t." + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+    check(
+        DeviceEnv.context.getSharedPreferences("filex.tokens", Context.MODE_PRIVATE).edit()
+            .putString(key, "bio:AAAAAAAAAAAAAAAA:AAAAAAAAAAAAAAAAAAAAAA==")
+            .putString("$key.url", DeviceEnv.server)
+            .commit(),
+    )
+    check(FilexNativePlugin.sealedWithLock(DeviceEnv.context, person.account)) { "the lock mark did not take" }
+}
+
+/** No run of the folder is waiting or going (an edit made during a run would wait for the next one). */
+fun Kept.awaitIdle(seconds: Int = 120) {
+    eventually("no sync of $folder going", seconds) {
+        val infos = WorkManager.getInstance(DeviceEnv.context).getWorkInfosForUniqueWork(FolderSchedule.name(accountId, pinId)).get()
+        val busy = infos.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+        if (busy) null else true
+    }
+}
+
+/** Lets the person's folders go and revokes their keys, so the next test starts clean. */
+fun Person.forgetHere() {
+    runCatching { DeviceEnv.sync.forget(account, token) }
+}
+
+/** A shell command as `adb shell` runs it, its output read to the end (that is what waits for it). */
+fun shell(command: String): String =
+    InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).let { fd ->
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes().toString(Charsets.UTF_8) }
+    }

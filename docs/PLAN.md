@@ -647,13 +647,22 @@ optional; F-Droid follows in phase 3.**
   12 months, whichever is longer), so a store app keeps working with servers
   that update slowly. The floor moves only with that window. How the bundled
   explorer behaves with servers older than 0.66.0 is not measured yet.
-- **Gates** for an app release: typecheck + build, Android lint and unit
-  tests, an emulator smoke run (sign in, list, upload, share) on our Linux
-  build machine under its heavy-work lock, the iOS build on macOS CI, and
-  the screenshot check the filex release process already demands (English
-  store screenshots, looked at before they are uploaded). While this
-  repository is private no CI runs on it; the gates run on the build machine
-  and their record (run name, exit code, test count) goes into the merge.
+- **Gates** for an app release: the two GitHub Actions checks on its commit,
+  `android-checks` (typecheck, Node tests, build, Android lint and unit
+  tests, the debug, device-test and release builds) and
+  `android-device-tests` (the device tests on an emulator against a
+  throwaway server: the upgrade from the previous release with its accounts
+  and lock, kept folders, the Files app, two-way sync, the deletion hold,
+  folder keys, the lock, notifications; README → "Checks, device tests and
+  the release gate"); the same build again on our Linux build machine under
+  its heavy-work lock, which signs only after `scripts/release-gate.mjs`
+  found the commit on `main` with both checks passed; the iOS build on macOS
+  CI; and the screenshot check the filex release process already demands
+  (English store screenshots, looked at before they are uploaded). Both
+  checks are required on `main` by branch protection, administrators
+  included. Nobody is asked to test on a phone: what a phone shows is
+  measured by the device tests, and a behaviour they cannot reach gets the
+  nearest measurement there, not a manual step.
 
 ## 10. Updates and rollback
 
