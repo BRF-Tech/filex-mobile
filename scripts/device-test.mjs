@@ -89,6 +89,8 @@ let uiSteps = 0;
 let uiFailures = 0;
 let browserRetries = 0;
 const disabledBrowsers = [];
+const CHROME = 'com.android.chrome';
+const CUSTOM_TABS_SERVICE = 'android.support.customtabs.action.CustomTabsService';
 const totals = { tests: 0, passed: 0, failures: 0, skipped: 0, broken: 0 };
 
 /** The screen and its UI tree, for a step that failed. */
@@ -243,16 +245,26 @@ const prepared = await step('PREPARE', async () => {
   // A release that opens the page through @capacitor/browser binds Chrome's
   // Custom Tabs service, and its session names Chrome's package in the intent.
   const webview = (sh('cmd', 'webviewupdate', 'getCurrentWebViewPackage').match(/\(([\w.]+),/) || [])[1];
-  const others = new Set([...sh('cmd', 'package', 'query-activities', '--brief', ...view).matchAll(/^\s*([\w.]+)\/[\w.$]+\s*$/gm)]
-    .map((m) => m[1]).filter((p) => p !== TEST_BROWSER && p !== webview));
-  for (const p of others) {
-    sh('pm', 'disable-user', '--user', '0', p);
+  const installed = new Set([...sh('pm', 'list', 'packages').matchAll(/^package:([\w.]+)\s*$/gm)].map((m) => m[1]));
+  const browsers = () => {
+    const found = new Set();
+    for (const out of [
+      sh('cmd', 'package', 'query-activities', '--brief', ...view),
+      sh('cmd', 'package', 'query-services', '--brief', '-a', CUSTOM_TABS_SERVICE),
+    ]) {
+      for (const m of out.matchAll(/([A-Za-z][\w.]*)\/[\w.$]+/g)) found.add(m[1]);
+    }
+    if (/^package:/m.test(sh('pm', 'list', 'packages', '-e', CHROME))) found.add(CHROME);
+    return [...found].filter((p) => installed.has(p) && p !== TEST_BROWSER && p !== webview);
+  };
+  for (const p of browsers()) {
+    const said = sh('pm', 'disable-user', '--user', '0', p);
+    if (!/disabled/.test(said)) throw new Error(`could not turn ${p} off: ${said.trim()}`);
     disabledBrowsers.push(p);
   }
   const resolved = resolve();
   if (!resolved.startsWith(`${TEST_BROWSER}/`)) throw new Error(`the server's page would open in ${resolved}, not the test browser`);
-  const left = sh('cmd', 'package', 'query-activities', '--brief', ...view).match(/^\s*[\w.]+\/[\w.$]+\s*$/gm)?.map((l) => l.trim().split('/')[0])
-    .filter((p) => p !== TEST_BROWSER && p !== webview) ?? [];
+  const left = browsers();
   if (left.length) throw new Error(`these browsers still take web pages: ${left.join(', ')}`);
   const health = await api.call('GET', '/healthz');
   if (health.status !== 200) throw new Error(`the server answers /healthz with ${health.status}`);
