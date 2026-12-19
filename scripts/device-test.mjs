@@ -29,7 +29,8 @@
 // The steps (README.md, "Checks, device tests and the release gate", lists
 // what each one measures):
 //   PREPARE        screen kept on, the PIN, the stand-in browser as the
-//                  default browser (the test APK's TestBrowserActivity)
+//                  default browser (the test APK's TestBrowserActivity) and
+//                  the only one: the others are turned off until the end
 //   UPGRADE        the previous release with two accounts, one behind the
 //                  app's lock; this release installed over it: both accounts
 //                  are still there, the locked one still asks for the PIN, the
@@ -87,6 +88,7 @@ const person = (tag) => ({ email: `dt-${tag}-${fresh()}@example.org`, password: 
 let uiSteps = 0;
 let uiFailures = 0;
 let browserRetries = 0;
+const disabledBrowsers = [];
 const totals = { tests: 0, passed: 0, failures: 0, skipped: 0, broken: 0 };
 
 /** The screen and its UI tree, for a step that failed. */
@@ -236,19 +238,25 @@ const prepared = await step('PREPARE', async () => {
   const view = ['-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', `${address}/admin/login`];
   const resolve = () => sh('cmd', 'package', 'resolve-activity', '--brief', ...view).trim().split(/\r?\n/).pop();
   sh('cmd', 'role', 'add-role-holder', '--user', '0', 'android.app.role.BROWSER', TEST_BROWSER);
-  if (!resolve().startsWith(`${TEST_BROWSER}/`)) {
-    // No browser role on this image: the other browsers are turned off for the run
-    // (never the WebView's provider, which the app itself needs).
-    const webview = (sh('cmd', 'webviewupdate', 'getCurrentWebViewPackage').match(/\(([\w.]+),/) || [])[1];
-    const others = new Set([...sh('cmd', 'package', 'query-activities', '--brief', ...view).matchAll(/^\s*([\w.]+)\/[\w.$]+\s*$/gm)]
-      .map((m) => m[1]).filter((p) => p !== TEST_BROWSER && p !== webview));
-    for (const p of others) sh('pm', 'disable-user', '--user', '0', p);
+  // The other browsers are turned off for the run as well (never the WebView's
+  // provider, which the app itself needs): the default browser is not enough.
+  // A release that opens the page through @capacitor/browser binds Chrome's
+  // Custom Tabs service, and its session names Chrome's package in the intent.
+  const webview = (sh('cmd', 'webviewupdate', 'getCurrentWebViewPackage').match(/\(([\w.]+),/) || [])[1];
+  const others = new Set([...sh('cmd', 'package', 'query-activities', '--brief', ...view).matchAll(/^\s*([\w.]+)\/[\w.$]+\s*$/gm)]
+    .map((m) => m[1]).filter((p) => p !== TEST_BROWSER && p !== webview));
+  for (const p of others) {
+    sh('pm', 'disable-user', '--user', '0', p);
+    disabledBrowsers.push(p);
   }
   const resolved = resolve();
   if (!resolved.startsWith(`${TEST_BROWSER}/`)) throw new Error(`the server's page would open in ${resolved}, not the test browser`);
+  const left = sh('cmd', 'package', 'query-activities', '--brief', ...view).match(/^\s*[\w.]+\/[\w.$]+\s*$/gm)?.map((l) => l.trim().split('/')[0])
+    .filter((p) => p !== TEST_BROWSER && p !== webview) ?? [];
+  if (left.length) throw new Error(`these browsers still take web pages: ${left.join(', ')}`);
   const health = await api.call('GET', '/healthz');
   if (health.status !== 200) throw new Error(`the server answers /healthz with ${health.status}`);
-  return `browser=${resolved}`;
+  return `browser=${resolved} turned_off=${disabledBrowsers.join(',') || 'none'}`;
 }, true);
 
 if (prepared && wants('upgrade')) {
@@ -417,6 +425,7 @@ if (prepared && classes.length) {
 writeFileSync(join(args.out, 'logcat.txt'), adb('logcat', '-d', '-v', 'threadtime').raw);
 sh('locksettings', 'clear', '--old', pin);
 sh('cmd', 'role', 'remove-role-holder', '--user', '0', 'android.app.role.BROWSER', TEST_BROWSER);
+for (const p of disabledBrowsers) sh('pm', 'enable', '--user', '0', p);
 sh('rm', '-f', '/sdcard/fx-dt-ui.xml', '/sdcard/fx-smoke-ui.xml');
 
 console.log(`DEVICE_TESTS=${totals.tests} PASSED=${totals.passed} FAILURES=${totals.failures} SKIPPED=${totals.skipped} BROKEN_CLASSES=${totals.broken}`);

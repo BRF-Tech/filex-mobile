@@ -245,7 +245,8 @@ accepts only commits that passed both:
 - **`android-device-tests`**: an Android 16 emulator and a throwaway filex
   server in Docker (`ghcr.io/brf-tech/filex:latest`), driven by
   `scripts/device-test.mjs` with nobody at the screen. The app's sign-in page
-  opens in a stand-in browser from the test APK; the server's half of the
+  opens in a stand-in browser from the test APK (the emulator's other browsers
+  are turned off for the run); the server's half of the
   sign-in goes over its API, and the code comes back as the `filex://auth`
   link the real page sends.
 
