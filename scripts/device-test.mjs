@@ -364,13 +364,17 @@ if (prepared && wants('upgrade')) {
     const granted = /POST_NOTIFICATIONS: granted=true/.test(sh('dumpsys', 'package', APP));
     if (!granted) throw new Error('notifications are not allowed after "Allow"');
     await menu('menu-offline');
-    const synced = await until('Docs in Offline files, synced', (nodes) => {
-      const when = nodes.find((n) => n.pkg === APP && /^(Last synced|Son eşitleme)/.test(n.text));
-      return when && nodes.some((n) => n.pkg === APP && n.text === 'Docs' && Math.abs(n.y - when.y) < 160) && when;
-    }, 120);
-    tap(byId('offline-close')(screen()));
-    await sleep(800);
-    return `status=${JSON.stringify(synced.text)}`;
+    try {
+      // The row is one button to the accessibility tree: "Docs Last synced 08:21 PM".
+      const synced = await until('Docs in Offline files, synced', appNode((n) => n.cls === 'Button'
+        && /^Docs\s+(Last synced|Son eşitleme)/.test(n.text)), 120);
+      return `status=${JSON.stringify(synced.text)}`;
+    } finally {
+      // Left open, the sheet would take the next steps' taps.
+      const close = byId('offline-close')(screen());
+      if (shown(close)) tap(close);
+      await sleep(800);
+    }
   });
 
   await step('LIST', async () => {
