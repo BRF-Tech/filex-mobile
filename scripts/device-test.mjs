@@ -49,8 +49,10 @@
 //                  upload goes on by itself, in a new process, to the last byte
 //   DOWNLOAD       that file again, with the explorer's Download and Android's
 //                  save dialog: the same bytes on the phone
-//   PDF            a PDF's preview draws its page, and from the app's start until
-//                  then nothing is asked of any address but the server's
+//   PDF            a PDF opened from the list goes to another app on the phone
+//                  (the explorer's preview cannot draw one in a WebView), the
+//                  app's own pdf.js draws its page, and until then nothing is
+//                  asked of any address but the server's
 //   PUSH           notifications turned on in the settings of the release build,
 //                  the app's process killed, a message encrypted for the phone
 //                  sent through the stand-in UnifiedPush app: the notification
@@ -76,6 +78,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { makePdf } from './ci/make-pdf.mjs';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
@@ -596,29 +599,42 @@ if (wants('upgrade')) {
       }
       await sleep(3000);
       tap(await until('page.pdf on the screen', appNode((n) => n.text === 'page.pdf' && shown(n)), 20));
-      // The page's canvas holds the square and the text: some of it is dark, not all of it.
-      const dark = `(() => {
-        const canvas = document.querySelector('.filex-viewer-pdf__page canvas');
-        if (!canvas || !canvas.width) return null;
+      // The explorer's own words that this WebView draws no PDF, with a way to another app.
+      const other = await until('the way to another app', appNode((n) => /^(Open in new tab|Yeni sekmede aç)$/.test(n.text || n.desc) && shown(n)), 30);
+      // The app's pdf.js, as an app's own page (signing) loads it: lib/pdfjsLoader names the CDN when nobody named a worker.
+      const chunk = spawnSync('unzip', ['-Z1', args.apk], { encoding: 'utf8' }).stdout.split(/\r?\n/)
+        .filter((n) => /^assets\/public\/explorer\/pdf-.*\.js$/.test(n)).map((n) => n.split('/').pop());
+      const part = await page.evaluate(`(async () => {
+        const all = await Promise.all(${JSON.stringify(chunk)}.map((n) => import(new URL('./explorer/' + n, document.baseURI).href)));
+        const lib = all.find((m) => m.GlobalWorkerOptions && m.getDocument);
+        if (!lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + lib.version + '/legacy/build/pdf.worker.min.mjs';
+        const doc = await lib.getDocument({ data: Uint8Array.from(atob('${makePdf().toString('base64')}'), (c) => c.charCodeAt(0)) }).promise;
+        const first = await doc.getPage(1);
+        const viewport = first.getViewport({ scale: 1 });
+        const canvas = Object.assign(document.createElement('canvas'), { width: viewport.width, height: viewport.height });
+        await first.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
         const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
         let n = 0;
         for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 150) n++;
         return n / (data.length / 4);
-      })()`;
-      let part = null;
-      for (const t0 = Date.now(); !(part > 0.02 && part < 0.9); await sleep(1000)) {
-        part = await page.evaluate(dark);
-        if (Date.now() - t0 > 40_000) break;
-      }
+      })()`);
       const own = new Set([new URL(address).origin, 'https://localhost']);
       const others = [...new Set(page.requests.filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).origin).filter((o) => !own.has(o)))];
       if (others.length) throw new Error(`requests went to ${others.join(', ')}`);
       if (!page.requests.some((u) => u.startsWith(new URL(address).origin))) throw new Error('no request was seen at all');
-      if (!(part > 0.02 && part < 0.9)) throw new Error(`the page was not drawn (dark part: ${part})`);
+      if (!page.requests.some((u) => /\/pdf\.worker\.min\.mjs$/.test(u))) throw new Error('the worker was not seen');
+      // The square is 40,000 of the page's 484,704 points.
+      if (!(part > 0.07 && part < 0.12)) throw new Error(`the page was not drawn (dark part: ${part})`);
+      tap(other);
+      const read = await until('the PDF in another app', (nodes) => nodes.find((n) => n.pkg === TEST_BROWSER && n.text.startsWith('FILEX_TEST_PDF ')), 40, (nodes) => {
+        const choice = nodes.find((n) => n.text === 'Test PDF app');
+        if (choice) tap(choice);
+      });
+      if (read.text !== `FILEX_TEST_PDF %PDF- ${makePdf().length}`) throw new Error(`the other app read "${read.text}"`);
       sh('am', 'force-stop', APP);
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
       await until('the menu button', byId('menu-button'), 40);
-      return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)}`;
+      return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)} opened_in=another_app`;
     } finally {
       page.close();
     }

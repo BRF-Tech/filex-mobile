@@ -86,6 +86,8 @@ export interface OfflineUi {
 export interface OfflineTools {
   /** Opens the sheet with this account's offline files. */
   showPins: () => Promise<void>;
+  /** Fetches a file and opens it in another app. */
+  view: (path: string, name: string) => Promise<void>;
   /** Fetches a file and hands it to Android's share sheet. */
   send: (path: string, name: string) => Promise<void>;
 }
@@ -280,6 +282,10 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
     showPins: async () => {
       ui.showSheet();
       await refresh().catch(() => { ui.list.replaceChildren(emptyPins(s.fileFailed)); });
+    },
+    view: async (path, name) => {
+      const fileId = await fetchFile(path, name, false);
+      if (live()) await open(fileId);
     },
     send: async (path, name) => {
       const fileId = await fetchFile(path, name, false);

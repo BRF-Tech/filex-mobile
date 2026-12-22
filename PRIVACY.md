@@ -63,10 +63,10 @@ server. Uninstalling the app deletes everything it kept.
   takes from the web load only when you say so. Office files and diagrams open
   with the ONLYOFFICE or draw.io address your server's administrator set.
 
-**0.2.0-beta.1 and 0.2.0-beta.2 do not keep to this.** When you open a PDF,
-they fetch a piece of the PDF viewer (the pdf.js worker) from a public CDN,
-`cdn.jsdelivr.net`. The request carries your IP address and the viewer's
-version, not the file or its name. The next release carries that piece itself.
+**0.2.0-beta.1 and 0.2.0-beta.2 do not keep to this.** On a page that draws a
+PDF inside the app, as the one for signing does, they fetch a piece of pdf.js
+(its worker) from a public CDN, `cdn.jsdelivr.net`. The request carries your
+IP address and the piece's version, not the file or its name. The next release carries that piece itself.
 
 ## Permissions
 

@@ -8,11 +8,11 @@ not in a release yet.
 
 ## Needed in the build
 
-**The app's own copy of pdf.js's worker.** In 0.2.0-beta.1 and beta.2 a PDF
-preview takes it from `cdn.jsdelivr.net`, so "nothing to a third party" is not
+**The app's own copy of pdf.js's worker.** In 0.2.0-beta.1 and beta.2 a page
+that draws a PDF (signing) takes it from `cdn.jsdelivr.net`, so "nothing to a third party" is not
 true of them, and Apple 2.5.2 forbids running a downloaded script. The camera
-backup's branch puts the worker in the package, with a test that a PDF preview
-asks no other address. Submit only a build that has it, to either store.
+backup's branch puts the worker in the package, with a test that drawing a
+PDF asks no other address. Submit only a build that has it, to either store.
 
 ## Two builds
 

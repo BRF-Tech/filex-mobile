@@ -23,6 +23,18 @@
             </intent-filter>
         </activity>
 
+        <!-- A stand-in PDF app. -->
+        <activity
+            android:name="sh.brf.filex.device.TestPdfActivity"
+            android:exported="true"
+            android:label="Test PDF app">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
         <!-- A stand-in UnifiedPush distributor for PushTest. -->
         <receiver
             android:name="sh.brf.filex.device.TestDistributor"

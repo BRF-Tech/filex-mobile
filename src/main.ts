@@ -427,6 +427,17 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
     if (typeof said?.path === 'string') folder = said.path;
   });
+  // Android's WebView draws no PDF: the explorer then offers the file in a new
+  // tab, which carries no key. The phone's own PDF app gets it instead.
+  el.addEventListener('click', (ev) => {
+    const link = (ev.target as Element).closest?.<HTMLAnchorElement>('.fe-preview__fallback a[target="_blank"]');
+    if (!link || !supportsPins() || !link.href.startsWith(serverUrl(account.serverUrl, '/api/files/').toString())) return;
+    const path = new URL(link.href).searchParams.get('path');
+    if (!path) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    void tools.view(path, baseName(path)).catch(() => transfer(s.fileFailed, true));
+  }, true);
   slot.append(el);
   current = { account, token, tools };
   adoptExplorerTheme(el);
