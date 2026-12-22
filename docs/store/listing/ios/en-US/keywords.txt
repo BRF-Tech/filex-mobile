@@ -1,0 +1,1 @@
+self-hosted,cloud,files,storage,nas,backup,sync,photos,upload,webdav,s3,sftp,drive,offline
