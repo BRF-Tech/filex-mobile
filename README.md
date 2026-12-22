@@ -285,6 +285,7 @@ accepts only commits that passed both:
 | The previous release (built from its tag) with two accounts, one behind the app's lock, updated in place: both accounts still saved, the locked one still asks for the PIN, the other opens without it | `UPGRADE` step |
 | This release's own sign-in opens the browser on the first tap and adds a third account | `SIGNIN` step |
 | The app's process killed while the person is in the browser: the code that comes back starts the app and still ends the sign-in | `SIGNIN_KILLED` step |
+| The tests' own footing: Android's lock screen comes up in the middle of a step, and the step enters the PIN and goes on | `LOCK_SCREEN` step |
 | "Keep on phone" asks for notifications, and the folder is listed in Offline files with its last sync | `KEEP` step |
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
 | 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |

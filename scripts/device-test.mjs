@@ -39,6 +39,8 @@
 //   SIGNIN         this release's own sign-in, a third account
 //   SIGNIN_KILLED  a fourth; the app's process is killed while the browser is
 //                  in front, and the code that comes back still ends the sign-in
+//   LOCK_SCREEN    Android's own lock screen brought up in the middle of a step:
+//                  the wait enters the PIN and goes on (this script's own check)
 //   KEEP           "Keep on phone" on a folder asks for notifications, and the
 //                  folder is listed in Offline files with its last sync
 //   LIST, SHARE    the file list, and a file shared from another app uploaded
@@ -61,6 +63,8 @@
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
 //   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
 //   LockTest and LockAfterRestartTest
+//
+// A step whose earlier step failed is not run, and is a failure that says so.
 //
 // Each step prints NAME=pass|fail SECS=<s>, each class CLASS=<name> tests=
 // passed= failures= skipped=, then DEVICE_TESTS= PASSED= FAILURES= SKIPPED=,
@@ -98,8 +102,8 @@ const wants = (name) => !only || only.has(name.toLowerCase());
 mkdirSync(args.out, { recursive: true });
 
 const ADB = args.adb || process.env.ADB || 'adb';
-const dev = device(args.serial, ADB);
-const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus } = dev;
+const dev = device(args.serial, ADB, { pin });
+const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus, lockScreen, unlockScreen } = dev;
 const api = serverApi(args['host-server']);
 const address = args.server.replace(/\/$/, '');
 const secs = (t0) => Math.round((Date.now() - t0) / 1000);
@@ -125,44 +129,55 @@ function evidence(name) {
   }
 }
 
-/**
- * The lock screen out of the way. Right after a boot it can come up seconds
- * after the emulator says it has booted, after PREPARE dismissed it and set
- * the PIN, and then covers the app and the system picker until the PIN is
- * entered. While it shows, the focused window is SystemUI's NotificationShade.
- */
-/** The focus says so only while no window is on its way; the window policy says it either way. */
-const locked = () => /NotificationShade/.test(focus()) || /^\s*showing=true\s*$/m.test(sh('dumpsys', 'window', 'policy'));
-async function unlockScreen() {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (!locked()) return;
-    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
-    sh('wm', 'dismiss-keyguard');
-    await sleep(1500);
-    if (locked()) {
-      dev.type(pin);
-      sh('input', 'keyevent', '66');
-      await sleep(2000);
-    }
-  }
-  if (locked()) throw new Error('the lock screen does not go away');
-}
+/** The steps that did not pass, each with the step that failed first. */
+const failed = new Map();
 
-async function step(name, fn, always = false) {
+/**
+ * One step. `needs`: the steps it builds on; when one of them failed it cannot
+ * run, and says so (as a failure) instead of timing out on a screen that was
+ * never reached.
+ */
+async function step(name, fn, { always = false, needs = [] } = {}) {
   if (!always && !wants(name)) return true;
   uiSteps++;
   const t0 = Date.now();
+  const blocker = needs.find((n) => failed.has(n));
+  if (blocker) {
+    const root = failed.get(blocker);
+    failed.set(name, root);
+    uiFailures++;
+    console.log(`${name}=fail SECS=0 reason="${root} failed, not run"`);
+    return false;
+  }
   try {
     if (name !== 'PREPARE') await unlockScreen();
     const note = await fn();
-    console.log(`${name.toUpperCase()}=pass SECS=${secs(t0)}${note ? ` ${note}` : ''}`);
+    console.log(`${name}=pass SECS=${secs(t0)}${note ? ` ${note}` : ''}`);
     return true;
   } catch (err) {
+    failed.set(name, name);
     uiFailures++;
-    console.log(`${name.toUpperCase()}=fail SECS=${secs(t0)} reason=${JSON.stringify(String(err?.message ?? err))}`);
+    console.log(`${name}=fail SECS=${secs(t0)} reason=${JSON.stringify(String(err?.message ?? err))}`);
     evidence(name.toLowerCase());
+    // Whatever it left open (a sheet, the browser, the shade) is not the next step's to find.
+    if (name !== 'PREPARE' && versionName()) {
+      sh('cmd', 'statusbar', 'collapse');
+      sh('am', 'force-stop', APP);
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    }
     return false;
   }
+}
+
+/** Android's lock screen, brought up as the power button does it. */
+async function raiseLockScreen() {
+  sh('input', 'keyevent', 'KEYCODE_SLEEP');
+  for (const t0 = Date.now(); !lockScreen(); await sleep(500)) {
+    if (Date.now() - t0 > 20_000) throw new Error('the lock screen did not come up');
+  }
+  sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+  await sleep(1000);
+  if (!lockScreen()) throw new Error('the lock screen did not stay up');
 }
 
 function install(apk, ...flags) {
@@ -276,7 +291,7 @@ adb('logcat', '-c');
 const plain = person('plain');
 const locked = person('locked');
 
-const prepared = await step('PREPARE', async () => {
+await step('PREPARE', async () => {
   sh('svc', 'power', 'stayon', 'true');
   sh('settings', 'put', 'system', 'screen_off_timeout', '1800000');
   sh('input', 'keyevent', 'KEYCODE_WAKEUP');
@@ -284,6 +299,19 @@ const prepared = await step('PREPARE', async () => {
   sh('locksettings', 'clear', '--old', pin);
   const set = sh('locksettings', 'set-pin', pin);
   if (!/set/i.test(set)) throw new Error(`the screen lock: ${set.trim()}`);
+  // Until the PIN has been entered once, the lock screen of a boot can still
+  // come up over anything: it is brought up here and answered, and has to stay
+  // away before the first step starts.
+  await raiseLockScreen();
+  for (let away = 0, t0 = Date.now(); away < 5; await sleep(1000)) {
+    if (Date.now() - t0 > 90_000) throw new Error('the lock screen does not stay away');
+    if (lockScreen()) {
+      await unlockScreen();
+      away = 0;
+    } else {
+      away++;
+    }
+  }
   if (args['test-apk']) install(args['test-apk'], '-r', '-t');
   // The stand-in browser takes the sign-in page: the default browser.
   const view = ['-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', `${address}/admin/login`];
@@ -318,9 +346,9 @@ const prepared = await step('PREPARE', async () => {
   const health = await api.call('GET', '/healthz');
   if (health.status !== 200) throw new Error(`the server answers /healthz with ${health.status}`);
   return `browser=${resolved} turned_off=${disabledBrowsers.join(',') || 'none'}`;
-}, true);
+}, { always: true });
 
-if (prepared && wants('upgrade')) {
+if (wants('upgrade')) {
   await step('UPGRADE', async () => {
     if (!args['old-apk'] || !args.apk) throw new Error('needs --old-apk and --apk');
     const admin = await api.login(args['admin-email'], adminPassword);
@@ -361,7 +389,7 @@ if (prepared && wants('upgrade')) {
     tap(await until(`${plain.email} on Connect`, savedAccount(plain.email), 10));
     await fileView(plain.email, { noPrompt: true });
     return `from=${before} to=${after} browser_retries=${browserRetries}`;
-  });
+  }, { needs: ['PREPARE'] });
 
   await step('SIGNIN', async () => {
     // This release's own sign-in: a third account, added beside the two.
@@ -373,7 +401,7 @@ if (prepared && wants('upgrade')) {
     await signIn(third, false);
     if (browserRetries !== before) throw new Error('this release needed the browser opened again');
     return `account=${third.email}`;
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('SIGNIN_KILLED', async () => {
     // Android takes the app's process while the person is in the browser: the
@@ -394,7 +422,17 @@ if (prepared && wants('upgrade')) {
       },
     });
     return `account=${fourth.email}`;
-  });
+  }, { needs: ['UPGRADE'] });
+
+  await step('LOCK_SCREEN', async () => {
+    // Android's lock screen in the middle of a step: the wait answers it and goes on.
+    await until('the menu button', byId('menu-button'), 10);
+    await raiseLockScreen();
+    if (screen().some((n) => n.pkg === APP)) throw new Error('the app shows over the lock screen');
+    await until('the menu button, behind the lock screen', byId('menu-button'), 10);
+    if (lockScreen()) throw new Error('the lock screen is still up');
+    return 'raised=1 cleared=1';
+  }, { needs: ['UPGRADE'] });
 
   await step('KEEP', async () => {
     const row = await until('Docs', appNode((n) => n.text === 'Docs' && n.cls === 'TextView'), 10);
@@ -423,13 +461,13 @@ if (prepared && wants('upgrade')) {
       if (shown(close)) tap(close);
       await sleep(800);
     }
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('LIST', async () => {
     const want = ['readme.txt', 'Docs', 'Photos'];
     await until(`the names ${want.join(', ')}`, (nodes) => want.every((w) => nodes.some((n) => n.pkg === APP && n.text === w)), 20);
     return `names=${want.length}`;
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('SHARE', async () => {
     const name = `filex-dt-${Date.now()}.txt`;
@@ -441,7 +479,7 @@ if (prepared && wants('upgrade')) {
       shared.done();
     }
     return `file=${name}`;
-  });
+  }, { needs: ['UPGRADE'] });
 
   /** KILLED's file on the server, which DOWNLOAD fetches again. */
   let big = null;
@@ -504,7 +542,7 @@ if (prepared && wants('upgrade')) {
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
     big = { name, sha256: shared.sha256, bytes: file.size };
     return `megabytes=${megabytes} killed_after=${JSON.stringify(sent)} ended_after=${secs(killed)}s`;
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('DOWNLOAD', async () => {
     if (!big) throw new Error('KILLED left no file on the server');
@@ -537,7 +575,7 @@ if (prepared && wants('upgrade')) {
     sh('rm', '-f', saved);
     if (got !== big.sha256) throw new Error('the phone has other bytes than the server');
     return `megabytes=${big.bytes / 1048576} in=${took}s`;
-  });
+  }, { needs: ['KILLED'] });
 
   await step('PDF', async () => {
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
@@ -579,7 +617,7 @@ if (prepared && wants('upgrade')) {
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
       await until('the menu button', byId('menu-button'), 40);
     }
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('PUSH', async () => {
     const port = Number(args['push-port'] ?? 5213);
@@ -631,7 +669,7 @@ if (prepared && wants('upgrade')) {
       sh('cmd', 'statusbar', 'collapse');
       push.close();
     }
-  });
+  }, { needs: ['UPGRADE'] });
 
   if (args['without-backup-apk']) {
     await step('NO_BACKUP', async () => {
@@ -648,7 +686,7 @@ if (prepared && wants('upgrade')) {
       const asked = sh('dumpsys', 'package', APP).match(/READ_MEDIA_\w+|ACCESS_MEDIA_LOCATION|READ_EXTERNAL_STORAGE/g);
       if (asked) throw new Error(`the package asks for ${[...new Set(asked)].join(', ')}`);
       return `title=${JSON.stringify(title.text)}`;
-    });
+    }, { needs: ['UPGRADE'] });
   }
 }
 
@@ -702,7 +740,7 @@ function runClass(cls) {
 }
 
 const classes = CLASSES.filter(wants);
-if (prepared && classes.length) {
+if (classes.length) {
   const ready = await step('INSTALL_DEBUG', async () => {
     if (!args['debug-apk'] || !args['test-apk']) throw new Error('needs --debug-apk and --test-apk');
     // The release is signed with another key than the debug build and its tests.
@@ -710,11 +748,16 @@ if (prepared && classes.length) {
     install(args['debug-apk']);
     install(args['test-apk'], '-r', '-t');
     return `version=${versionName()}`;
-  }, true);
+  }, { always: true, needs: ['PREPARE'] });
   if (ready) {
     for (const cls of classes) {
       await unlockScreen().catch((err) => console.log(`LOCK_SCREEN before ${cls}: ${err.message}`));
       runClass(cls);
+    }
+  } else {
+    for (const cls of classes) {
+      totals.broken++;
+      console.log(`CLASS=${cls} tests=0 passed=0 failures=0 skipped=0 SECS=0 broken="${failed.get('INSTALL_DEBUG')} failed, not run"`);
     }
   }
 }

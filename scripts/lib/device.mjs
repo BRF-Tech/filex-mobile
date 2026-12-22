@@ -28,7 +28,12 @@ export const shown = (n) => Boolean(n && n.w > 0 && n.h > 0);
 /** The app's own control with this HTML id (uiautomator shows it as resource-id). */
 export const byId = (id) => (nodes) => nodes.find((n) => n.id === id && n.pkg === APP);
 
-export function device(serial, adbPath) {
+/**
+ * `pin`: the screen lock the script itself has set. With it, a wait that finds
+ * Android's lock screen in the way enters it and goes on waiting; without it
+ * the lock screen is left alone.
+ */
+export function device(serial, adbPath, { pin } = {}) {
   const ADB = adbPath || process.env.ADB || 'adb';
   function adb(...rest) {
     const r = spawnSync(ADB, ['-s', serial, ...rest], { encoding: 'buffer', maxBuffer: 64 << 20 });
@@ -100,10 +105,42 @@ export function device(serial, adbPath) {
     type(text);
   }
 
+  /** Android's own lock screen is up. The app's lock prompt and the pulled-down notifications are SystemUI's as well, and are not it. */
+  const lockScreen = () => /^\s*showing=true\s*$/m.test(sh('dumpsys', 'window', 'policy'));
+
+  /** Android's lock screen out of the way, whatever is under it. */
+  async function unlockScreen() {
+    if (!lockScreen()) return;
+    if (!pin) throw new Error('the lock screen is up and there is no PIN for it');
+    for (let attempt = 0; attempt < 5; attempt++) {
+      sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+      sh('wm', 'dismiss-keyguard');
+      await sleep(1500);
+      if (!lockScreen()) return;
+      type(pin);
+      sh('input', 'keyevent', '66');
+      await sleep(2000);
+      if (!lockScreen()) return;
+    }
+    throw new Error('the lock screen does not go away');
+  }
+
   async function until(what, find, seconds, act) {
-    const end = Date.now() + seconds * 1000;
+    let end = Date.now() + seconds * 1000;
+    let unlocks = 0;
     for (;;) {
       let nodes = screen();
+      // The lock screen can come up at any moment (the emulator's own does, some
+      // time after a boot). Only when nothing of the app shows, so a wait costs
+      // no more than before, and before `find`: it is never what is waited for.
+      if (pin && !nodes.some((n) => n.pkg === APP) && lockScreen()) {
+        if (++unlocks > 3) throw new Error(`the lock screen keeps coming back, waiting for ${what}`);
+        const t0 = Date.now();
+        await unlockScreen();
+        end += Date.now() - t0;
+        console.log(`LOCK_SCREEN_CLEARED waiting_for=${JSON.stringify(what)}`);
+        continue;
+      }
       // The phone's autofill service offering to keep the test sign-in: always "no".
       const keep = nodes.find((n) => n.pkg === 'android' && n.id === 'autofill_save_no');
       if (keep) {
@@ -124,7 +161,7 @@ export function device(serial, adbPath) {
 
   const screenshot = () => adb('exec-out', 'screencap', '-p').raw;
 
-  return { adb, sh, screen, tap, longPress, keyboardDown, type, fill, until, focus, screenshot };
+  return { adb, sh, screen, tap, longPress, keyboardDown, type, fill, until, focus, screenshot, lockScreen, unlockScreen };
 }
 
 /**
