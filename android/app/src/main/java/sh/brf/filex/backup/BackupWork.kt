@@ -96,7 +96,7 @@ object BackupSchedule {
 
     fun now(context: Context, account: String) {
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
-            .setInputData(workDataOf(BackupWorker.ACCOUNT to account))
+            .setInputData(workDataOf(BackupWorker.ACCOUNT to account, BackupWorker.ASKED to true))
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .addTag(TAG)
@@ -148,6 +148,11 @@ class CameraWatchWorker(context: Context, params: WorkerParameters) : CoroutineW
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val account = inputData.getString(ACCOUNT) ?: return Result.success()
+        if (!inputData.getBoolean(ASKED, false)) {
+            // Android can start a pass on a state a moment old (the charger just pulled).
+            val settings = BackupCenter.get(applicationContext).settings(account)
+            if (settings.enabled && !BackupSchedule.conditionsMet(applicationContext, settings)) return Result.retry()
+        }
         // A pass asked for while one is going waits for it, then finds what is left.
         return locks.getOrPut(account) { Mutex() }.withLock {
             when (withContext(Dispatchers.IO) { BackupRun(applicationContext).run(account) }) {
@@ -159,6 +164,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         const val ACCOUNT = "account"
+        /** "Back up now": the person's conditions do not hold it back. */
+        const val ASKED = "asked"
         private const val MAX_ATTEMPTS = 8
         private val locks = ConcurrentHashMap<String, Mutex>()
     }

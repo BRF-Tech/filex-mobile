@@ -1,5 +1,6 @@
 package sh.brf.filex.device
 
+import android.net.ConnectivityManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.getcapacitor.JSObject
 import io.github.mgarmash.filex.model.RemotePath
@@ -83,6 +84,8 @@ class UploadTest {
             runBlocking { person.api.mkdir(folder) }
             shell("svc wifi disable")
             shell("svc data disable")
+            val network = DeviceEnv.context.getSystemService(ConnectivityManager::class.java)
+            eventually("no network", 60) { if (network.activeNetwork == null) true else null }
             // Offline nothing starts: the page is told, and keeps the files.
             val offline = shared("offline.txt", text("x"))
             val refused = runCatching { take(person, folder, listOf(offline)) }.exceptionOrNull()

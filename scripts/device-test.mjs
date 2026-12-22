@@ -479,11 +479,19 @@ if (prepared && wants('upgrade')) {
     if (focus().startsWith(`${APP}/`)) throw new Error('the app came to the front by itself');
     if (next === old) throw new Error('the process was not killed');
     if (file.size !== megabytes * 1048576) throw new Error(`the server has ${file.size} bytes`);
-    const res = await fetch(`${args['host-server'].replace(/\/$/, '')}/api/files/manager?action=download&path=${encodeURIComponent(`Files://${name}`)}`, { headers: { Cookie: cookie } });
-    if (res.status !== 200) throw new Error(`reading it back: HTTP ${res.status}`);
-    const digest = createHash('sha256');
-    for await (const chunk of res.body) digest.update(chunk);
-    if (digest.digest('hex') !== shared.sha256) throw new Error('the server has other bytes than the phone sent');
+    // The server lists the file a moment before it has put its bytes in place.
+    let back;
+    for (let i = 0; i < 10 && back !== shared.sha256; i++) {
+      if (i) await sleep(3000);
+      back = await (async () => {
+        const res = await fetch(`${args['host-server'].replace(/\/$/, '')}/api/files/manager?action=download&path=${encodeURIComponent(`Files://${name}`)}`, { headers: { Cookie: cookie } });
+        if (res.status !== 200) return `HTTP ${res.status}`;
+        const digest = createHash('sha256');
+        for await (const chunk of res.body) digest.update(chunk);
+        return digest.digest('hex');
+      })().catch((error) => error.message);
+    }
+    if (back !== shared.sha256) throw new Error(`the server has other bytes than the phone sent (${back})`);
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
     big = { name, sha256: shared.sha256, bytes: file.size };
     return `megabytes=${megabytes} killed_after=${JSON.stringify(sent)} ended_after=${secs(killed)}s`;
@@ -523,6 +531,8 @@ if (prepared && wants('upgrade')) {
   });
 
   await step('PDF', async () => {
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    await until('the menu button', byId('menu-button'), 40);
     const page = await webview(ADB, args.serial, pid());
     try {
       page.requests.length = 0;

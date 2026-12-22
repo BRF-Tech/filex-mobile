@@ -197,7 +197,7 @@ class PushCenter private constructor(private val context: Context) {
         if (!on(account) || !allowed()) return
         val secret = FilexNativePlugin.sealedWithLock(context, account)
         val tag = "push-$instance-" + news.tag.ifEmpty { news.id.toString() }
-        val generic = Notification.Builder(context, CHANNEL)
+        fun generic() = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(context.getString(R.string.app_name))
             .setContentText(context.getString(R.string.push_hidden))
@@ -207,9 +207,10 @@ class PushCenter private constructor(private val context: Context) {
             .putExtra(EXTRA_ACCOUNT, account)
             .putExtra(EXTRA_ID, news.id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val public = generic.build()
+        // Its own builder each time: build() hands back the builder's one
+        // notification, which must not become its own public version.
         val builder = if (secret) {
-            generic
+            generic()
         } else {
             Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
@@ -223,7 +224,7 @@ class PushCenter private constructor(private val context: Context) {
             builder
                 .setCategory(Notification.CATEGORY_SOCIAL)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setPublicVersion(public)
+                .setPublicVersion(generic().build())
                 .setOnlyAlertOnce(!news.again)
                 .setAutoCancel(true)
                 .setContentIntent(PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
