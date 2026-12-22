@@ -585,7 +585,9 @@ if (wants('upgrade')) {
       page.requests.length = 0;
       await page.send('Page.enable');
       await page.send('Page.reload');
-      const row = await until('page.pdf in the list', appNode((n) => n.text === 'page.pdf'), 60);
+      // The steps before have put files above it.
+      const row = await until('page.pdf in the list', appNode((n) => n.text === 'page.pdf' && shown(n)), 60, () =>
+        page.evaluate(`document.querySelector('[data-fe-path="Files://page.pdf"]')?.scrollIntoView({ block: 'center' })`));
       tap(row);
       // The page's canvas holds the square and the text: some of it is dark, not all of it.
       const dark = `(() => {
@@ -633,12 +635,26 @@ if (wants('upgrade')) {
       await signIn(fifth, false, { server: at.origin });
 
       await menu('menu-settings');
-      const toggle = (on) => (nodes) => { const n = byId('set-push-on')(nodes); return shown(n) && n.checked === on && n; };
-      tap(await until('the notification switch', toggle(false), 20));
-      await until('notifications turned on', toggle(true), 40, async (nodes) => {
-        const allow = nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_allow_button');
-        if (allow) tap(allow);
-      });
+      // uiautomator does not say whether a WebView's switch is on: the page does, once the change is through.
+      const pushSwitch = (nodes) => { const n = byId('set-push-on')(nodes); return shown(n) && n; };
+      const turned = async (on) => {
+        const page = await webview(ADB, args.serial, pid());
+        try {
+          for (const t0 = Date.now(); ; await sleep(500)) {
+            const now = await page.evaluate("(({ checked, disabled }) => disabled ? null : checked)(document.getElementById('set-push-on'))");
+            if (now === on) return;
+            if (Date.now() - t0 > 40_000) throw new Error(`the notification switch did not turn ${on ? 'on' : 'off'}: ${await page.evaluate("document.getElementById('set-push-why').textContent.trim()") || 'no reason given'}`);
+          }
+        } finally {
+          page.close();
+        }
+      };
+      const flip = await until('the notification switch', pushSwitch, 20);
+      await turned(false);
+      tap(flip);
+      const allowed = () => /POST_NOTIFICATIONS: granted=true/.test(sh('dumpsys', 'package', APP));
+      if (!allowed()) tap(await until('the notification question', (nodes) => nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_allow_button'), 30));
+      await turned(true);
       const { subscription } = push.seen;
       if (subscription?.kind !== 'unifiedpush') throw new Error(`the server got ${JSON.stringify(Object.keys(subscription ?? {}))}`);
 
@@ -659,8 +675,10 @@ if (wants('upgrade')) {
       await until('notes.txt, where the notification leads', appNode((n) => n.text === 'notes.txt'), 60);
 
       await menu('menu-settings');
-      tap(await until('the notification switch, still on', toggle(true), 20));
-      await until('notifications turned off', toggle(false), 30);
+      const still = await until('the notification switch', pushSwitch, 20);
+      await turned(true);
+      tap(still);
+      await turned(false);
       if (!push.seen.deleted) throw new Error('the server was not told that notifications are off');
       const close = byId('settings-close')(screen());
       if (shown(close)) tap(close);
