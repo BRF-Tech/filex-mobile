@@ -6,21 +6,35 @@ with that build's manifest and privacy manifest first. Rows marked
 *when released* belong to the camera backup, notifications and iOS, which are
 not in a release yet.
 
-## Stops both stores
+## Needed in the build
 
-**A PDF preview fetches a script from a third party.** The packaged explorer
-(0.69.2, and 0.73.2) takes pdf.js's worker from `cdn.jsdelivr.net` unless the
-host names its own copy (`pdfWorkerUrl`), and the app names none. Found by
-reading the code on 2026-12-23, not measured on a phone. Until the worker is in
-the package:
+**The app's own copy of pdf.js's worker.** In 0.2.0-beta.1 and beta.2 a PDF
+preview takes it from `cdn.jsdelivr.net`, so "nothing to a third party" is not
+true of them, and Apple 2.5.2 forbids running a downloaded script. The camera
+backup's branch puts the worker in the package, with a test that a PDF preview
+asks no other address. Submit only a build that has it, to either store.
 
-- "talks to the server you add" and "nothing to a third party" are not true of
-  a PDF preview, on the listing, in [PRIVACY.md](../../PRIVACY.md) and in the
-  privacy page;
-- the app runs a script it downloaded, which Apple 2.5.2 forbids.
+## Two builds
 
-Done when a PDF preview works with the phone able to reach only the filex
-server.
+The same app, package name and signature (decided 2026-12-23):
+
+| | Full | Without the camera backup |
+| --- | --- | --- |
+| Where | GitHub Releases, F-Droid; Play first | Play, only if Google refuses the photo and video declaration |
+| Photo and video permissions, `ACCESS_MEDIA_LOCATION` | yes | none in the merged manifest: check with `aapt2 dump permissions` |
+| Declaration | the one below | none |
+| Listing | with "BACK UP YOUR PHOTOS" | without it, and without screenshot 7 |
+| Data safety | **No**; fallback as below | **No**; Photos and videos leaves the fallback list |
+| Review note | with the backup step | without it |
+
+1. Submit the full build with the declaration and the video.
+2. If Google refuses: read the reason, answer once if it is a misunderstanding.
+3. Otherwise upload the other build **on every active track**, so no active
+   release asks for the permissions, and change the listing, screenshots and
+   review note with it. Play does not take a version code twice: the second
+   build needs a higher one than the refused upload.
+4. The listing then says nothing about the backup, nor that another version has
+   it.
 
 ## Google Play
 
@@ -35,7 +49,7 @@ Why: "collect" is data sent off the device to the developer or for them. Files,
 the account name and the key go only to the server the person typed in, which we
 do not run and cannot reach. The help page does not name self-hosted servers
 (unverified); if Play disagrees, the fallback is to declare Files and docs,
-Photos and videos, and Name as collected, optional, for app functionality,
+Photos and videos (full build), and Name as collected, optional, for app functionality,
 encrypted in transit **No** (http is allowed on a home network).
 
 ### Permissions
@@ -78,8 +92,8 @@ Where the data goes, for either:
 > picker, which need no permission.
 
 ⚠ Google's page names gallery apps as the main example and does not mention
-photo backup apps, so a refusal is possible. Plan for it: a Play build without
-the camera backup and these permissions. Record a short video of turning the
+photo backup apps, so a refusal is possible: then the
+[other build](#two-builds). Record a short video of turning the
 backup on (the switch, the permission question, the folder, a new photo
 arriving), in case the reviewer asks.
 
@@ -187,7 +201,7 @@ password go **only** into the stores' private fields. Text for both:
 > The server is reset every night at about 02:40 UTC: uploads disappear and the
 > phone is signed out. Sign in again if that happens.
 
-*When released:* add "Menu, camera backup: choose a folder and tap Back up now".
+*When released, full build only:* add "Menu, camera backup: choose a folder and tap Back up now".
 Check the names in steps 3 and 4 against the server on the day.
 
 ## Screenshots
@@ -206,7 +220,7 @@ frame in the App Store is refused.
 | 4 | Offline files with a kept folder | With you when you are offline | Bağlantı yokken de yanınızda |
 | 5 | The lock screen, dark | Locked with your fingerprint or face | Parmak iziniz ya da yüzünüzle kilitli |
 | 6 | Connect with two saved accounts | More than one server | Birden fazla sunucu |
-| 7 | Camera backup settings *(when released)* | Back up your photos | Fotoğraflarınızı yedekleyin |
+| 7 | Camera backup settings *(when released; full build only)* | Back up your photos | Fotoğraflarınızı yedekleyin |
 | 8 | A filex notification *(when released)* | Know when something changes | Değişiklikten haberiniz olsun |
 
 | Store | Needed |

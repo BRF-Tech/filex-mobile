@@ -5,7 +5,8 @@ merge request template read on 2026-12-23.
 
 - `build-explorer.mjs` builds the explorer from
   [filex's source](https://github.com/BRF-Tech/filex) and compares it with the
-  npm package. The `fdroid-explorer` workflow runs it for every pinned version.
+  npm package. For F-Droid it takes the place of the npm package's files, and
+  the normal `npm run build` goes on from there. The `fdroid-explorer` workflow runs it for every pinned version.
 - `sh.brf.filex.yml` is the draft for fdroiddata's `metadata/`. The version,
   the commit, the Node version and its checksum are placeholders.
 
@@ -27,11 +28,16 @@ go in from about **2027-06-12**, unless F-Droid is asked for an exception.
 
 Read all of them again on the day of the request.
 
+**Decided on 2026-12-23**, the sentence for the merge request:
+
+> AI tools helped in developing this app. Its design and every decision in it
+> were made by the project's owner and its community.
+
 ## Before the request
 
 - [ ] The 6 months above.
-- [ ] A PDF preview fetches nothing from a CDN
-  ([forms.md](../../docs/store/forms.md#stops-both-stores)).
+- [ ] A release whose PDF preview fetches nothing from a CDN
+  ([forms.md](../../docs/store/forms.md#needed-in-the-build)).
 - [ ] filex's source as a git submodule at `third_party/filex`, moved with every
   change of the `@brftech/filex` pin (F-Droid prefers submodules to srclibs;
   `build-explorer.mjs` refuses a source that is not the pinned version).

@@ -7,7 +7,8 @@
 //   --source DIR   a checkout of https://github.com/BRF-Tech/filex at the tag
 //                  v<version of @brftech/filex in package.json>. It writes
 //                  node_modules and dist into it
-//   --out DIR      where the explorer goes (default public/explorer, replaced)
+//   --out DIR      where it goes, replaced (default node_modules/@brftech/filex/dist,
+//                  in place of npm's files: `npm run build` then does the rest)
 //   --compare DIR  the npm package's dist: exit 1 unless every file is the same
 //
 // The build is the one filex's release runs: pnpm at the version its
@@ -25,7 +26,8 @@ const fail = (message) => { console.error(`[build-explorer] ${message}`); proces
 if (!args.source) fail('usage: build-explorer.mjs --source DIR [--out DIR] [--compare DIR]');
 
 const source = path.resolve(args.source);
-const out = path.resolve(args.out ?? path.join(root, 'public', 'explorer'));
+const out = path.resolve(args.out ?? path.join(root, 'node_modules/@brftech/filex/dist'));
+if (args.compare && path.resolve(args.compare) === out) fail('--compare needs another --out: it would compare the build with itself');
 const json = (...p) => JSON.parse(readFileSync(path.join(...p), 'utf8'));
 
 const wanted = json(root, 'package.json').dependencies['@brftech/filex'];

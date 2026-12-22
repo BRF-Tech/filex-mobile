@@ -30,8 +30,9 @@ the Turkish lines are the Turkish listing's text.
 The listing is in [listing/android](listing/android). It describes the released
 app only.
 
-**Add when released** (a section of the full description, after "KEEP FILES WITH
-YOU"):
+**Add when released** (sections of the full description, after "KEEP FILES WITH
+YOU"). "BACK UP YOUR PHOTOS" belongs to the full build only: leave it out when
+Play carries [the other one](forms.md#two-builds).
 
 > BACK UP YOUR PHOTOS
 > • Copy new photos and videos to a folder on your own server, in the

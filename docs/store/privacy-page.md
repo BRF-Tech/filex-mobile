@@ -1,7 +1,7 @@
 <!--
 Draft of the mobile privacy page for docs.filex.sh (English, then Turkish).
 Publish the text below this comment as it is, after:
-1. the PDF preview no longer fetches its worker from a CDN (forms.md, "Stops both stores");
+1. a release carries its own pdf.js worker (forms.md, "Needed in the build");
 2. every part marked "When released" matches a release, or is taken out;
 3. the date is set to the day it goes live.
 Keep it in step with PRIVACY.md.
@@ -42,7 +42,8 @@ Keychain entry after an app is deleted.
 
 ## Photos *(When released)*
 
-The camera backup is off until you turn it on. The app then reads your photos
+The camera backup may be missing from the version on Google Play; that version
+does not ask for your photos. Where it exists, it is off until you turn it on. The app then reads your photos
 and, if you choose, your videos, and copies them, including the place stored in
 a photo, to the folder you picked on your server. They go nowhere else. If you
 allow only some photos, only those are copied. The app keeps a list of what it
@@ -125,7 +126,8 @@ Zinciri kaydını tutabilir.
 
 ## Fotoğraflar *(Yayınlanınca)*
 
-Kamera yedeği siz açana kadar kapalıdır. Açınca uygulama fotoğraflarınızı,
+Kamera yedeği Google Play'deki sürümde olmayabilir; o sürüm fotoğraf izni
+istemez. Olduğu sürümlerde siz açana kadar kapalıdır. Açınca uygulama fotoğraflarınızı,
 seçerseniz videolarınızı da okur ve fotoğrafın içindeki konum bilgisiyle
 birlikte sunucunuzda seçtiğiniz klasöre kopyalar. Başka hiçbir yere gitmezler.
 Yalnız bazı fotoğraflara izin verirseniz yalnız onlar kopyalanır. Uygulama neyi
