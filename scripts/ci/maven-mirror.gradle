@@ -1,0 +1,9 @@
+// CI only (scripts/ci/android-sdk.sh puts it into Gradle's init.d): Maven
+// Central answers a shared runner with "429 Too Many Requests" now and then,
+// and Gradle then gives up. Google's own mirror of Maven Central is asked
+// first; what it does not have still comes from where build.gradle says.
+def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
+allprojects {
+    buildscript { repositories { maven { url = uri(central) } } }
+    repositories { maven { url = uri(central) } }
+}

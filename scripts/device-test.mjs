@@ -25,7 +25,7 @@
 //                      (default 1111; set at the start, removed at the end)
 //   --big-mb N         the size of KILLED's file (default 1024)
 //   --only STEPS       comma-separated step and test class names (default: all).
-//                      signin, keep, list and share need upgrade before them.
+//                      The steps from signin to download need upgrade before them.
 //
 // The steps (README.md, "Checks, device tests and the release gate", lists
 // what each one measures):
@@ -37,12 +37,16 @@
 //                  are still there, the locked one still asks for the PIN, the
 //                  other opens without it
 //   SIGNIN         this release's own sign-in, a third account
+//   SIGNIN_KILLED  a fourth; the app's process is killed while the browser is
+//                  in front, and the code that comes back still ends the sign-in
 //   KEEP           "Keep on phone" on a folder asks for notifications, and the
 //                  folder is listed in Offline files with its last sync
 //   LIST, SHARE    the file list, and a file shared from another app uploaded
 //   KILLED         1 GB shared to the app; in the middle of its upload the app
 //                  goes to the background and its process is killed: the
 //                  upload goes on by itself, in a new process, to the last byte
+//   DOWNLOAD       that file again, with the explorer's Download and Android's
+//                  save dialog: the same bytes on the phone
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
 //   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
@@ -210,7 +214,7 @@ async function fileView(email, { noPrompt = false } = {}) {
   await clearSelection();
 }
 
-async function signIn(who, withLock) {
+async function signIn(who, withLock, { atBrowser } = {}) {
   await toConnect();
   fill(await until('the address field', connectShown, 10), address);
   await sleep(400);
@@ -239,9 +243,13 @@ async function signIn(who, withLock) {
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
     tap(await until('Open the browser again', (nodes) => { const n = byId('open-again')(nodes); return shown(n) && n; }, 30));
   }
+  await atBrowser?.();
   await signInWithTestBrowser(dev, { api, page, email: who.email, password: who.password, unlock: withLock ? enterPin : undefined });
   await fileView(who.email);
 }
+
+/** The app's process. */
+const pid = () => sh('pidof', APP).trim();
 
 /** Connect's saved account of `email` (not its sign-out button). */
 const savedAccount = (email) => appNode((n) => n.cls === 'Button' && n.text.includes(email)
@@ -353,6 +361,27 @@ if (prepared && wants('upgrade')) {
     return `account=${third.email}`;
   });
 
+  await step('SIGNIN_KILLED', async () => {
+    // Android takes the app's process while the person is in the browser: the
+    // code that comes back starts the app again, and it finishes the sign-in.
+    const fourth = person('killed');
+    await api.createUser(await api.login(args['admin-email'], adminPassword), fourth.email, fourth.password);
+    await menu('switch-account');
+    tap(await until('the question', askYes, 10));
+    await signIn(fourth, false, {
+      atBrowser: async () => {
+        const old = pid();
+        if (!old) throw new Error('the app has no process');
+        sh('su', '0', 'kill', '-9', old);
+        await sleep(1500);
+        if (pid() === old) throw new Error('the process was not killed');
+        // With the task gone too, nothing of the app's screen is left to come back to.
+        if (!focus().startsWith(TEST_BROWSER)) throw new Error(`${focus() || 'no window'} is in front after the kill`);
+      },
+    });
+    return `account=${fourth.email}`;
+  });
+
   await step('KEEP', async () => {
     const row = await until('Docs', appNode((n) => n.text === 'Docs' && n.cls === 'TextView'), 10);
     // Its row's check box; a long press would also start a text selection.
@@ -400,6 +429,8 @@ if (prepared && wants('upgrade')) {
     return `file=${name}`;
   });
 
+  /** KILLED's file on the server, which DOWNLOAD fetches again. */
+  let big = null;
   await step('KILLED', async () => {
     const megabytes = Number(args['big-mb'] ?? 1024);
     const name = `filex-dt-big-${Date.now()}.bin`;
@@ -408,7 +439,6 @@ if (prepared && wants('upgrade')) {
       const listed = await api.call('GET', `/api/files/manager?action=index&path=${encodeURIComponent('Files://')}`, { cookie });
       return JSON.parse(listed.text).files.find((f) => f.basename === name);
     };
-    const pid = () => sh('pidof', APP).trim();
     const shared = await shareToApp(dev, name, { megabytes });
     try {
       tap(await until('Upload here', (nodes) => { const n = byId('share-upload')(nodes); return shown(n) && n; }, 180));
@@ -445,7 +475,41 @@ if (prepared && wants('upgrade')) {
     for await (const chunk of res.body) digest.update(chunk);
     if (digest.digest('hex') !== shared.sha256) throw new Error('the server has other bytes than the phone sent');
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    big = { name, sha256: shared.sha256, bytes: file.size };
     return `megabytes=${megabytes} killed_after=${JSON.stringify(sent)} ended_after=${secs(killed)}s`;
+  });
+
+  await step('DOWNLOAD', async () => {
+    if (!big) throw new Error('KILLED left no file on the server');
+    // A fresh start: the list as the server has it now.
+    sh('am', 'force-stop', APP);
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    const row = await until(`${big.name} in the list`, appNode((n) => n.text === big.name), 60);
+    const download = appNode((n) => /^(Download|İndir)$/.test(n.text.trim() || n.desc.trim()));
+    const box = await until('its check box', appNode((n) => n.cls === 'CheckBox' && Math.abs(n.y - row.y) < 60), 8).catch(() => null);
+    if (box) tap(box);
+    else longPress(row);
+    await sleep(1000);
+    // On the explorer's own bar, else in the row's menu.
+    tap(await until('Download', (nodes) => { const n = download(nodes); return shown(n) && n; }, 6).catch(async () => {
+      longPress(row);
+      return until('Download in the menu', (nodes) => { const n = download(nodes); return shown(n) && n; }, 10);
+    }));
+    tap(await until('the save dialog', (nodes) => nodes.find((n) => /documentsui/.test(n.pkg) && n.cls === 'Button'
+      && /^(save|kaydet)$/i.test(n.text)), 20));
+    const t0 = Date.now();
+    const saved = `/sdcard/Download/${big.name}`;
+    const size = () => Number(sh('stat', '-c', '%s', saved).trim()) || 0;
+    while (size() !== big.bytes) {
+      if (Date.now() - t0 > 600_000) throw new Error(`${size()} of ${big.bytes} bytes saved`);
+      await sleep(2000);
+    }
+    const took = secs(t0);
+    await sleep(1000);
+    const got = sh('sha256sum', saved).trim().split(/\s/)[0];
+    sh('rm', '-f', saved);
+    if (got !== big.sha256) throw new Error('the phone has other bytes than the server');
+    return `megabytes=${big.bytes / 1048576} in=${took}s`;
   });
 }
 

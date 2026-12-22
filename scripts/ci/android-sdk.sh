@@ -9,3 +9,6 @@ MANAGER=$SDK/cmdline-tools/latest/bin/sdkmanager
 yes | "$MANAGER" --licenses >/dev/null 2>&1 || true
 "$MANAGER" --list_installed 2>/dev/null | grep -E '^ *(platforms|build-tools|platform-tools)' || true
 echo "ANDROID_HOME=$SDK"
+INIT=${GRADLE_USER_HOME:-$HOME/.gradle}/init.d
+mkdir -p "$INIT"
+cp "$(dirname "$0")/maven-mirror.gradle" "$INIT/"
