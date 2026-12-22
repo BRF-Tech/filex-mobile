@@ -666,6 +666,10 @@ if (wants('upgrade')) {
       sh('input', 'keyevent', 'KEYCODE_HOME');
       const old = pid();
       sh('su', '0', 'kill', '-9', old);
+      // Gone for certain: a message handed to a process on its way out is lost with it.
+      for (const t0 = Date.now(); pid() === old; await sleep(250)) {
+        if (Date.now() - t0 > 20_000) throw new Error('the process was not killed');
+      }
       const token = subscription.endpoint.split('/').pop();
       const sealed = sealPush(subscription.keys, JSON.stringify({ v: 1, id: 7, title, body: 'notes.txt', tag: 'dt-7' }));
       sh('am', 'broadcast', '-n', `${TEST_BROWSER}/sh.brf.filex.device.TestDistributor`, '-a', 'sh.brf.filex.device.DELIVER',
