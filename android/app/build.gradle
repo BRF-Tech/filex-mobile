@@ -22,11 +22,12 @@ def signingValue = { suffix ->
 
 // The app's version is package.json's (README.md -> Versions). versionCode
 // orders every release and pre-release of it:
-//   ((major * 100 + minor) * 100 + patch) * 1000 + stage
+//   (((major * 100 + minor) * 100 + patch) * 1000 + stage) * 2
 // stage: alpha.N = 100 + N, beta.N = 200 + N, rc.N = 300 + N, the release 999.
-// 0.2.0-beta.1 -> 200201, 0.2.0 -> 200999, 1.4.2 -> 10402999.
-// The build without the camera backup (below) has codes of its own: stage + 400
-// before the release, 998 for the release.
+// 0.2.0-beta.3 -> 400406, 0.2.0 -> 401998, 1.4.2 -> 20805998.
+// The odd code after it is the same version's build without the camera backup
+// (below): above the full build Google Play refused, below the next version's.
+// (0.2.0-beta.1 and -beta.2 were 200201 and 200202, before the doubling.)
 // VersionTest (src/test) checks the build against the same rule.
 def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version as String
 def appVersionCode = { String v, boolean withBackup ->
@@ -37,12 +38,11 @@ def appVersionCode = { String v, boolean withBackup ->
     int major = Integer.parseInt(m.group(1))
     int minor = Integer.parseInt(m.group(2))
     int patch = Integer.parseInt(m.group(3))
-    if (major > 209 || minor > 99 || patch > 99) {
-        throw new GradleException("package.json version \"$v\": major 0-209, minor and patch 0-99")
+    if (major > 104 || minor > 99 || patch > 99) {
+        throw new GradleException("package.json version \"$v\": major 0-104, minor and patch 0-99")
     }
     int stage = m.group(4) == null ? 999 : ['alpha': 100, 'beta': 200, 'rc': 300][m.group(4)] + Integer.parseInt(m.group(5))
-    if (!withBackup) stage = stage == 999 ? 998 : stage + 400
-    ((major * 100 + minor) * 100 + patch) * 1000 + stage
+    (((major * 100 + minor) * 100 + patch) * 1000 + stage) * 2 + (withBackup ? 0 : 1)
 }
 
 // -PcameraBackup=false: the same app without the camera backup, for Google Play

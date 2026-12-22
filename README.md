@@ -230,9 +230,9 @@ commit that passed the release gate (below).
 
 `package.json`'s `version` is the app's version, and the only place it is
 written. Android's `versionName` is that string; `versionCode` is computed from
-it: `((major × 100 + minor) × 100 + patch) × 1000 + stage`, where `stage` is
+it: `(((major × 100 + minor) × 100 + patch) × 1000 + stage) × 2`, where `stage` is
 `100 + N` for `-alpha.N`, `200 + N` for `-beta.N`, `300 + N` for `-rc.N` and
-`999` for the release (`0.2.0-beta.1` → `200201`, `0.2.0` → `200999`). Other
+`999` for the release (`0.2.0-beta.3` → `400406`, `0.2.0` → `401998`). Other
 forms fail the build. To release, change the version with
 `npm version <version> --no-git-tag-version`, commit, and tag `v<version>`
 ([PLAN.md → Versions](docs/PLAN.md#9-versions-and-the-filex-release-process)).
@@ -241,9 +241,10 @@ Google Play may refuse the photo permissions the camera backup needs. The same
 source then builds without it: `-PcameraBackup=false` leaves those permissions
 out of the manifest and the backup out of the settings, and nothing else.
 `scripts/build-android.sh` builds both and checks both manifests; the second
-one's files are named `without-camera-backup`. Its `versionCode` is never one
-of the full build's: `stage` is 400 higher, and `998` for the release. The
-APKs on GitHub always have the backup.
+one's files are named `without-camera-backup`. Its `versionCode` is one above
+the full build's of the same version, so it can follow that one when Play
+refuses it, and is below the next version's. The APKs on GitHub always have
+the backup.
 
 ### Smoke run
 

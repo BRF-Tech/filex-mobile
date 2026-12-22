@@ -28,9 +28,8 @@ public class VersionTest {
             };
             stage = base + Integer.parseInt(m.group(5));
         }
-        if (!cameraBackup) stage = stage == 999 ? 998 : stage + 400;
         int core = (Integer.parseInt(m.group(1)) * 100 + Integer.parseInt(m.group(2))) * 100 + Integer.parseInt(m.group(3));
-        return core * 1000 + stage;
+        return (core * 1000 + stage) * 2 + (cameraBackup ? 0 : 1);
     }
 
     @Test public void theBuildTakesPackageJsonsVersion() throws Exception {
@@ -43,33 +42,28 @@ public class VersionTest {
     }
 
     @Test public void documentedExamples() {
-        assertEquals(200201, code("0.2.0-beta.1"));
-        assertEquals(200999, code("0.2.0"));
-        assertEquals(10402999, code("1.4.2"));
-        assertEquals(10000302, code("1.0.0-rc.2"));
+        assertEquals(400406, code("0.2.0-beta.3"));
+        assertEquals(401998, code("0.2.0"));
+        assertEquals(20805998, code("1.4.2"));
+        assertEquals(20000604, code("1.0.0-rc.2"));
     }
 
     @Test public void everyLaterVersionGetsAHigherCode() {
         String[] order = {"0.1.0", "0.2.0-alpha.1", "0.2.0-alpha.99", "0.2.0-beta.1", "0.2.0-beta.2", "0.2.0-beta.10",
             "0.2.0-rc.1", "0.2.0", "0.2.1-beta.1", "0.2.1", "0.2.99", "0.3.0-beta.1", "0.99.99", "1.0.0-alpha.1",
-            "1.0.0", "1.99.99", "2.0.0", "209.99.99"};
+            "1.0.0", "1.99.99", "2.0.0", "104.99.99"};
         for (int i = 1; i < order.length; i++) {
             assertTrue(order[i - 1] + " < " + order[i], code(order[i - 1]) < code(order[i]));
-            assertTrue(order[i - 1] + " < " + order[i] + ", without the backup", code(order[i - 1], false) < code(order[i], false));
+            // Refused with the backup, sent again without it, then the next version with it.
+            assertTrue(order[i - 1] + " without the backup", code(order[i - 1]) < code(order[i - 1], false));
+            assertTrue(order[i - 1] + " without the backup < " + order[i], code(order[i - 1], false) < code(order[i]));
         }
-        assertTrue("Play's ceiling is 2100000000", code("209.99.99") <= 2_100_000_000);
+        assertTrue("Play's ceiling is 2100000000", code("104.99.99", false) <= 2_100_000_000);
     }
 
-    /** Google Play takes a version code once: the build without the camera backup never has one of the full build's. */
-    @Test public void theBuildWithoutTheBackupHasCodesOfItsOwn() {
-        assertEquals(200601, code("0.2.0-beta.1", false));
-        assertEquals(200998, code("0.2.0", false));
-        java.util.Set<Integer> full = new java.util.HashSet<>();
-        java.util.List<String> versions = new java.util.ArrayList<>(java.util.List.of("0.2.0"));
-        for (String stage : new String[]{"alpha", "beta", "rc"}) for (int n = 1; n < 100; n++) versions.add("0.2.0-" + stage + "." + n);
-        for (String v : versions) full.add(code(v));
-        for (String v : versions) assertFalse(v, full.contains(code(v, false)));
-        assertTrue("a release with the backup replaces any build of that version without it", code("0.2.0") > code("0.2.0", false));
+    /** The betas already out had codes from before the doubling. */
+    @Test public void everyBuildReplacesThePublishedBetas() {
+        assertTrue(200202 < code("0.2.0-beta.2"));
     }
 
     @Test public void otherFormsAreRefused() {

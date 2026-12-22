@@ -641,16 +641,15 @@ optional; F-Droid follows in phase 3.**
 - **The version lives in `package.json`** and nowhere else: Android's
   `versionName` is that string, and `versionCode` is computed from it by
   `android/app/build.gradle`:
-  `((major × 100 + minor) × 100 + patch) × 1000 + stage`, where `stage` is
+  `(((major × 100 + minor) × 100 + patch) × 1000 + stage) × 2`, where `stage` is
   `100 + N` for `-alpha.N`, `200 + N` for `-beta.N`, `300 + N` for `-rc.N`
-  and `999` for the release. `0.2.0-beta.1` → `200201`, `0.2.0` → `200999`,
-  `1.4.2` → `10402999`. Every later version gets a higher code; minor and
+  and `999` for the release. `0.2.0-beta.3` → `400406`, `0.2.0` → `401998`,
+  `1.4.2` → `20805998` (the first two betas were `200201` and `200202`). Every later version gets a higher code; minor and
   patch stay below 100, `N` from 1 to 99, and any other form fails the
-  build. The build without the camera backup adds 400 to `stage`, and takes
-  `998` for the release, so Play never sees one code twice. Going from it to
-  the full build: at the release (`999`) or a later version, not between two
-  betas of the same one, as Play only goes up. `VersionTest` checks the built app against the rule. iOS
-  `CFBundleVersion` will take the same number.
+  build. The build without the camera backup (§5) takes the odd code after it:
+  Play accepts it after refusing the full one, and the next version with the
+  backup is above both. `VersionTest` checks the built app against the rule.
+  iOS `CFBundleVersion` takes the number before the doubling.
 - **A release** is one commit that changes `package.json`'s version (and the
   two copies `npm install` writes into `package-lock.json`); its tag is
   `v<version>`.
