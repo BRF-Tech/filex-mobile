@@ -63,12 +63,12 @@ test('every native call the page makes exists on Android', () => {
   const java = read('android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java');
   const methods = new Set([...java.matchAll(/@PluginMethod\s+public (?:synchronized )?void (\w+)\(PluginCall/g)].map(m => m[1]));
   const used = new Set();
-  for (const file of ['main.ts', 'offline.ts', 'account.ts', 'save.ts', 'share.ts', 'live.ts']) {
+  for (const file of ['main.ts', 'offline.ts', 'account.ts', 'save.ts', 'share.ts', 'live.ts', 'settings.ts']) {
     for (const m of read(`src/${file}`).matchAll(/FilexNative\.(\w+)\(/g)) used.add(m[1]);
   }
   // Listeners are Capacitor's own.
   for (const other of ['addListener', 'removeAllListeners']) used.delete(other);
-  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission']) {
+  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions']) {
     assert.ok(used.has(name), `the page calls ${name}`);
   }
   for (const name of used) assert.ok(methods.has(name), `FilexNativePlugin.java has @PluginMethod ${name}`);

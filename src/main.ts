@@ -2,6 +2,7 @@
 import { openLive } from './live';
 import { App } from '@capacitor/app';
 import { FilexNative, hasNative, type OpenedNotification, type UploadState } from './native';
+import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
 import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
@@ -75,6 +76,7 @@ function show(next: View): void {
   if (next !== 'explorer') {
     closeMenu();
     $('#offline-sheet').hidden = true;
+    settings.close();
   }
   if (next === 'connect') renderAccounts();
   syncBars();
@@ -143,6 +145,12 @@ function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary'):
   });
 }
 
+/** Backup, sync and notifications (src/settings.ts), over the file view as the offline files are. */
+const settings = mountSettings({
+  account: () => (current ? keyOf(current.account) : null),
+  folder: () => folder,
+});
+
 /** The offline files over the file view; Back or the close button leaves it. */
 function showSheet(): void {
   closeMenu();
@@ -187,6 +195,7 @@ function closeWorkspace(): void {
   $('#file-actions').replaceChildren();
   $('#file-actions').hidden = true;
   $('#offline-sheet').hidden = true;
+  settings.close();
   closeMenu();
   setAppBar(null);
   $('#memory-note').hidden = true;
@@ -291,6 +300,8 @@ function fillStrings(): void {
   $('#live').hidden = $('#live-hint').hidden = $('#or').hidden = !hasNative();
   $('#menu-offline').hidden = !supportsPins();
   $('#menu-upload').hidden = !supportsFolders();
+  $('#menu-settings').hidden = !supportsPins();
+  $('#settings-close').setAttribute('aria-label', s.close);
   $('#menu-button').setAttribute('aria-label', s.menu);
   $('#offline-close').setAttribute('aria-label', s.close);
   placeIcons();
@@ -439,6 +450,7 @@ async function followNotification(): Promise<void> {
     if (!fx || !dest || dest.kind === 'none' || current?.account !== account) return;
     closeMenu();
     $('#offline-sheet').hidden = true;
+    settings.close();
     await fx.revealNotification?.(dest);
     return;
   }
@@ -666,7 +678,7 @@ function wire(): void {
   $('#menu-button').addEventListener('click', () => ($('#app-menu').hidden ? openMenu() : closeMenu()));
   // Escape closes the menu or the sheet and goes no further, so the file
   // view keeps its selection.
-  for (const [id, close] of [['app-menu', closeMenu], ['offline-sheet', () => { $('#offline-sheet').hidden = true; }]] as const) {
+  for (const [id, close] of [['app-menu', closeMenu], ['settings-sheet', settings.close], ['offline-sheet', () => { $('#offline-sheet').hidden = true; }]] as const) {
     $(`#${id}`).addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       ev.stopPropagation();
@@ -680,6 +692,11 @@ function wire(): void {
   });
   $('#offline-close').addEventListener('click', () => { $('#offline-sheet').hidden = true; });
   $('#menu-upload').addEventListener('click', () => void pickUploads());
+  $('#menu-settings').addEventListener('click', () => {
+    closeMenu();
+    void settings.open();
+  });
+  $('#settings-close').addEventListener('click', settings.close);
   $('#menu-offline').addEventListener('click', () => void current?.tools.showPins());
   $('#ask-no').addEventListener('click', () => answer?.(false));
   $('#ask-yes').addEventListener('click', () => answer?.(true));
@@ -823,6 +840,10 @@ function closeShellLayer(): boolean {
   }
   if (!$('#offline-sheet').hidden) {
     $('#offline-sheet').hidden = true;
+    return true;
+  }
+  if (!$('#settings-sheet').hidden) {
+    settings.close();
     return true;
   }
   return false;

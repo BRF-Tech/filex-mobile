@@ -152,6 +152,14 @@ class UploadCenter private constructor(private val context: Context) {
         if (left.isNotEmpty() && !running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
     }
 
+    /** "Only on Wi-Fi" changed: a run going on stops, and what is left starts under the new rule. */
+    fun networkChanged() {
+        val left = store.uploads()
+        if (left.isEmpty()) return
+        UploadSchedule.cancel(context)
+        UploadSchedule.start(context, left.sumOf { it.size })
+    }
+
     /**
      * Sends what is left, oldest first; true when all of it is dealt with,
      * false when some waits for the network or the server (Android runs it

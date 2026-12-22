@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import sh.brf.filex.R
 import sh.brf.filex.sync.FolderSync
+import sh.brf.filex.transfer.BackgroundOptions
 import sh.brf.filex.transfer.BackgroundStore
 import sh.brf.filex.transfer.ContentSource
 import sh.brf.filex.transfer.Sender
@@ -52,8 +53,11 @@ object BackupSchedule {
     fun watchName(account: String) = "backup-watch-${key(account)}"
     fun periodicName(account: String) = "backup-periodic-${key(account)}"
 
-    fun constraints(settings: BackupSettings): Constraints = Constraints.Builder()
-        .setRequiredNetworkType(if (settings.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+    /** The backup's own choice, or the one for everything in the background. */
+    private fun wifiOnly(context: Context, settings: BackupSettings) = settings.wifiOnly || BackgroundOptions.wifiOnly(context)
+
+    fun constraints(context: Context, settings: BackupSettings): Constraints = Constraints.Builder()
+        .setRequiredNetworkType(if (wifiOnly(context, settings)) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .setRequiresCharging(settings.chargingOnly)
         .setRequiresBatteryNotLow(true)
         .build()
@@ -62,7 +66,7 @@ object BackupSchedule {
     fun conditionsMet(context: Context, settings: BackupSettings): Boolean {
         val network = context.getSystemService(ConnectivityManager::class.java)
         val capabilities = network.getNetworkCapabilities(network.activeNetwork) ?: return false
-        if (settings.wifiOnly && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false
+        if (wifiOnly(context, settings) && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return false
         return !settings.chargingOnly || context.getSystemService(BatteryManager::class.java).isCharging
     }
 
@@ -70,7 +74,7 @@ object BackupSchedule {
     fun arm(context: Context, account: String, settings: BackupSettings) {
         val periodic = PeriodicWorkRequestBuilder<BackupWorker>(6, TimeUnit.HOURS)
             .setInputData(workDataOf(BackupWorker.ACCOUNT to account))
-            .setConstraints(constraints(settings))
+            .setConstraints(constraints(context, settings))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .addTag(TAG)
             .build()
@@ -83,7 +87,7 @@ object BackupSchedule {
     fun run(context: Context, account: String, settings: BackupSettings, policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
             .setInputData(workDataOf(BackupWorker.ACCOUNT to account))
-            .setConstraints(constraints(settings))
+            .setConstraints(constraints(context, settings))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .addTag(TAG)
             .build()

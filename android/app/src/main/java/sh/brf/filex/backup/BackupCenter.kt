@@ -57,6 +57,14 @@ class BackupCenter private constructor(private val context: Context) {
         includeVideos = prefs.get("videos|$account") == "1",
     )
 
+    /** "Only on Wi-Fi" for everything in the background changed (transfer/BackgroundOptions). */
+    fun networkChanged() {
+        for (account in accounts()) {
+            BackupSchedule.arm(context, account, settings(account))
+            tell(account, always = true)
+        }
+    }
+
     fun accounts(): List<String> = prefs.keys().filter { it.startsWith("on|") }.map { it.removePrefix("on|") }.filter { settings(it).enabled }
 
     /** The state the page shows; the folder is a suggestion until the backup is first turned on. */

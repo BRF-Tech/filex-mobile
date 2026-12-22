@@ -39,6 +39,7 @@ import io.github.mgarmash.filex.sync.SyncPhase
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import sh.brf.filex.transfer.BackgroundOptions
 
 /** The WorkManager side: one unique job per folder, one periodic pass over every folder. */
 object FolderSchedule {
@@ -54,6 +55,8 @@ object FolderSchedule {
         mode: RunMode,
         delayMillis: Long = 0L,
         replaceWhenIdle: Boolean = false,
+        anyNetwork: Boolean = false,
+        stopRunning: Boolean = false,
     ) {
         val manager = WorkManager.getInstance(context)
         val unique = name(accountId, pinId)
@@ -62,7 +65,7 @@ object FolderSchedule {
         }
         // A run already going keeps going; a waiting one is pushed back when a new edit arrives.
         val running = manager.getWorkInfosForUniqueWork(unique).get().any { it.state == WorkInfo.State.RUNNING }
-        if (active && (running || !replaceWhenIdle)) return
+        if (active && !stopRunning && (running || !replaceWhenIdle)) return
         val request = OneTimeWorkRequestBuilder<FolderSyncWorker>()
             .setInputData(
                 workDataOf(
@@ -71,7 +74,7 @@ object FolderSchedule {
                     FolderSyncWorker.MODE to mode.name,
                 ),
             )
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(if (anyNetwork) NetworkType.CONNECTED else network(context)).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
             .addTag(TAG)
             .apply { if (delayMillis > 0) setInitialDelay(delayMillis, TimeUnit.MILLISECONDS) }
@@ -83,7 +86,21 @@ object FolderSchedule {
         WorkManager.getInstance(context).cancelUniqueWork(name(accountId, pinId)).result.get()
     }
 
-    /** Every hour while any folder is kept, on any network, not on a low battery. */
+    /** What a pass nobody asked for just now waits for ("Only on Wi-Fi", transfer/BackgroundOptions). */
+    private fun network(context: Context) =
+        if (BackgroundOptions.wifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+    /** "Only on Wi-Fi" changed: what waits, and what runs, goes on under the new rule. */
+    fun networkChanged(context: Context, pins: List<PinRow>) {
+        ensurePeriodic(context, wanted = pins.isNotEmpty())
+        val manager = WorkManager.getInstance(context)
+        for (pin in pins) {
+            val waits = manager.getWorkInfosForUniqueWork(name(pin.accountId, pin.id)).get().any { !it.state.isFinished }
+            if (waits) enqueue(context, pin.accountId, pin.id, RunMode.SCHEDULED, stopRunning = true)
+        }
+    }
+
+    /** Every hour while any folder is kept, not on a low battery. */
     fun ensurePeriodic(context: Context, wanted: Boolean) {
         val manager = WorkManager.getInstance(context)
         if (!wanted) {
@@ -93,13 +110,13 @@ object FolderSchedule {
         val request = PeriodicWorkRequestBuilder<AllFoldersWorker>(1, TimeUnit.HOURS)
             .setConstraints(
                 Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .setRequiredNetworkType(network(context))
                     .setRequiresBatteryNotLow(true)
                     .build(),
             )
             .addTag(TAG)
             .build()
-        manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request).result.get()
+        manager.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request).result.get()
     }
 }
 

@@ -2,6 +2,7 @@ package sh.brf.filex.device
 
 import android.Manifest
 import android.content.ContentValues
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -163,6 +164,35 @@ class BackupTest {
             assertTrue(center.now(person.account))
             person.awaitPhoto(folder, name, bytes)
         } finally {
+            person.forgetHere()
+        }
+    }
+
+    @Test
+    fun onlyOnWifiWaitsForANetworkThatIsNotMetered() {
+        val person = Person.create("metered")
+        val network = DeviceEnv.context.getSystemService(ConnectivityManager::class.java)
+        val ssid = Regex("\"([^\"]+)\"").find(shell("cmd wifi status"))?.groupValues?.get(1)
+        assertNotNull("the emulator's Wi-Fi", ssid)
+        try {
+            shell("cmd netpolicy set metered-network $ssid true")
+            eventually("the Wi-Fi counts as metered", 60) { if (network.isActiveNetworkMetered) true else null }
+            val name = unique("IMG") + ".jpg"
+            val bytes = photo()
+            shoot(name, bytes)
+            val folder = RemotePath(person.storage, unique("Camera"))
+            // The backup itself may use any network: the choice for everything holds it back.
+            DeviceEnv.sync.setWifiOnly(true)
+            turnOn(person, folder, BackupSettings(wifiOnly = false))
+            eventually("told as waiting", 30) { if (state(person).getString("state") == "waiting") true else null }
+            Thread.sleep(20_000)
+            assertEquals("nothing sent on a metered network", emptySet<String>(), person.names(folder))
+            // Allowed again: what waited goes by itself.
+            DeviceEnv.sync.setWifiOnly(false)
+            person.awaitPhoto(folder, name, bytes)
+        } finally {
+            DeviceEnv.sync.setWifiOnly(false)
+            shell("cmd netpolicy set metered-network $ssid false")
             person.forgetHere()
         }
     }

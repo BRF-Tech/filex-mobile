@@ -32,6 +32,7 @@ import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
 import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.push.PushCenter
+import sh.brf.filex.transfer.BackgroundOptions
 import sh.brf.filex.transfer.UploadCenter
 
 /**
@@ -203,8 +204,18 @@ class FolderSync private constructor(context: Context) {
         for (pin in folderPins(id)) {
             if (pinId != null && pin.id != pinId) continue
             pins.markQueued(id, pin.id)
-            FolderSchedule.enqueue(context, id, pin.id, RunMode.MANUAL, replaceWhenIdle = true)
+            // The person asked for it now: over any network.
+            FolderSchedule.enqueue(context, id, pin.id, RunMode.MANUAL, replaceWhenIdle = true, anyNetwork = true)
         }
+    }
+
+    /** Folder sync, the uploads and the camera backup of every account, on a network that is not metered, or on any. */
+    fun setWifiOnly(on: Boolean) = runBlocking {
+        if (BackgroundOptions.wifiOnly(context) == on) return@runBlocking
+        BackgroundOptions.setWifiOnly(context, on)
+        FolderSchedule.networkChanged(context, database.pinDao().observeAll().first().filter { it.offlineEnabled && it.kind == PinKind.DIR })
+        UploadCenter.get(context).networkChanged()
+        BackupCenter.get(context).networkChanged()
     }
 
     /** Lets a folder go; `pending` when changes made here are not on the server yet and [discard] is false. */

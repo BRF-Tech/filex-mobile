@@ -78,6 +78,7 @@ import sh.brf.filex.push.PushCenter;
 import sh.brf.filex.sync.FolderSync;
 import sh.brf.filex.sync.FolderSyncException;
 import sh.brf.filex.sync.LockState;
+import sh.brf.filex.transfer.BackgroundOptions;
 import sh.brf.filex.transfer.UploadCenter;
 
 /**
@@ -1237,7 +1238,12 @@ public class FilexNativePlugin extends Plugin {
     public void setBackup(PluginCall call) {
         if (openFor(call) == null) { call.reject("locked", "locked"); return; }
         boolean videos = call.getBoolean("includeVideos", false);
-        if (call.getBoolean("enabled", false) && !photosAsked(videos)) {
+        // Asked when it is turned on or videos are added, not at every other change:
+        // "only some photos" would bring Android's picker up each time.
+        BackupSettings before = backups().settings(call.getString("accountId"));
+        boolean same = before.getEnabled() && (before.getIncludeVideos() || !videos)
+            && backups().getRoll().access() != CameraRoll.Access.NONE;
+        if (call.getBoolean("enabled", false) && !same && !photosAsked(videos)) {
             requestPermissionForAlias(photoAlias(videos), call, "photosAnswered");
             return;
         }
@@ -1283,6 +1289,24 @@ public class FilexNativePlugin extends Plugin {
             result.put("started", backups().now(account));
             return result;
         });
+    }
+
+    /** "Only on Wi-Fi": folder sync, uploads and the camera backup of every account on this phone. */
+    @PluginMethod
+    public void getSyncOptions(PluginCall call) {
+        folderCall(call, "options unavailable", this::syncOptions);
+    }
+
+    @PluginMethod
+    public void setSyncOptions(PluginCall call) {
+        boolean wifi = call.getBoolean("wifiOnly", false);
+        folderCall(call, "options failed", () -> { folders().setWifiOnly(wifi); return syncOptions(); });
+    }
+
+    private JSObject syncOptions() {
+        JSObject options = new JSObject();
+        options.put("wifiOnly", BackgroundOptions.INSTANCE.wifiOnly(getContext()));
+        return options;
     }
 
     /** The app's own relock (src/main.ts RELOCK_AFTER_MS) also takes a locked account's folders out of the Files app. */

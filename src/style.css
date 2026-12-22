@@ -33,19 +33,19 @@ body:has(#workspace:not([hidden])) {
 }
 
 /* An element the app hides stays hidden, whatever display a rule below gives it. */
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar, #transfer, #workspace > .notice) [hidden],
-:where(#shell, #workspace, #offline-sheet, #ask, #share-bar, #transfer)[hidden] {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar, #transfer, #workspace > .notice) [hidden],
+:where(#shell, #workspace, #offline-sheet, #settings-sheet, #ask, #share-bar, #transfer)[hidden] {
   display: none !important;
 }
 
 /* The app's own chrome is not text to select: a long press on a label or a
    button does nothing, as in a native app. What a person may want to copy
    (an address, an error, a field) stays selectable. */
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar, #transfer) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar, #transfer) {
   -webkit-user-select: none;
   user-select: none;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar, #transfer) :is(input, .error, .notice, .server-line, .boot-sub, #ask-text, .pin-where) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar, #transfer) :is(input, .error, .notice, .server-line, .boot-sub, #ask-text, .pin-where) {
   -webkit-user-select: text;
   user-select: text;
 }
@@ -55,7 +55,7 @@ body:has(#workspace:not([hidden])) {
  * Element rules name the shell's own surfaces so they never reach its
  * buttons, inputs and headings. :where() adds no specificity.
  */
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) h1 {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) h1 {
   margin: 0;
   font-size: 22px;
   font-weight: 700;
@@ -63,7 +63,7 @@ body:has(#workspace:not([hidden])) {
   letter-spacing: -0.01em;
   text-align: center;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) h2 {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) h2 {
   margin: 0 0 var(--fe-gap-xs);
   font-size: var(--fe-text-xs);
   font-weight: 700;
@@ -71,16 +71,16 @@ body:has(#workspace:not([hidden])) {
   text-transform: uppercase;
   color: var(--fe-text-muted);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) p {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) p {
   margin: 0;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) label:not([hidden]) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) label:not([hidden]) {
   display: block;
   margin: 0 0 6px;
   font-size: var(--fe-text-md);
   font-weight: 600;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text'] {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) input[type='text'] {
   width: 100%;
   box-sizing: border-box;
   height: 48px;
@@ -94,14 +94,14 @@ body:has(#workspace:not([hidden])) {
   outline: none;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text']::placeholder {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) input[type='text']::placeholder {
   color: var(--fe-text-muted);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) input[type='text']:focus {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) input[type='text']:focus {
   border-color: var(--fe-primary);
   box-shadow: 0 0 0 3px var(--fe-primary-soft);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -119,44 +119,44 @@ body:has(#workspace:not([hidden])) {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button:active:not(:disabled) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button:active:not(:disabled) {
   background: var(--fe-bg-hover);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button:disabled {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) :focus-visible {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) :focus-visible {
   outline: 2px solid var(--fe-primary);
   outline-offset: 2px;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.primary {
   color: var(--fe-text-on-primary);
   background: var(--fe-primary);
   border-color: var(--fe-primary);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.primary:active:not(:disabled) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.primary:active:not(:disabled) {
   background: var(--fe-primary-hover);
   border-color: var(--fe-primary-hover);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.secondary {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.secondary {
   color: var(--fe-primary-ink);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.ghost {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.ghost {
   color: var(--fe-text-muted);
   background: transparent;
   border-color: transparent;
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.danger {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.danger {
   color: var(--fe-text-on-primary);
   background: var(--fe-danger);
   border-color: var(--fe-danger);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.danger:active:not(:disabled) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.danger:active:not(:disabled) {
   background: var(--fe-danger-hover);
   border-color: var(--fe-danger-hover);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.icon {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.icon {
   width: var(--touch);
   height: var(--touch);
   min-height: 0;
@@ -167,7 +167,7 @@ body:has(#workspace:not([hidden])) {
   border: 0;
   border-radius: var(--fe-radius-md);
 }
-:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #ask, #share-bar) button.icon:active:not(:disabled) {
+:where(#shell, #appbar, #app-menu, #file-actions, #offline-sheet, #settings-sheet, #ask, #share-bar) button.icon:active:not(:disabled) {
   color: var(--fe-text);
   background: var(--fe-bg-hover);
 }
@@ -709,7 +709,8 @@ body:has(#workspace:not([hidden])) {
 }
 
 /* The offline files, over the file view. */
-#offline-sheet:not([hidden]) {
+#offline-sheet:not([hidden]),
+#settings-sheet:not([hidden]) {
   position: fixed;
   inset: 0;
   z-index: 2147483002;
@@ -717,7 +718,8 @@ body:has(#workspace:not([hidden])) {
   flex-direction: column;
   background: var(--fe-bg);
 }
-#offline-sheet header {
+#offline-sheet header,
+#settings-sheet header {
   box-sizing: border-box;
   flex-shrink: 0;
   display: flex;
@@ -727,7 +729,8 @@ body:has(#workspace:not([hidden])) {
   background: var(--fe-bg-elev);
   border-bottom: 1px solid var(--fe-border);
 }
-#offline-sheet h2 {
+#offline-sheet h2,
+#settings-sheet h2 {
   flex: 1;
   margin: 0;
   font-size: 16px;
@@ -795,6 +798,94 @@ body:has(#workspace:not([hidden])) {
   min-height: var(--touch);
   padding: 6px 14px;
   font-size: var(--fe-text-sm);
+}
+
+/* The settings of what goes on in the background: one row each, a switch at its end. */
+#settings-body {
+  flex: 1;
+  overflow: auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: var(--fe-gap) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + 16px);
+}
+.set-group:not([hidden]) {
+  margin-bottom: 24px;
+}
+#settings-body .set-group > h2 {
+  margin: 0 0 var(--fe-gap-xs);
+  font-size: var(--fe-text-sm);
+  font-weight: 700;
+  color: var(--fe-primary-ink);
+}
+#settings-body .set-row {
+  display: flex;
+  align-items: center;
+  gap: var(--fe-gap);
+  min-height: 56px;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--fe-border-soft);
+}
+.set-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.set-text small {
+  font-size: var(--fe-text-md);
+  font-weight: 400;
+  color: var(--fe-text-muted);
+}
+#settings-body .set-row button {
+  flex-shrink: 0;
+  max-width: 45%;
+  height: auto;
+  padding-block: 6px;
+}
+#settings-body input[type='checkbox'] {
+  flex-shrink: 0;
+  appearance: none;
+  position: relative;
+  width: 48px;
+  height: 28px;
+  margin: 0;
+  background: var(--fe-border-strong);
+  border-radius: 999px;
+  transition: background 0.12s ease;
+}
+#settings-body input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  inset-inline-start: 4px;
+  width: 20px;
+  height: 20px;
+  background: var(--fe-bg);
+  border-radius: 50%;
+  transition: transform 0.12s ease;
+}
+#settings-body input[type='checkbox']:checked {
+  background: var(--fe-primary);
+}
+#settings-body input[type='checkbox']:checked::before {
+  transform: translateX(20px);
+}
+[dir='rtl'] #settings-body input[type='checkbox']:checked::before {
+  transform: translateX(-20px);
+}
+#settings-body input[type='checkbox']:disabled {
+  opacity: 0.55;
+}
+#set-push-why {
+  margin-top: var(--fe-gap-sm);
 }
 
 /* A line about a file being fetched or saved. */

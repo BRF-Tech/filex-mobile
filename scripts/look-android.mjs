@@ -241,8 +241,19 @@ try {
     const listed = await until('the saved file', (nodes) => nodes.some((n) => n.pkg === APP && n.text.includes('readme.txt') && n.cls === 'Button'), 10)
       .then(() => true, () => false);
     await shot('offline');
+    const shut = byId('offline-close')(screen());
+    if (shown(shut)) tap(shut);
+    await sleep(600);
+    await menu('menu-settings');
+    await until('the settings', (nodes) => shown(byId('set-backup-on')(nodes)), 20);
+    await shot('settings');
+    // Without a UnifiedPush app on the phone, and on a server without it, this says why.
+    tap(byId('set-push-on')(screen()));
+    await sleep(6000);
+    await shot('settings-push');
+    const done = byId('settings-close')(screen());
+    if (shown(done)) tap(done);
     if (!listed) console.log('OFFLINE-LIST=empty after saving readme.txt');
-    tap(byId('offline-close')(screen()));
     await menu('workspace-signout');
     await until('the question', askYes, 10);
     await shot('ask');
