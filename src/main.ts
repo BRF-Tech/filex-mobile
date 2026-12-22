@@ -311,8 +311,10 @@ function fillStrings(): void {
 // Only the bundled module may execute in the Capacitor bridge context.
 // Remote UI needs a separate native surface with its own short-lived session.
 function loadExplorer(): Promise<ExplorerModule> {
-  const url = new URL('./explorer/filex.js', document.baseURI).toString();
-  return explorerLoaded ??= import(/* @vite-ignore */ url);
+  const at = (file: string): string => new URL(`./explorer/${file}`, document.baseURI).toString();
+  // pdf-worker.js (scripts/copy-explorer.mjs) names the app's own copy of the
+  // pdf.js worker before any PDF can open; without it that is a public CDN's.
+  return explorerLoaded ??= import(/* @vite-ignore */ at('pdf-worker.js')).then(() => import(/* @vite-ignore */ at('filex.js')));
 }
 
 /**
@@ -393,6 +395,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     multiStorageRoot: storages.length > 1,
     initialPath: storages.length === 1 ? `${storages[0].name}://` : undefined,
     pathPersist: 'none',
+    pdfWorkerUrl: new URL('./explorer/pdf.worker.min.mjs', document.baseURI).toString(),
     trashVisible: true,
     theme: 'auto',
     // Through config, not the locale attribute: the config wins over it.

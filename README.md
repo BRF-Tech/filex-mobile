@@ -8,6 +8,10 @@ the phone and get what a browser tab cannot do: a lock with fingerprint or
 face, files kept offline, "Share to filex" from any app, and "Open in…" for
 your files.
 
+> **Opening a PDF in 0.2.0-beta.1 or 0.2.0-beta.2 contacts a public CDN**
+> (`cdn.jsdelivr.net`, for a piece of the PDF viewer; the file is not sent).
+> The next release carries that piece itself: [PRIVACY.md](PRIVACY.md).
+>
 > **Beta.** This is `0.2.0-beta.2`. It works for daily use against a filex
 > server, and it changes between betas. Every beta and every later release is
 > signed with the same key, so updates install over each other without losing
@@ -276,6 +280,7 @@ accepts only commits that passed both:
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
 | 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |
 | The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
+| A PDF's preview draws its page, and from the app's start until then the page and its workers ask nothing of any address but the server's | `PDF` step |
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |

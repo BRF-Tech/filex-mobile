@@ -59,6 +59,14 @@ server. Uninstalling the app deletes everything it kept.
   picked. Kept folders are in the Files app: another app reads one of their
   files only when you pick it there. A locked account's folders are there only
   while the account is open in the app.
+- What a document or your server points at. Pictures a Markdown file or a book
+  takes from the web load only when you say so. Office files and diagrams open
+  with the ONLYOFFICE or draw.io address your server's administrator set.
+
+**0.2.0-beta.1 and 0.2.0-beta.2 do not keep to this.** When you open a PDF,
+they fetch a piece of the PDF viewer (the pdf.js worker) from a public CDN,
+`cdn.jsdelivr.net`. The request carries your IP address and the viewer's
+version, not the file or its name. The next release carries that piece itself.
 
 ## Permissions
 
