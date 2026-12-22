@@ -251,7 +251,8 @@ try {
     tap(byId('set-push-on')(screen()));
     await sleep(6000);
     await shot('settings-push');
-    sh('input', 'swipe', '500', '1700', '500', '500', '300');
+    const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
+    sh('input', 'swipe', ...[width / 2, height * 0.8, width / 2, height * 0.25, 300].map((n) => String(Math.round(n))));
     await sleep(1200);
     await shot('settings-end');
     const done = byId('settings-close')(screen());
