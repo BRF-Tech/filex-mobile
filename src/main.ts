@@ -1,7 +1,8 @@
 /** Connect to the isolated site first. Pairing and the local explorer are the backup path. */
 import { openLive } from './live';
 import { App } from '@capacitor/app';
-import { FilexNative, hasNative, type UploadState } from './native';
+import { FilexNative, hasNative, type OpenedNotification, type UploadState } from './native';
+import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
 import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
@@ -33,6 +34,8 @@ export type FilexExplorerElement = HTMLElement & {
   canGoUp?: () => boolean;
   goUp?: () => Promise<boolean>;
   uploadFiles?: (files: File[], path?: string) => Promise<boolean>;
+  /** Goes to a notification's place (src/notification.ts); false when it leads nowhere here. */
+  revealNotification?: (dest: unknown) => Promise<boolean>;
   /** Reads the folder on screen again. */
   reload?: () => Promise<unknown>;
 };
@@ -411,6 +414,47 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   adoptExplorerTheme(el);
   setAppBar(account);
   show('explorer');
+  void followNotification();
+}
+
+/** A tapped notification that has not been followed yet: its account may have to be opened first. */
+let tapped: OpenedNotification | null = null;
+
+/**
+ * Goes to the tapped notification's file, in its own account. A locked
+ * account asks for its lock first; another account's file view is left only
+ * when the person says so.
+ */
+async function followNotification(): Promise<void> {
+  const to = tapped;
+  // Loading and signing in come back here when the file view opens.
+  if (!to || exchanging || view === 'loading' || view === 'waiting') return;
+  if (current && keyOf(current.account) === to.accountId) {
+    if (view !== 'explorer') return;
+    tapped = null;
+    const { account, token } = current;
+    const fx = explorerElement();
+    const dest = to.path ? destinationOf(to.path)
+      : to.id ? await findNotification(account.serverUrl, token, to.id).catch(() => null) : null;
+    if (!fx || !dest || dest.kind === 'none' || current?.account !== account) return;
+    closeMenu();
+    $('#offline-sheet').hidden = true;
+    await fx.revealNotification?.(dest);
+    return;
+  }
+  const account = listAccounts().find((one) => keyOf(one) === to.accountId);
+  if (!account) {
+    tapped = null;
+    return;
+  }
+  if (current) {
+    if (!(await ask(s.confirmSwitch, s.continueAnyway))) {
+      tapped = null;
+      return;
+    }
+    closeWorkspace();
+  }
+  await openSaved(account);
 }
 
 /** The file view when the server cannot be reached: say so, offer the offline files and another try. */
@@ -710,6 +754,12 @@ function wire(): void {
     const link = parseAuthLink(url);
     if (link) void finish(link.state, link.code);
   });
+  if (hasNative()) {
+    void FilexNative.addListener('notificationOpened', (opened) => {
+      tapped = opened;
+      void followNotification();
+    });
+  }
   void App.addListener('backButton', () => void back());
   void App.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) {
@@ -753,7 +803,10 @@ async function unlock(): Promise<void> {
   if (token === 'invalidated') return signedOut('invalidated');
   if (!token) return signedOut('refused');
   lockedFor = null;
-  if (current) return show('explorer');
+  if (current) {
+    show('explorer');
+    return followNotification();
+  }
   return openSaved(account);
 }
 

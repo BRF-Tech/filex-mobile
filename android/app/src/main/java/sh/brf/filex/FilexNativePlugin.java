@@ -69,9 +69,12 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+import org.unifiedpush.android.connector.UnifiedPush;
+
 import sh.brf.filex.backup.BackupCenter;
 import sh.brf.filex.backup.BackupSettings;
 import sh.brf.filex.backup.CameraRoll;
+import sh.brf.filex.push.PushCenter;
 import sh.brf.filex.sync.FolderSync;
 import sh.brf.filex.sync.FolderSyncException;
 import sh.brf.filex.sync.LockState;
@@ -145,12 +148,27 @@ public class FilexNativePlugin extends Plugin {
             OfflineFiles.sweepEntries(new File(getContext().getCacheDir(), SHARE_DIR), CACHE_MAX_AGE_MS, started);
         });
         handleShare(getActivity().getIntent());
+        handleNotification(getActivity().getIntent());
     }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         handleShare(intent);
+        handleNotification(intent);
+    }
+
+    /** A tapped notification: which account's, and the server's id of it; the page finds the file (it holds the key). */
+    private void handleNotification(Intent intent) {
+        if (intent == null || !intent.hasExtra(PushCenter.EXTRA_ACCOUNT)) return;
+        // Taken once: a recreated activity gets the same intent again.
+        if (intent.getBooleanExtra(CONSUMED, false)) return;
+        intent.putExtra(CONSUMED, true);
+        JSObject opened = new JSObject();
+        opened.put("accountId", intent.getStringExtra(PushCenter.EXTRA_ACCOUNT));
+        opened.put("path", "");
+        opened.put("id", intent.getLongExtra(PushCenter.EXTRA_ID, 0));
+        notifyListeners("notificationOpened", opened, true);
     }
 
     // ---------------------------------------------------------------- sign-in page
@@ -474,6 +492,35 @@ public class FilexNativePlugin extends Plugin {
         }
     }
 
+    /** The open account's key outside this class's instance, for push/PushCenter (an address can come at any time). */
+    private static volatile Open held;
+
+    /**
+     * The account's key when it can be had without asking the person: the open
+     * account's, or a stored one that is not behind the lock. Null otherwise.
+     */
+    public static String tokenAtHand(Context context, String account) {
+        Open now = held;
+        if (now != null && now.account().equals(account)) return now.token();
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String id = prefKey(account);
+            String value = prefs.getString(id, null);
+            if (value == null || !value.startsWith("v2:")) return null;
+            String[] parts = value.split(":");
+            KeyStore ks = KeyStore.getInstance(KEYSTORE);
+            ks.load(null);
+            if (!ks.containsAlias(KEY_ALIAS)) return null;
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey(),
+                new GCMParameterSpec(128, Base64.decode(parts[1], Base64.NO_WRAP)));
+            c.updateAAD((account + "\n" + prefs.getString(id + ".url", null)).getBytes(StandardCharsets.UTF_8));
+            return new String(c.doFinal(Base64.decode(parts[2], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static String prefKey(String account) throws Exception {
         byte[] d = MessageDigest.getInstance("SHA-256").digest(account.getBytes(StandardCharsets.UTF_8));
         return "t." + Base64.encodeToString(d, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
@@ -553,7 +600,7 @@ public class FilexNativePlugin extends Plugin {
         boolean biometric = call.getBoolean("biometric", false);
         if (account == null || token == null || base == null) { call.reject("missing account"); return; }
         long op = invalidate();
-        open = null;
+        held = open = null;
         offline.activate(null);
         folders().getLock().opened(null);
         try {
@@ -580,7 +627,8 @@ public class FilexNativePlugin extends Plugin {
                 String id = prefKey(account);
                 if (!prefs().edit().putString(id, value).putString(id + ".url", base).commit()) throw new IllegalStateException();
                 server = base;
-                open = new Open(account, token);
+                held = open = new Open(account, token);
+                push().opened(account, base, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -596,7 +644,7 @@ public class FilexNativePlugin extends Plugin {
         String account = call.getString("account");
         JSObject ret = new JSObject();
         long op = invalidate();
-        open = null;
+        held = open = null;
         offline.activate(null);
         folders().getLock().opened(null);
         try {
@@ -630,7 +678,8 @@ public class FilexNativePlugin extends Plugin {
                 String token = new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
                 ret.put("token", token);
                 server = base;
-                open = new Open(account, token);
+                held = open = new Open(account, token);
+                push().opened(account, base, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -648,7 +697,7 @@ public class FilexNativePlugin extends Plugin {
             String account = call.getString("account");
             String id = prefKey(account);
             Open was = open;
-            if (was != null && was.account().equals(account)) open = null;
+            if (was != null && was.account().equals(account)) held = open = null;
             boolean deleted = prefs().edit().remove(id).remove(id + ".url").commit();
             offline.forget(account);
             folders().getLock().closed(account);
@@ -1004,7 +1053,7 @@ public class FilexNativePlugin extends Plugin {
     @PluginMethod
     public void lockAccount(PluginCall call) {
         Open was = open;
-        if (was != null && was.account().equals(call.getString("account"))) open = null;
+        if (was != null && was.account().equals(call.getString("account"))) held = open = null;
         folders().getLock().closed(call.getString("account"));
         folders().rootsChanged();
         call.resolve();
@@ -1095,6 +1144,70 @@ public class FilexNativePlugin extends Plugin {
     @PluginMethod
     public void cancelUploads(PluginCall call) {
         folderCall(call, "cancel failed", () -> { uploads().cancelAll(); return null; });
+    }
+
+    // --- Notifications while the app is closed (push/PushCenter) -------------
+
+    private PushCenter push() { return PushCenter.get(getContext()); }
+
+    @PluginMethod
+    public void getPush(PluginCall call) {
+        String account = call.getString("accountId");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "push unavailable", () -> push().state(account));
+    }
+
+    /**
+     * Turning it on: does the server send there, may the app show
+     * notifications, is there an app to carry them. What is missing is the
+     * answer's `reason`, and the switch stays off.
+     */
+    @PluginMethod
+    public void setPush(PluginCall call) {
+        Open now = openFor(call);
+        String base = server;
+        if (now == null) { call.reject("locked", "locked"); return; }
+        if (!call.getBoolean("enabled", false)) {
+            folderCall(call, "push failed", () -> { push().turnOff(now.account(), base, now.token()); return push().state(now.account()); });
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            requestPermissionForAlias("notifications", call, "pushAllowed");
+            return;
+        }
+        pushAllowed(call);
+    }
+
+    @PermissionCallback
+    private void pushAllowed(PluginCall call) {
+        Open now = openFor(call);
+        String base = server;
+        if (now == null) { call.reject("locked", "locked"); return; }
+        folderWork.execute(() -> {
+            try {
+                String key = push().offer(base, now.token());
+                String missing = key == null ? "server" : !push().allowed() ? "permission"
+                    : push().distributors().isEmpty() ? "no-distributor" : null;
+                if (missing != null) {
+                    push().refused(now.account(), missing);
+                    call.resolve(push().state(now.account()));
+                    return;
+                }
+                // Several to choose from: the system asks the person, once.
+                getActivity().runOnUiThread(() -> UnifiedPush.tryUseCurrentOrDefaultDistributor(getActivity(), chosen -> {
+                    folderCall(call, "push failed", () -> {
+                        if (!chosen) push().refused(now.account(), "no-distributor");
+                        else push().register(now.account(), base, now.token(), key);
+                        return push().state(now.account());
+                    });
+                    return kotlin.Unit.INSTANCE;
+                }));
+            } catch (FolderSyncException e) {
+                call.reject(e.getMessage(), e.getCode());
+            } catch (Exception e) {
+                call.reject("push failed");
+            }
+        });
     }
 
     // --- The camera backup (backup/BackupCenter) ----------------------------
@@ -1260,7 +1373,7 @@ public class FilexNativePlugin extends Plugin {
         if (live != null) live.dispose();
         backups().setListener(null);
         uploads().setListener(null);
-        open = null;
+        held = open = null;
         invalidate();
         offline.activate(null);
         downloads.shutdownNow();

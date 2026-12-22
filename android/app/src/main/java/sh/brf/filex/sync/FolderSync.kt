@@ -31,6 +31,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
 import sh.brf.filex.backup.BackupCenter
+import sh.brf.filex.push.PushCenter
 import sh.brf.filex.transfer.UploadCenter
 
 /**
@@ -271,6 +272,7 @@ class FolderSync private constructor(context: Context) {
         // The camera backup and the uploads stop first: their keys are among the account's below.
         BackupCenter.get(context).forget(account)
         UploadCenter.get(context).forget(account)
+        PushCenter.get(context).forget(account, token)
         val id = accountId(account) ?: return@runBlocking JSObject().put("revoked", 0).put("left", 0)
         val server = server(id)
         var revoked = 0

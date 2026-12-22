@@ -45,8 +45,8 @@
 //                  upload goes on by itself, in a new process, to the last byte
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
-//   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, LockTest and
-//   LockAfterRestartTest
+//   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
+//   LockTest and LockAfterRestartTest
 //
 // Each step prints NAME=pass|fail SECS=<s>, each class CLASS=<name> tests=
 // passed= failures= skipped=, then DEVICE_TESTS= PASSED= FAILURES= SKIPPED=,
@@ -63,7 +63,7 @@ import {
 } from './lib/device.mjs';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest',
+  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;

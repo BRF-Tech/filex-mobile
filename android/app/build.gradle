@@ -98,6 +98,10 @@ dependencies {
     implementation project(':core:sync')
     implementation project(':core:data')
     implementation libs.work.runtime.ktx
+    // Push without Google: the connector to the person's UnifiedPush app. It
+    // talks to nothing itself (broadcasts to that app only) and decrypts with
+    // Tink, on the phone.
+    implementation libs.unifiedpush.connector
     implementation libs.okhttp
     implementation libs.kotlinx.coroutines.core
     implementation libs.kotlinx.serialization.json
@@ -106,6 +110,9 @@ dependencies {
     testImplementation libs.kotlinx.coroutines.test
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    androidTestImplementation libs.mockwebserver
+    // The connector's own Web Push encryption, to play the server's part.
+    androidTestImplementation libs.tink
     // The device tests (src/androidTest, scripts/device-test.mjs): the runner,
     // ActivityScenario, and UiAutomator for the system's file picker.
     androidTestImplementation "androidx.test:runner:${rootProject.ext.androidxTestVersion}"

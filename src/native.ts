@@ -107,6 +107,16 @@ export interface PushState {
   distributor: string | null;
 }
 
+/**
+ * `id`: the server's notification, where the push did not say the path (Web
+ * Push carries none): GET /api/notifications has it (src/notification.ts).
+ */
+export interface OpenedNotification {
+  accountId: string;
+  path: string;
+  id?: number;
+}
+
 export interface FilexNativePlugin {
   /**
    * The sign-in page in the system browser. iOS: ASWebAuthenticationSession
@@ -214,7 +224,7 @@ export interface FilexNativePlugin {
   /** Registers this phone with the account's server, or takes it off there. */
   setPush(options: { accountId: string; enabled: boolean }): Promise<PushState>;
   /** A notification was tapped (kept until a listener is there). `path` is empty when it names no file. */
-  addListener(event: 'notificationOpened', fn: (opened: { accountId: string; path: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'notificationOpened', fn: (opened: OpenedNotification) => void): Promise<PluginListenerHandle>;
   /** The system save dialog (src/save.ts); no `targetId` when the person cancelled. */
   pickSaveTarget(options: { name: string }): Promise<{ targetId?: string }>;
   targetWrite(options: { targetId: string; data: string }): Promise<void>;

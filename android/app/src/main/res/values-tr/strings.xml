@@ -55,4 +55,7 @@
         <item quantity="other">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
     </plurals>
     <string name="upload_public_problem">Bir yükleme seni bekliyor</string>
+    <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
+    <string name="push_channel">Sunucundan bildirimler</string>
+    <string name="push_hidden">Yeni bir bildirimin var</string>
 </resources>

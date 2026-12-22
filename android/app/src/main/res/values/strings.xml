@@ -59,4 +59,7 @@
         <item quantity="other">%1$d files could not be uploaded. Open filex and upload them again.</item>
     </plurals>
     <string name="upload_public_problem">An upload needs you</string>
+    <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
+    <string name="push_channel">Notifications from your server</string>
+    <string name="push_hidden">You have a new notification</string>
 </resources>

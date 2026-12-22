@@ -95,6 +95,15 @@
             </intent-filter>
         </provider>
 
+        <!-- UnifiedPush (push/PushCenter): started by the connector library's own receiver, never by another app. -->
+        <service
+            android:name=".push.PushReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".transfer.UploadJob"
             android:exported="false"
