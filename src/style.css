@@ -709,8 +709,8 @@ body:has(#workspace:not([hidden])) {
 }
 
 /* The offline files, over the file view. */
-#offline-sheet:not([hidden]),
-#settings-sheet:not([hidden]) {
+#settings-sheet:not([hidden]),
+#offline-sheet:not([hidden]) {
   position: fixed;
   inset: 0;
   z-index: 2147483002;
@@ -718,8 +718,8 @@ body:has(#workspace:not([hidden])) {
   flex-direction: column;
   background: var(--fe-bg);
 }
-#offline-sheet header,
-#settings-sheet header {
+#settings-sheet header,
+#offline-sheet header {
   box-sizing: border-box;
   flex-shrink: 0;
   display: flex;
@@ -729,8 +729,8 @@ body:has(#workspace:not([hidden])) {
   background: var(--fe-bg-elev);
   border-bottom: 1px solid var(--fe-border);
 }
-#offline-sheet h2,
-#settings-sheet h2 {
+#settings-sheet h2,
+#offline-sheet h2 {
   flex: 1;
   margin: 0;
   font-size: 16px;
