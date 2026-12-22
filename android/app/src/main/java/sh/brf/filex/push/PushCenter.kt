@@ -89,6 +89,7 @@ class PushCenter private constructor(private val context: Context) {
     fun refused(account: String, reason: String) = prefs.put(mapOf("on|$account" to null, "why|$account" to reason))
 
     /** Whether the server sends to UnifiedPush at all, and the key it signs with. Throws when it cannot be asked. */
+    @Throws(FolderSyncException::class)
     fun offer(server: String, token: String): String? {
         try {
             val kinds = calls.json("GET", server, "api/files/capabilities", token)["push_kinds"] as? JsonArray

@@ -25,7 +25,7 @@
 //                      (default 1111; set at the start, removed at the end)
 //   --big-mb N         the size of KILLED's file (default 1024)
 //   --only STEPS       comma-separated step and test class names (default: all).
-//                      The steps from signin to download need upgrade before them.
+//                      The steps from signin to push need upgrade before them.
 //
 // The steps (README.md, "Checks, device tests and the release gate", lists
 // what each one measures):
@@ -47,6 +47,12 @@
 //                  upload goes on by itself, in a new process, to the last byte
 //   DOWNLOAD       that file again, with the explorer's Download and Android's
 //                  save dialog: the same bytes on the phone
+//   PUSH           notifications turned on in the settings of the release build,
+//                  the app's process killed, a message encrypted for the phone
+//                  sent through the stand-in UnifiedPush app: the notification
+//                  shows and a tap opens the file; turned off, the server is
+//                  told. The server is the test one behind lib/push-server.mjs
+//                  on port 5213 (--push-port)
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
 //   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
@@ -65,6 +71,7 @@ import { join } from 'node:path';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
+import { pushServer, sealPush } from './lib/push-server.mjs';
 
 const CLASSES = [
   'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
@@ -214,9 +221,9 @@ async function fileView(email, { noPrompt = false } = {}) {
   await clearSelection();
 }
 
-async function signIn(who, withLock, { atBrowser } = {}) {
+async function signIn(who, withLock, { atBrowser, server = address } = {}) {
   await toConnect();
-  fill(await until('the address field', connectShown, 10), address);
+  fill(await until('the address field', connectShown, 10), server);
   await sleep(400);
   await keyboardDown();
   const box = byId('biometric')(screen());
@@ -510,6 +517,58 @@ if (prepared && wants('upgrade')) {
     sh('rm', '-f', saved);
     if (got !== big.sha256) throw new Error('the phone has other bytes than the server');
     return `megabytes=${big.bytes / 1048576} in=${took}s`;
+  });
+
+  await step('PUSH', async () => {
+    const port = Number(args['push-port'] ?? 5213);
+    const title = `Ada shared a file ${fresh()}`;
+    const push = await pushServer(args['host-server'], port, [{ id: 7, target: { kind: 'file', storage: 'Files', path: 'Docs/notes.txt' } }]);
+    try {
+      const fifth = person('push');
+      await api.createUser(await api.login(args['admin-email'], adminPassword), fifth.email, fifth.password);
+      await menu('switch-account');
+      tap(await until('the question', askYes, 10));
+      const at = new URL(address);
+      at.port = String(port);
+      await signIn(fifth, false, { server: at.origin });
+
+      await menu('menu-settings');
+      const toggle = (on) => (nodes) => { const n = byId('set-push-on')(nodes); return shown(n) && n.checked === on && n; };
+      tap(await until('the notification switch', toggle(false), 20));
+      await until('notifications turned on', toggle(true), 40, async (nodes) => {
+        const allow = nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_allow_button');
+        if (allow) tap(allow);
+      });
+      const { subscription } = push.seen;
+      if (subscription?.kind !== 'unifiedpush') throw new Error(`the server got ${JSON.stringify(Object.keys(subscription ?? {}))}`);
+
+      sh('input', 'keyevent', 'KEYCODE_HOME');
+      const old = pid();
+      sh('su', '0', 'kill', '-9', old);
+      const token = subscription.endpoint.split('/').pop();
+      const sealed = sealPush(subscription.keys, JSON.stringify({ v: 1, id: 7, title, body: 'notes.txt', tag: 'dt-7' }));
+      sh('am', 'broadcast', '-n', `${TEST_BROWSER}/sh.brf.filex.device.TestDistributor`, '-a', 'sh.brf.filex.device.DELIVER',
+        '--es', 'token', token, '--es', 'bytes', sealed.toString('base64url'));
+      const posted = () => sh('dumpsys', 'notification', '--noredact').includes(title);
+      for (const t0 = Date.now(); !posted(); await sleep(1000)) {
+        if (Date.now() - t0 > 60_000) throw new Error('no notification of the message');
+      }
+      if (pid() === old) throw new Error('the process was not killed');
+      sh('cmd', 'statusbar', 'expand-notifications');
+      tap(await until('the notification', (nodes) => nodes.find((n) => n.text === title), 20));
+      await until('notes.txt, where the notification leads', appNode((n) => n.text === 'notes.txt'), 60);
+
+      await menu('menu-settings');
+      tap(await until('the notification switch, still on', toggle(true), 20));
+      await until('notifications turned off', toggle(false), 30);
+      if (!push.seen.deleted) throw new Error('the server was not told that notifications are off');
+      const close = byId('settings-close')(screen());
+      if (shown(close)) tap(close);
+      return 'build=release sealed_by=node';
+    } finally {
+      sh('cmd', 'statusbar', 'collapse');
+      push.close();
+    }
   });
 }
 

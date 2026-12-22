@@ -50,7 +50,10 @@ dark theme.</sub>
   server. Notifications show a long sync and say when a folder needs you.
 - **Camera backup**: new photos (and videos, if you want) go to a folder on
   your server by themselves, on Wi-Fi by default, also while the account is
-  locked. Nothing is deleted there and no file is replaced.
+  locked. Nothing is deleted there and no file is replaced. A photo already in
+  the folder is recognised by its SHA-256; on an older server whose file list
+  carries none, a file with the same name and size counts as the same photo and
+  is not sent again.
 - **Share to filex** from any app, then pick the folder and upload. The upload,
   or one started with *Upload in the background*, goes on with the app closed.
 - **Notifications** from your server with the app closed, without Google:
@@ -273,6 +276,7 @@ accepts only commits that passed both:
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
 | 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |
 | The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
+| Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
