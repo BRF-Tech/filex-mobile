@@ -584,11 +584,18 @@ if (wants('upgrade')) {
     try {
       page.requests.length = 0;
       await page.send('Page.enable');
+      await page.evaluate('window.beforeReload = true');
       await page.send('Page.reload');
-      // The steps before have put files above it.
-      const row = await until('page.pdf in the list', appNode((n) => n.text === 'page.pdf' && shown(n)), 60, () =>
-        page.evaluate(`document.querySelector('[data-fe-path="Files://page.pdf"]')?.scrollIntoView({ block: 'center' })`));
-      tap(row);
+      // The new page's list, not the old one's still on the screen; the steps before have put files above the PDF.
+      for (const t0 = Date.now(); !(await page.evaluate(`(() => {
+        const row = !window.beforeReload && document.querySelector('[data-fe-path="Files://page.pdf"]');
+        row?.scrollIntoView({ block: 'center' });
+        return Boolean(row);
+      })()`).catch(() => false)); await sleep(500)) {
+        if (Date.now() - t0 > 60_000) throw new Error('page.pdf is not in the list after the reload');
+      }
+      await sleep(3000);
+      tap(await until('page.pdf on the screen', appNode((n) => n.text === 'page.pdf' && shown(n)), 20));
       // The page's canvas holds the square and the text: some of it is dark, not all of it.
       const dark = `(() => {
         const canvas = document.querySelector('.filex-viewer-pdf__page canvas');
@@ -601,10 +608,6 @@ if (wants('upgrade')) {
       let part = null;
       for (const t0 = Date.now(); !(part > 0.02 && part < 0.9); await sleep(1000)) {
         part = await page.evaluate(dark);
-        if (Date.now() - t0 > 12_000 && part === null && !(await page.evaluate("Boolean(document.querySelector('.filex-viewer-pdf'))"))) {
-          // One tap only selected it.
-          await page.evaluate(`document.querySelector('[data-fe-path="Files://page.pdf"]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-        }
         if (Date.now() - t0 > 40_000) break;
       }
       const own = new Set([new URL(address).origin, 'https://localhost']);
@@ -612,19 +615,21 @@ if (wants('upgrade')) {
       if (others.length) throw new Error(`requests went to ${others.join(', ')}`);
       if (!page.requests.some((u) => u.startsWith(new URL(address).origin))) throw new Error('no request was seen at all');
       if (!(part > 0.02 && part < 0.9)) throw new Error(`the page was not drawn (dark part: ${part})`);
-      return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)}`;
-    } finally {
-      page.close();
       sh('am', 'force-stop', APP);
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
       await until('the menu button', byId('menu-button'), 40);
+      return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)}`;
+    } finally {
+      page.close();
     }
   }, { needs: ['UPGRADE'] });
 
+  /** Stays up after PUSH: the account it added has this address. */
+  let push = null;
   await step('PUSH', async () => {
     const port = Number(args['push-port'] ?? 5213);
     const title = `Ada shared a file ${fresh()}`;
-    const push = await pushServer(args['host-server'], port, [{ id: 7, target: { kind: 'file', storage: 'Files', path: 'Docs/notes.txt' } }]);
+    push = await pushServer(args['host-server'], port, [{ id: 7, target: { kind: 'file', storage: 'Files', path: 'Docs/notes.txt' } }]);
     try {
       const fifth = person('push');
       await api.createUser(await api.login(args['admin-email'], adminPassword), fifth.email, fifth.password);
@@ -685,7 +690,6 @@ if (wants('upgrade')) {
       return 'build=release sealed_by=node';
     } finally {
       sh('cmd', 'statusbar', 'collapse');
-      push.close();
     }
   }, { needs: ['UPGRADE'] });
 
@@ -706,6 +710,7 @@ if (wants('upgrade')) {
       return `title=${JSON.stringify(title.text)}`;
     }, { needs: ['UPGRADE'] });
   }
+  push?.close();
 }
 
 // --- the instrumented tests ------------------------------------------------------
