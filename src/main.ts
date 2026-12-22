@@ -432,6 +432,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   adoptExplorerTheme(el);
   setAppBar(account);
   show('explorer');
+  if (supportsPins()) void settings.name();
   void followNotification();
 }
 

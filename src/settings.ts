@@ -49,7 +49,7 @@ export function refusalWords(code: unknown): string {
   }
 }
 
-export function mountSettings(host: Host): { open: () => Promise<void>; close: () => void } {
+export function mountSettings(host: Host): { open: () => Promise<void>; close: () => void; name: () => Promise<void> } {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const box = (id: string) => $<HTMLInputElement>(id);
   const when = (ms: number) => new Date(ms).toLocaleString(navigator.language, { dateStyle: 'medium', timeStyle: 'short' });
@@ -59,7 +59,22 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   let busy = false;
   let wired = false;
 
+  /** The screen and its menu entry are not named after a backup this build does not have. */
+  function title(): void {
+    const words = backup && !backup.supported ? s.settingsNoBackup : s.settings;
+    $('settings-title').textContent = words;
+    $('menu-settings').querySelector('[data-s]')!.textContent = words;
+  }
+
+  async function name(): Promise<void> {
+    const accountId = host.account();
+    if (!accountId) return;
+    backup = await FilexNative.getBackup({ accountId }).catch(() => null);
+    title();
+  }
+
   function paint(): void {
+    title();
     $('set-backup').hidden = !backup?.supported;
     $('set-push').hidden = !push?.supported;
     $('set-sync').hidden = !sync;
@@ -163,5 +178,5 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     $('settings-close').focus();
   }
 
-  return { open, close };
+  return { open, close, name };
 }

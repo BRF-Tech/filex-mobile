@@ -430,6 +430,9 @@ Play Console declaration (enforced since 2025-05-28) [S9]. Backup apps are not
 named among the examples (unverified whether they qualify); the declaration
 has to argue that ongoing automatic backup cannot work through the system
 photo picker. `MANAGE_EXTERNAL_STORAGE` is **not** needed [S10].
+Decided 2026-12-23: two builds of the same source and package are ready, and
+Play gets the one it accepts: the full one, or one without the backup and
+without its permissions (`-PcameraBackup=false`). GitHub always has the full.
 
 **Foreground services.** Every declared type needs a description and a video;
 for `dataSync` the video "cannot show fully automatic or background backup or
@@ -562,7 +565,8 @@ The options that were compared:
 ## 8. Outside Google Play
 
 The 2026-09-12 decision: phones without Google Play get the app too. One APK
-without Firebase serves every channel. **Decided 2026-12-09: GitHub Releases
+without Firebase serves every channel. (Play may get the
+build without the camera backup instead: §5.) **Decided 2026-12-09: GitHub Releases
 for Obtainium and F-Droid, both in 1.0, and the package registered under
 Android developer verification.** **Decided 2026-12-16: GitHub Releases +
 Obtainium is the open beta's channel (about 2027-01-13); Huawei AppGallery is
@@ -642,7 +646,10 @@ optional; F-Droid follows in phase 3.**
   and `999` for the release. `0.2.0-beta.1` → `200201`, `0.2.0` → `200999`,
   `1.4.2` → `10402999`. Every later version gets a higher code; minor and
   patch stay below 100, `N` from 1 to 99, and any other form fails the
-  build. `VersionTest` checks the built app against the rule. iOS
+  build. The build without the camera backup adds 400 to `stage`, and takes
+  `998` for the release, so Play never sees one code twice. Going from it to
+  the full build: at the release (`999`) or a later version, not between two
+  betas of the same one, as Play only goes up. `VersionTest` checks the built app against the rule. iOS
   `CFBundleVersion` will take the same number.
 - **A release** is one commit that changes `package.json`'s version (and the
   two copies `npm install` writes into `package-lock.json`); its tag is

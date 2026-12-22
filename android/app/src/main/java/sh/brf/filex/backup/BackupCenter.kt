@@ -12,6 +12,7 @@ import io.github.mgarmash.filex.model.RemotePath
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
+import sh.brf.filex.BuildConfig
 import sh.brf.filex.sync.FolderCredentials
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.sync.FolderSyncException
@@ -50,7 +51,8 @@ class BackupCenter private constructor(private val context: Context) {
     var listener: ((JSObject) -> Unit)? = null
 
     fun settings(account: String): BackupSettings = BackupSettings(
-        enabled = prefs.get("on|$account") == "1",
+        // A build without the backup (app/build.gradle, cameraBackup) leaves an earlier one's alone.
+        enabled = BuildConfig.CAMERA_BACKUP && prefs.get("on|$account") == "1",
         folder = prefs.get("folder|$account").orEmpty(),
         wifiOnly = prefs.get("wifi|$account") != "0",
         chargingOnly = prefs.get("charging|$account") == "1",
@@ -70,7 +72,7 @@ class BackupCenter private constructor(private val context: Context) {
     /** The state the page shows; the folder is a suggestion until the backup is first turned on. */
     fun state(account: String, server: String? = null, token: String? = null): JSObject {
         val settings = settings(account)
-        val folder = settings.folder.ifEmpty { suggest(account, server, token) }
+        val folder = if (BuildConfig.CAMERA_BACKUP) settings.folder.ifEmpty { suggest(account, server, token) } else ""
         val access = roll.access()
         val shots = if (settings.enabled) pending(account, settings) else emptyList()
         val waiting = access == CameraRoll.Access.NONE || (shots.isNotEmpty() && !BackupSchedule.conditionsMet(context, settings))
@@ -88,7 +90,7 @@ class BackupCenter private constructor(private val context: Context) {
             .put("wifiOnly", settings.wifiOnly)
             .put("chargingOnly", settings.chargingOnly)
             .put("includeVideos", settings.includeVideos)
-            .put("supported", true)
+            .put("supported", BuildConfig.CAMERA_BACKUP)
             .put("lastRun", prefs.get("ran|$account")?.toLongOrNull() ?: JSONObject.NULL)
             .put("pending", shots.size)
             .put("uploaded", if (settings.folder.isEmpty()) 0 else store.sent(account, settings.folder).size)

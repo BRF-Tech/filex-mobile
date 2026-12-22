@@ -14,7 +14,9 @@ public class VersionTest {
     private static final Pattern VERSION =
         Pattern.compile("^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(alpha|beta|rc)\\.([1-9]\\d?))?$");
 
-    static int code(String version) {
+    static int code(String version) { return code(version, true); }
+
+    static int code(String version, boolean cameraBackup) {
         Matcher m = VERSION.matcher(version);
         if (!m.matches()) throw new IllegalArgumentException(version);
         int stage = 999;
@@ -26,6 +28,7 @@ public class VersionTest {
             };
             stage = base + Integer.parseInt(m.group(5));
         }
+        if (!cameraBackup) stage = stage == 999 ? 998 : stage + 400;
         int core = (Integer.parseInt(m.group(1)) * 100 + Integer.parseInt(m.group(2))) * 100 + Integer.parseInt(m.group(3));
         return core * 1000 + stage;
     }
@@ -36,7 +39,7 @@ public class VersionTest {
         Matcher m = Pattern.compile("\"version\"\\s*:\\s*\"([^\"]+)\"").matcher(new String(Files.readAllBytes(pkg), StandardCharsets.UTF_8));
         assertTrue("no version in " + pkg, m.find());
         assertEquals(m.group(1), BuildConfig.VERSION_NAME);
-        assertEquals(code(m.group(1)), BuildConfig.VERSION_CODE);
+        assertEquals(code(m.group(1), BuildConfig.CAMERA_BACKUP), BuildConfig.VERSION_CODE);
     }
 
     @Test public void documentedExamples() {
@@ -52,8 +55,21 @@ public class VersionTest {
             "1.0.0", "1.99.99", "2.0.0", "209.99.99"};
         for (int i = 1; i < order.length; i++) {
             assertTrue(order[i - 1] + " < " + order[i], code(order[i - 1]) < code(order[i]));
+            assertTrue(order[i - 1] + " < " + order[i] + ", without the backup", code(order[i - 1], false) < code(order[i], false));
         }
         assertTrue("Play's ceiling is 2100000000", code("209.99.99") <= 2_100_000_000);
+    }
+
+    /** Google Play takes a version code once: the build without the camera backup never has one of the full build's. */
+    @Test public void theBuildWithoutTheBackupHasCodesOfItsOwn() {
+        assertEquals(200601, code("0.2.0-beta.1", false));
+        assertEquals(200998, code("0.2.0", false));
+        java.util.Set<Integer> full = new java.util.HashSet<>();
+        java.util.List<String> versions = new java.util.ArrayList<>(java.util.List.of("0.2.0"));
+        for (String stage : new String[]{"alpha", "beta", "rc"}) for (int n = 1; n < 100; n++) versions.add("0.2.0-" + stage + "." + n);
+        for (String v : versions) full.add(code(v));
+        for (String v : versions) assertFalse(v, full.contains(code(v, false)));
+        assertTrue("a release with the backup replaces any build of that version without it", code("0.2.0") > code("0.2.0", false));
     }
 
     @Test public void otherFormsAreRefused() {

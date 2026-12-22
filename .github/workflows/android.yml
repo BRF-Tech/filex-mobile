@@ -4,7 +4,8 @@
 #
 #   android-checks        Node tests, typecheck, web build, JVM unit tests,
 #                         lint, the debug, device-test and release builds
-#                         (scripts/build-android.sh all)
+#                         (scripts/build-android.sh all), the release also
+#                         without the camera backup, both manifests checked
 #   android-device-tests  an emulator and a throwaway filex server: the upgrade
 #                         from the previous release, the folder sync, the Files
 #                         app, the lock, notifications (scripts/device-test.mjs)
@@ -90,6 +91,8 @@ jobs:
         run: sh scripts/ci/android-sdk.sh
       - name: APKs (this commit and the previous release)
         run: sh scripts/ci/build-apks.sh "$RUNNER_TEMP/apks"
+        env:
+          WITHOUT_BACKUP: 1
       - name: Test server
         run: sh scripts/ci/test-server.sh "$RUNNER_TEMP/server"
       - name: KVM for the emulator
@@ -107,7 +110,7 @@ jobs:
           disk-size: 6000M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
-          script: node scripts/device-test.mjs --serial emulator-5554 --server http://10.0.2.2:5212 --host-server http://127.0.0.1:5212 --admin-email admin@example.org --admin-password-file "$RUNNER_TEMP/server/admin-password" --old-apk "$RUNNER_TEMP/apks/old-release.apk" --apk "$RUNNER_TEMP/apks/new-release.apk" --debug-apk "$RUNNER_TEMP/apks/debug.apk" --test-apk "$RUNNER_TEMP/apks/device-tests.apk" --out "$RUNNER_TEMP/device-tests"
+          script: node scripts/device-test.mjs --serial emulator-5554 --server http://10.0.2.2:5212 --host-server http://127.0.0.1:5212 --admin-email admin@example.org --admin-password-file "$RUNNER_TEMP/server/admin-password" --old-apk "$RUNNER_TEMP/apks/old-release.apk" --apk "$RUNNER_TEMP/apks/new-release.apk" --debug-apk "$RUNNER_TEMP/apks/debug.apk" --test-apk "$RUNNER_TEMP/apks/device-tests.apk" --without-backup-apk "$RUNNER_TEMP/apks/without-backup.apk" --out "$RUNNER_TEMP/device-tests"
       - name: Server log
         if: failure()
         run: |

@@ -237,6 +237,14 @@ forms fail the build. To release, change the version with
 `npm version <version> --no-git-tag-version`, commit, and tag `v<version>`
 ([PLAN.md → Versions](docs/PLAN.md#9-versions-and-the-filex-release-process)).
 
+Google Play may refuse the photo permissions the camera backup needs. The same
+source then builds without it: `-PcameraBackup=false` leaves those permissions
+out of the manifest and the backup out of the settings, and nothing else.
+`scripts/build-android.sh` builds both and checks both manifests; the second
+one's files are named `without-camera-backup`. Its `versionCode` is never one
+of the full build's: `stage` is 400 higher, and `998` for the release. The
+APKs on GitHub always have the backup.
+
 ### Smoke run
 
 On an emulator or a USB-connected phone, with a throwaway filex server the
@@ -282,6 +290,7 @@ accepts only commits that passed both:
 | The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
 | A PDF's preview draws its page, and from the app's start until then the page and its workers ask nothing of any address but the server's | `PDF` step |
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
+| The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |

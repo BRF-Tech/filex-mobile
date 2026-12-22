@@ -55,6 +55,8 @@
 //                  shows and a tap opens the file; turned off, the server is
 //                  told. The server is the test one behind lib/push-server.mjs
 //                  on port 5213 (--push-port)
+//   NO_BACKUP      with --without-backup-apk: the build without the camera
+//                  backup, over the full one: its settings do not have it
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
 //   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
@@ -623,6 +625,24 @@ if (prepared && wants('upgrade')) {
       push.close();
     }
   });
+
+  if (args['without-backup-apk']) {
+    await step('NO_BACKUP', async () => {
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await menu('menu-settings');
+      await until('the backup in the full build', (nodes) => shown(byId('set-backup-on')(nodes)), 20);
+      install(args['without-backup-apk'], '-r');
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await menu('menu-settings');
+      const seen = await until('the settings', (nodes) => shown(byId('set-wifi')(nodes)) && nodes, 20);
+      if (shown(byId('set-backup-on')(seen))) throw new Error('the camera backup is in the settings');
+      const title = seen.find((n) => n.pkg === APP && /^(Sync and notifications|Eşitleme ve bildirimler)$/.test(n.text));
+      if (!title) throw new Error('the settings are named after a backup');
+      const asked = sh('dumpsys', 'package', APP).match(/READ_MEDIA_\w+|ACCESS_MEDIA_LOCATION|READ_EXTERNAL_STORAGE/g);
+      if (asked) throw new Error(`the package asks for ${[...new Set(asked)].join(', ')}`);
+      return `title=${JSON.stringify(title.text)}`;
+    });
+  }
 }
 
 // --- the instrumented tests ------------------------------------------------------

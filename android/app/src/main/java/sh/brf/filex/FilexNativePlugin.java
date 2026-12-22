@@ -1239,6 +1239,7 @@ public class FilexNativePlugin extends Plugin {
     /** Turning it on asks for the photos first; without them it stays as it was (code `permission`). */
     @PluginMethod
     public void setBackup(PluginCall call) {
+        if (!BuildConfig.CAMERA_BACKUP) { call.reject("this build has no camera backup", "unsupported"); return; }
         if (openFor(call) == null) { call.reject("locked", "locked"); return; }
         boolean videos = call.getBoolean("includeVideos", false);
         // Asked when it is turned on or videos are added, not at every other change:
