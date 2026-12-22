@@ -70,6 +70,10 @@ export interface BackupState extends BackupSettings {
   pending: number;
   uploaded: number;
   failed: number;
+  /** Whose state it is (the event says it too). */
+  accountId?: string;
+  /** Android 14 and iOS let a person allow only some photos: `some` backs up just those. */
+  access?: 'all' | 'some' | 'none';
   /** `waiting`: for Wi-Fi, for the charger or for the photo permission. */
   state: 'off' | 'idle' | 'running' | 'waiting' | 'error';
 }
@@ -174,7 +178,11 @@ export interface FilexNativePlugin {
   /** Android 13 and later ask the person once; `granted` says whether notifications will show. */
   notificationPermission(): Promise<{ granted: boolean }>;
   getBackup(options: { accountId: string }): Promise<BackupState>;
-  /** Asks for the photo permission when it turns the backup on. */
+  /**
+   * Asks for the photo permission when it turns the backup on. Rejects with
+   * code `permission` (not allowed; nothing changed), `locked`, `encrypted`
+   * (the folder is end-to-end encrypted), `forbidden`, `refused` or `unreachable`.
+   */
   setBackup(options: { accountId: string } & BackupSettings): Promise<BackupState>;
   /** A pass now, over any network and without the charger: the person asked. */
   backupNow(options: { accountId: string }): Promise<{ started: boolean }>;

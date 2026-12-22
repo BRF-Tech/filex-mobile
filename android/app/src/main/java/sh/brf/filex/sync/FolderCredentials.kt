@@ -37,9 +37,9 @@ class FolderCredentials(
 ) {
     data class Minted(val token: String, val id: Long?)
 
-    fun mint(server: String, accountToken: String, folder: RemotePath, label: String): Minted {
+    fun mint(server: String, accountToken: String, folder: RemotePath, label: String, scopes: String = scopes(folder)): Minted {
         val request = request(server, "api/tokens", accountToken)
-            .post(mintBody(label, folder).toRequestBody(JSON))
+            .post(mintBody(label, scopes).toRequestBody(JSON))
             .build()
         val (code, body) = try {
             http.newCall(request).execute().use { it.code to it.body.string() }
@@ -94,9 +94,14 @@ class FolderCredentials(
         /** The verbs a two-way folder needs, held to the folder. */
         fun scopes(folder: RemotePath): String = "read,write,delete,root:$folder"
 
-        fun mintBody(label: String, folder: RemotePath): String = buildJsonObject {
+        /** What an upload into a folder needs (the camera backup, a person's own uploads): nothing it holds can delete. */
+        fun uploadScopes(folder: RemotePath): String = "read,write,root:$folder"
+
+        fun mintBody(label: String, folder: RemotePath): String = mintBody(label, scopes(folder))
+
+        fun mintBody(label: String, scopes: String): String = buildJsonObject {
             put("label", label)
-            put("scopes", scopes(folder))
+            put("scopes", scopes)
         }.toString()
 
         /** `{"token": "...", "row": {"id": 7, ...}}`; null without a token. */
@@ -122,9 +127,9 @@ class FolderCredentials(
         fun endpoint(server: String, path: String): String = server.trimEnd('/') + "/" + path
 
         /** The name the server lists the key under: the phone, then the folder. */
-        fun label(device: String, folder: RemotePath): String {
+        fun label(device: String, folder: RemotePath, use: String = "sync"): String {
             val where = folder.toString().let { if (it.length > 120) "…" + it.takeLast(119) else it }
-            return "filex Android sync - $device - $where"
+            return "filex Android $use - $device - $where"
         }
     }
 }

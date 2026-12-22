@@ -69,6 +69,9 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+import sh.brf.filex.backup.BackupCenter;
+import sh.brf.filex.backup.BackupSettings;
+import sh.brf.filex.backup.CameraRoll;
 import sh.brf.filex.sync.FolderSync;
 import sh.brf.filex.sync.FolderSyncException;
 import sh.brf.filex.sync.LockState;
@@ -89,7 +92,17 @@ import sh.brf.filex.sync.LockState;
  */
 @CapacitorPlugin(
     name = "FilexNative",
-    permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) }
+    permissions = {
+        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
+        // The camera backup's, per Android version: an alias counts as granted
+        // only with every permission in it, and asks for all of them at once.
+        @Permission(alias = "photos34", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "videos34", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "photos33", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "videos33", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "photos29", strings = { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "photos26", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
+    }
 )
 public class FilexNativePlugin extends Plugin {
 
@@ -106,6 +119,13 @@ public class FilexNativePlugin extends Plugin {
     private final ExecutorService downloads = Executors.newSingleThreadExecutor();
     private volatile CancellationSignal prompt;
     private volatile String server;
+    /**
+     * The open account and its key, for the calls that name only the account
+     * (backup, push, background uploads). In memory, from the lock opening
+     * until the account is locked, another one opens, or the app goes away.
+     */
+    private record Open(String account, String token) {}
+    private volatile Open open;
     private long operation;
 
     /** Copies made to open, share or save a file, and unclaimed shares, live this long. */
@@ -115,6 +135,7 @@ public class FilexNativePlugin extends Plugin {
     public void load() {
         offline = new OfflineFiles(getContext().getFilesDir(), getContext().getCacheDir());
         getBridge().addWebViewListener(new RendererWatch(this::rendererGone));
+        backups().setListener(state -> { notifyListeners("backupState", state); return kotlin.Unit.INSTANCE; });
         // Before any share of this run is copied in: only older entries go.
         final long started = System.currentTimeMillis();
         downloads.execute(() -> {
@@ -530,6 +551,7 @@ public class FilexNativePlugin extends Plugin {
         boolean biometric = call.getBoolean("biometric", false);
         if (account == null || token == null || base == null) { call.reject("missing account"); return; }
         long op = invalidate();
+        open = null;
         offline.activate(null);
         folders().getLock().opened(null);
         try {
@@ -556,6 +578,7 @@ public class FilexNativePlugin extends Plugin {
                 String id = prefKey(account);
                 if (!prefs().edit().putString(id, value).putString(id + ".url", base).commit()) throw new IllegalStateException();
                 server = base;
+                open = new Open(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -571,6 +594,7 @@ public class FilexNativePlugin extends Plugin {
         String account = call.getString("account");
         JSObject ret = new JSObject();
         long op = invalidate();
+        open = null;
         offline.activate(null);
         folders().getLock().opened(null);
         try {
@@ -601,8 +625,10 @@ public class FilexNativePlugin extends Plugin {
             }
             Verified read = authorized -> {
                 if (start == 1) authorized.updateAAD((account + "\n" + base).getBytes(StandardCharsets.UTF_8));
-                ret.put("token", new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
+                String token = new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+                ret.put("token", token);
                 server = base;
+                open = new Open(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -619,6 +645,8 @@ public class FilexNativePlugin extends Plugin {
             invalidate();
             String account = call.getString("account");
             String id = prefKey(account);
+            Open was = open;
+            if (was != null && was.account().equals(account)) open = null;
             boolean deleted = prefs().edit().remove(id).remove(id + ".url").commit();
             offline.forget(account);
             folders().getLock().closed(account);
@@ -973,6 +1001,8 @@ public class FilexNativePlugin extends Plugin {
     /** The page locked the account: its folders leave the Files app. */
     @PluginMethod
     public void lockAccount(PluginCall call) {
+        Open was = open;
+        if (was != null && was.account().equals(call.getString("account"))) open = null;
         folders().getLock().closed(call.getString("account"));
         folders().rootsChanged();
         call.resolve();
@@ -994,6 +1024,81 @@ public class FilexNativePlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("granted", manager != null && manager.areNotificationsEnabled());
         call.resolve(result);
+    }
+
+    // --- The camera backup (backup/BackupCenter) ----------------------------
+
+    private BackupCenter backups() { return BackupCenter.get(getContext()); }
+
+    /** The open account, when it is the one the page names in `accountId`; null when it is not. */
+    private Open openFor(PluginCall call) {
+        Open now = open;
+        String account = call.getString("accountId");
+        if (now == null || !now.account().equals(account)) return null;
+        try { offline.session(account); } catch (Exception e) { return null; }
+        return now;
+    }
+
+    @PluginMethod
+    public void getBackup(PluginCall call) {
+        String account = call.getString("accountId");
+        if (account == null) { call.reject("missing account"); return; }
+        Open now = openFor(call);
+        String base = server;
+        folderCall(call, "backup unavailable", () -> backups().state(account, base, now == null ? null : now.token()));
+    }
+
+    /** Turning it on asks for the photos first; without them it stays as it was (code `permission`). */
+    @PluginMethod
+    public void setBackup(PluginCall call) {
+        if (openFor(call) == null) { call.reject("locked", "locked"); return; }
+        boolean videos = call.getBoolean("includeVideos", false);
+        if (call.getBoolean("enabled", false) && !photosAsked(videos)) {
+            requestPermissionForAlias(photoAlias(videos), call, "photosAnswered");
+            return;
+        }
+        applyBackup(call);
+    }
+
+    private static String photoAlias(boolean videos) {
+        if (Build.VERSION.SDK_INT >= 34) return videos ? "videos34" : "photos34";
+        if (Build.VERSION.SDK_INT == 33) return videos ? "videos33" : "photos33";
+        return Build.VERSION.SDK_INT >= 29 ? "photos29" : "photos26";
+    }
+
+    private boolean photosAsked(boolean videos) {
+        if (backups().getRoll().access() != CameraRoll.Access.ALL) return false;
+        return Build.VERSION.SDK_INT < 33 || !videos
+            || getContext().checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PermissionCallback
+    private void photosAnswered(PluginCall call) {
+        if (backups().getRoll().access() == CameraRoll.Access.NONE) { call.reject("photos not allowed", "permission"); return; }
+        applyBackup(call);
+    }
+
+    private void applyBackup(PluginCall call) {
+        Open now = openFor(call);
+        if (now == null) { call.reject("locked", "locked"); return; }
+        String base = server;
+        BackupSettings wanted = new BackupSettings(call.getBoolean("enabled", false), call.getString("folder", ""),
+            call.getBoolean("wifiOnly", true), call.getBoolean("chargingOnly", false), call.getBoolean("includeVideos", false));
+        folderCall(call, "backup failed", () -> {
+            backups().set(now.account(), base, now.token(), wanted);
+            return backups().state(now.account(), base, now.token());
+        });
+    }
+
+    @PluginMethod
+    public void backupNow(PluginCall call) {
+        String account = call.getString("accountId");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "backup failed", () -> {
+            JSObject result = new JSObject();
+            result.put("started", backups().now(account));
+            return result;
+        });
     }
 
     /** The app's own relock (src/main.ts RELOCK_AFTER_MS) also takes a locked account's folders out of the Files app. */
@@ -1078,6 +1183,8 @@ public class FilexNativePlugin extends Plugin {
 
     @Override protected void handleOnDestroy() {
         if (live != null) live.dispose();
+        backups().setListener(null);
+        open = null;
         invalidate();
         offline.activate(null);
         downloads.shutdownNow();

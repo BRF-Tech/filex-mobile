@@ -58,7 +58,7 @@ import {
 } from './lib/device.mjs';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest',
+  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;

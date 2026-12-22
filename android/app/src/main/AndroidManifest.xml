@@ -7,6 +7,18 @@
     <!-- Folder sync: its progress and what needs the person (sync/SyncNotifier). Asked when a folder is first kept. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!--
+      The camera backup reads the photos and videos in DCIM (backup/CameraRoll),
+      and asks only when a person turns it on. ACCESS_MEDIA_LOCATION: without it
+      Android blanks the place in a photo's EXIF, and the copy on the server
+      would not be the photo. VISUAL_USER_SELECTED: Android 14's "select
+      photos" answer is told from "all".
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!--
       No foreground service (docs/PLAN.md, "Foreground services"): folder sync
       is plain WorkManager work. WorkManager's own manifest brings the
       permission and its service for work that asks to run in the foreground;

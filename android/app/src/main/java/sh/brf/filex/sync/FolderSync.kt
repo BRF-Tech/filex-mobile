@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
+import sh.brf.filex.backup.BackupCenter
 
 /**
  * Folders kept on this phone, synced both ways in the background (the engine
@@ -59,7 +60,7 @@ class FolderSync private constructor(context: Context) {
             .writeTimeout(120, TimeUnit.SECONDS)
             .build()
     }
-    private val credentials by lazy { FolderCredentials(http, userAgent) }
+    internal val credentials by lazy { FolderCredentials(http, userAgent) }
     private val registry = PrefsStore(this.context, REGISTRY)
 
     // --- accounts -------------------------------------------------------
@@ -72,7 +73,7 @@ class FolderSync private constructor(context: Context) {
     fun server(id: AccountId): String? = registry.get("s.${id.value}")
 
     /** The page's account in the engine's database, made on first use from `/api/auth/me`. */
-    private suspend fun ensureAccount(account: String, server: String, token: String): AccountId {
+    internal suspend fun ensureAccount(account: String, server: String, token: String): AccountId {
         val known = accountId(account)
         if (known != null && database.accountDao().get(known) != null) return known
         val me = try {
@@ -263,6 +264,8 @@ class FolderSync private constructor(context: Context) {
 
     /** Sign-out: every folder key revoked where the server can, the copies and the account's rows gone. */
     fun forget(account: String, token: String?): JSObject = runBlocking {
+        // The camera backup's work stops first: its key is one of the account's below.
+        BackupCenter.get(context).forget(account)
         val id = accountId(account) ?: return@runBlocking JSObject().put("revoked", 0).put("left", 0)
         val server = server(id)
         var revoked = 0
