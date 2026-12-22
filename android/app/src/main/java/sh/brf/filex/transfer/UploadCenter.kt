@@ -277,7 +277,7 @@ class UploadCenter private constructor(private val context: Context) {
     fun cancelAll() {
         UploadSchedule.cancel(context)
         for (row in store.uploads()) drop(row)
-        sweepKeys(null, null)
+        runBlocking { sweepKeys(null, null) }
         postDone()
         tell(0, 0, 0, active = false)
     }

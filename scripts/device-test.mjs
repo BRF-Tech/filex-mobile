@@ -131,19 +131,21 @@ function evidence(name) {
  * the PIN, and then covers the app and the system picker until the PIN is
  * entered. While it shows, the focused window is SystemUI's NotificationShade.
  */
+/** The focus says so only while no window is on its way; the window policy says it either way. */
+const locked = () => /NotificationShade/.test(focus()) || /^\s*showing=true\s*$/m.test(sh('dumpsys', 'window', 'policy'));
 async function unlockScreen() {
   for (let attempt = 0; attempt < 5; attempt++) {
-    if (!/NotificationShade/.test(focus())) return;
+    if (!locked()) return;
     sh('input', 'keyevent', 'KEYCODE_WAKEUP');
     sh('wm', 'dismiss-keyguard');
     await sleep(1500);
-    if (/NotificationShade/.test(focus())) {
+    if (locked()) {
       dev.type(pin);
       sh('input', 'keyevent', '66');
       await sleep(2000);
     }
   }
-  if (/NotificationShade/.test(focus())) throw new Error('the lock screen does not go away');
+  if (locked()) throw new Error('the lock screen does not go away');
 }
 
 async function step(name, fn, always = false) {
