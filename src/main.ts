@@ -108,8 +108,9 @@ function setAppBar(account: Account | null): void {
   if (!account) return;
   const label = serverLabel(account.serverUrl);
   // The mark goes first: a long address is cut at its end, never the warning.
+  // It says http by itself, and there is little room beside it.
   if (label.insecure) line.append(insecureMark());
-  line.append(label.text);
+  line.append(label.text.replace(/^http:\/\//i, ''));
 }
 
 function openMenu(): void {
@@ -241,6 +242,7 @@ async function unlockToken(account: Account): Promise<string | null | 'invalidat
 function sayError(where: string, err: unknown): void {
   const el = $(`#${where} [data-error]`);
   el.textContent = !err ? '' : lockWords(err) ?? `${s.failed}: ${String((err as Error)?.message ?? err)}`;
+  if (err) el.scrollIntoView({ block: 'nearest' });
 }
 
 /**
@@ -287,7 +289,9 @@ function refusal(check: ServerCheck, pairing: boolean): string | null {
 
 function refuse(text: string): void {
   show('connect');
-  $('#connect [data-error]').textContent = text;
+  const el = $('#connect [data-error]');
+  el.textContent = text;
+  el.scrollIntoView({ block: 'nearest' });
 }
 
 function fillStrings(): void {

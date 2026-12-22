@@ -1172,26 +1172,20 @@ public class FilexNativePlugin extends Plugin {
             folderCall(call, "push failed", () -> { push().turnOff(now.account(), base, now.token()); return push().state(now.account()); });
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
-            requestPermissionForAlias("notifications", call, "pushAllowed");
-            return;
-        }
-        pushAllowed(call);
-    }
-
-    @PermissionCallback
-    private void pushAllowed(PluginCall call) {
-        Open now = openFor(call);
-        String base = server;
-        if (now == null) { call.reject("locked", "locked"); return; }
         folderWork.execute(() -> {
             try {
                 String key = push().offer(base, now.token());
-                String missing = key == null ? "server" : !push().allowed() ? "permission"
-                    : push().distributors().isEmpty() ? "no-distributor" : null;
+                boolean ask = Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED;
+                String missing = key == null ? "server" : push().distributors().isEmpty() ? "no-distributor"
+                    : !ask && !push().allowed() ? "permission" : null;
                 if (missing != null) {
                     push().refused(now.account(), missing);
                     call.resolve(push().state(now.account()));
+                    return;
+                }
+                // Asked only once the server and the phone can: a permission is not asked for nothing.
+                if (ask) {
+                    getActivity().runOnUiThread(() -> requestPermissionForAlias("notifications", call, "pushAllowed"));
                     return;
                 }
                 // Several to choose from: the system asks the person, once.
@@ -1209,6 +1203,15 @@ public class FilexNativePlugin extends Plugin {
                 call.reject("push failed");
             }
         });
+    }
+
+    @PermissionCallback
+    private void pushAllowed(PluginCall call) {
+        if (getPermissionState("notifications") == PermissionState.GRANTED) { setPush(call); return; }
+        Open now = openFor(call);
+        if (now == null) { call.reject("locked", "locked"); return; }
+        push().refused(now.account(), "permission");
+        call.resolve(push().state(now.account()));
     }
 
     // --- The camera backup (backup/BackupCenter) ----------------------------

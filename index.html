@@ -32,6 +32,9 @@
 
       <section id="connect" class="page" hidden>
         <h1 data-s="title"></h1>
+        <!-- Above the form: under it they were below the edge of a phone's screen. -->
+        <p class="notice info" id="connect-note" role="status" hidden></p>
+        <p class="error" data-error role="alert"></p>
         <div id="saved" class="card" hidden>
           <h2 data-s="savedAccounts"></h2>
           <div id="accounts"></div>
@@ -52,8 +55,6 @@
             <p class="hint" data-s="hint"></p>
           </div>
         </form>
-        <p class="notice info" id="connect-note" role="status" hidden></p>
-        <p class="error" data-error role="alert"></p>
       </section>
 
       <section id="loading" class="page center" hidden role="status">
