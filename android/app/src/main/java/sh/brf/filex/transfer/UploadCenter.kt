@@ -15,6 +15,7 @@ import io.github.mgarmash.filex.model.RemotePath
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.Executors
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
@@ -42,6 +43,10 @@ class UploadCenter private constructor(private val context: Context) {
     private val store get() = BackgroundStore.get(context)
     private val outbox = File(context.filesDir, "outbox")
     private val running = Mutex()
+
+    /** Held while a batch gets its key and its rows, so no sweep takes the key in between. */
+    private val keys = Mutex()
+    private val background = Executors.newSingleThreadExecutor()
 
     /** The page's listener (the plugin), while there is a page. */
     @Volatile
@@ -121,16 +126,17 @@ class UploadCenter private constructor(private val context: Context) {
         }
         val id = sync.ensureAccount(account, server, token)
         sweepKeys(account, token)
-        val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() && sync.keys.read(id.value, it.slot, server) != null }?.slot
-            ?: run {
-                val free = (sync.keys.pins(id.value).minOrNull() ?: 0L).coerceAtMost(FIRST_SLOT + 1) - 1
-                val label = FolderCredentials.label(android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "upload")
-                val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder), KEY_DAYS)
-                sync.keys.put(id.value, free, server, minted.token, minted.id)
-                free
-            }
-        val taken = files()
-        for (file in taken) store.addUpload(account, folder.toString(), file.name, file.source, file.size, file.modified, slot)
+        val taken = keys.withLock {
+            val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() && sync.keys.read(id.value, it.slot, server) != null }?.slot
+                ?: run {
+                    val free = (sync.keys.pins(id.value).minOrNull() ?: 0L).coerceAtMost(FIRST_SLOT + 1) - 1
+                    val label = FolderCredentials.label(android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "upload")
+                    val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder), KEY_DAYS)
+                    sync.keys.put(id.value, free, server, minted.token, minted.id)
+                    free
+                }
+            files().onEach { store.addUpload(account, folder.toString(), it.name, it.source, it.size, it.modified, slot) }
+        }
         if (taken.isNotEmpty()) UploadSchedule.start(context, taken.sumOf { it.size })
         tell(0, taken.size, 0, active = taken.isNotEmpty())
         JSObject().put("started", taken.size)
@@ -145,6 +151,14 @@ class UploadCenter private constructor(private val context: Context) {
         },
         error.message ?: "HTTP $status",
     )
+
+    /** An older server lets only the account's own key revoke another: what a batch left behind goes when it is at hand. */
+    fun opened(account: String, token: String) = background.execute {
+        runCatching { runBlocking { sweepKeys(account, token) } }
+    }
+
+    /** Whether a run is going on in this process. */
+    val busy: Boolean get() = running.isLocked
 
     /** Rows without a job (the phone restarted, the app was stopped): Android gets the job again. */
     fun resume() {
@@ -294,7 +308,7 @@ class UploadCenter private constructor(private val context: Context) {
      * lets only the account's key do that: those wait for the next upload
      * (or the sign-out), and expire by themselves.
      */
-    private fun sweepKeys(account: String?, token: String?) {
+    private suspend fun sweepKeys(account: String?, token: String?) = keys.withLock {
         val accounts = if (account != null) listOf(account) else sync.accountKeys()
         for (one in accounts) {
             val id = sync.accountId(one) ?: continue

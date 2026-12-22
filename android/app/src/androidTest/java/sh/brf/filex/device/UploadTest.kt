@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import sh.brf.filex.sync.FolderSyncException
 import sh.brf.filex.transfer.BackgroundStore
+import sh.brf.filex.transfer.ServerCalls
 import sh.brf.filex.transfer.UploadCenter
 
 /**
@@ -65,7 +66,11 @@ class UploadTest {
             assertArrayEquals(text("there first"), person.read(folder.child("note.txt")))
             assertArrayEquals(text("shared"), person.read(folder.child("note (1).txt")))
             assertArrayEquals(large, person.read(folder.child("large.bin")))
-            // The phone keeps neither the copies nor the key.
+            // The phone keeps neither the copies nor the key; on a server where a key
+            // cannot revoke itself, once the account is open again.
+            val calls = ServerCalls(DeviceEnv.sync.http, DeviceEnv.sync.userAgent)
+            val self = calls.json("GET", DeviceEnv.server, "api/files/capabilities", person.token)["token_self_revoke"]
+            if (self.toString() != "true") center.opened(person.account, person.token)
             val id = requireNotNull(DeviceEnv.sync.accountId(person.account))
             eventually("the upload key is gone", 60) {
                 if (DeviceEnv.sync.keys.pins(id.value).none { it <= UploadCenter.FIRST_SLOT }) true else null

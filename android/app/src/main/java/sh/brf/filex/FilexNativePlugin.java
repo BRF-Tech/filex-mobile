@@ -630,6 +630,7 @@ public class FilexNativePlugin extends Plugin {
                 server = base;
                 held = open = new Open(account, token);
                 push().opened(account, base, token);
+                uploads().opened(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -681,6 +682,7 @@ public class FilexNativePlugin extends Plugin {
                 server = base;
                 held = open = new Open(account, token);
                 push().opened(account, base, token);
+                uploads().opened(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();

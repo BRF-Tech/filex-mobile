@@ -26,8 +26,8 @@ sends goes to the filex server you connect to, and nowhere else.
   list of which photos were sent (their number on the phone, date and size),
   not copies of them.
 - Files you upload in the background: a copy until the server has it, and a
-  key for that folder, which is revoked when they are through and ends by
-  itself after 30 days.
+  key for that folder, which is revoked when they are through (on an older
+  server, the next time you open the account) and ends by itself after 30 days.
 - When you turn notifications on, the keys that decrypt them. The private one
   is sealed with the Android Keystore and never leaves the phone.
 

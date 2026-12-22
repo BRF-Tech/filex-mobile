@@ -473,8 +473,13 @@ if (prepared && wants('upgrade')) {
     const killed = Date.now();
     let file;
     let next = '';
+    let asked = false;
     while (!(file = await there())) {
       next = pid() || next;
+      if (!next && Date.now() - killed > 45_000 && !asked) {
+        asked = true;
+        writeFileSync(join(args.out, 'killed-jobs.txt'), sh('dumpsys', 'jobscheduler', APP));
+      }
       if (Date.now() - killed > 600_000) throw new Error(`the upload did not end after the process was killed (process ${next || 'not started again'})`);
       await sleep(2000);
     }

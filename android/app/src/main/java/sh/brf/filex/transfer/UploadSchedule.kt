@@ -37,8 +37,11 @@ import kotlinx.coroutines.withContext
  * limit and is run again when the process dies. Below: WorkManager, which
  * stops a run after ten minutes; the next goes on in the middle of the file.
  *
- * On 14 a WorkManager run waits behind the job as well: a restart of the
- * phone drops the job, not the work.
+ * On 14 WorkManager looks after the job as well: a restart of the phone drops
+ * the job, and one whose process was killed in the background can wait longer
+ * than anyone would (measured on Android 16: not run again in ten minutes).
+ * The work comes a minute later, leaves when the job is at it, and takes over
+ * when it is not.
  */
 object UploadSchedule {
     private const val WORK = "uploads"
@@ -48,7 +51,7 @@ object UploadSchedule {
 
     fun start(context: Context, bytes: Long) {
         val job = Build.VERSION.SDK_INT >= 34 && startJob(context, bytes)
-        startWork(context, if (job) 15L else 0L)
+        startWork(context, if (job) 1L else 0L)
     }
 
     /** False when Android would not take it: a user-initiated job starts only from an app in front. */
@@ -147,6 +150,8 @@ class UploadJob : JobService() {
 class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val center = UploadCenter.get(applicationContext)
+        // The job is sending; this looks again later, in case the process does not live that long.
+        if (center.busy) return@withContext Result.retry()
         try {
             if (center.drain { center.post(it) }) Result.success() else Result.retry()
         } catch (error: java.io.IOException) {
