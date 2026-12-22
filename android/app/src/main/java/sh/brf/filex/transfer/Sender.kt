@@ -28,7 +28,13 @@ class Sender(sync: FolderSync, accountId: AccountId, private val server: String,
     data class Sent(val name: String, val alreadyThere: Boolean)
 
     /** Reads the folder once; [send] keeps the picture current. */
-    fun look(): FolderView = calls.folder(server, token, folder).also { there = it.entries.toMutableMap() }
+    fun look(): FolderView {
+        val view = calls.folder(server, token, folder)
+        // Encrypted since the key was made: a file sent from here would lie there in the clear.
+        if (view.encrypted) throw ServerException(403, "$folder is encrypted")
+        there = view.entries.toMutableMap()
+        return view
+    }
 
     suspend fun send(
         name: String,

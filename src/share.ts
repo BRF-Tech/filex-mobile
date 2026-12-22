@@ -1,9 +1,12 @@
 /**
  * "Share to filex": files another app handed over (Android ACTION_SEND /
- * SEND_MULTIPLE, see FilexNativePlugin.java) go up through the EXPLORER's own
- * upload - chunked and resumable above the chunk size, conflict naming,
- * progress, quota answers - never a second upload written here
- * (`uploadFiles` on the element, filex 0.70).
+ * SEND_MULTIPLE, see FilexNativePlugin.java) go to the folder on screen.
+ *
+ * In the background where the phone can (`uploadInBackground`: it goes on
+ * with the app closed). Where it cannot - an encrypted folder, whose key only
+ * the page holds, no folder on screen, a platform without it - through the
+ * EXPLORER's own upload (`uploadFiles` on the element, filex 0.70), which
+ * also says why when nothing can go there.
  */
 import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type SharedFile } from './native';
@@ -17,11 +20,16 @@ let uploading = false;
 type Explorer = { uploadFiles?: (files: File[], path?: string) => Promise<boolean> };
 type FindExplorer = () => Explorer | null;
 
+/** Hands the cached copies to the phone's background upload; false: it did not take them. */
+type Background = (paths: string[]) => Promise<boolean>;
+let background: Background = async () => false;
+
 /** Says a failure where the app says file news (the status line), not in an English alert(). */
 let say: (text: string, linger?: boolean) => void = () => undefined;
 
-export async function initShare(explorer: FindExplorer, notify?: (text: string, linger?: boolean) => void): Promise<void> {
+export async function initShare(explorer: FindExplorer, notify?: (text: string, linger?: boolean) => void, inBackground?: Background): Promise<void> {
   if (!hasNative()) return;
+  if (inBackground) background = inBackground;
   if (notify) say = notify;
   const collect = async () => {
     const got = await FilexNative.takeShared();
@@ -85,6 +93,12 @@ async function uploadHere(explorer: FindExplorer): Promise<void> {
   const unreadable = skipped;
   render(explorer);
   try {
+    if (await background(batch.map((item) => item.path))) {
+      // The copies are the phone's now: nothing to release here.
+      pending = pending.slice(batch.length);
+      skipped -= unreadable;
+      return;
+    }
     const files = await Promise.all(batch.map(asFile));
     // Do not deliver to a different account if the view changed during the read.
     if (explorer() !== target) return;

@@ -176,9 +176,11 @@ export async function signInThroughBrowser(dev, { email, password, unlock }) {
  * Downloads, listed by the media store, its URI granted to the app. The app's
  * share bar is open when this returns; `done()` removes the file again.
  */
-export async function shareToApp(dev, name) {
+export async function shareToApp(dev, name, { megabytes = 0 } = {}) {
   const { sh } = dev;
-  sh(`echo filex share ${name} > /sdcard/Download/${name}`);
+  if (megabytes) sh(`dd if=/dev/urandom of=/sdcard/Download/${name} bs=1048576 count=${megabytes}`);
+  else sh(`echo filex share ${name} > /sdcard/Download/${name}`);
+  const sha256 = sh('sha256sum', `/sdcard/Download/${name}`).trim().split(/\s/)[0];
   sh('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file:///sdcard/Download/${name}`);
   let id;
   for (let i = 0; i < 10 && !id; i++) {
@@ -192,7 +194,7 @@ export async function shareToApp(dev, name) {
   const uri = `content://media/external/file/${id}`;
   sh('am', 'start', '-a', 'android.intent.action.SEND', '-d', uri, '-t', 'text/plain',
     '--eu', 'android.intent.extra.STREAM', uri, '--grant-read-uri-permission', '-n', `${APP}/.MainActivity`);
-  return { done: () => sh('content', 'delete', '--uri', uri) };
+  return { sha256, done: () => sh('content', 'delete', '--uri', uri) };
 }
 
 /**

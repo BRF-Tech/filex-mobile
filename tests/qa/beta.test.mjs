@@ -88,7 +88,7 @@ test('both platforms: only a complete browser handoff is actionable', () => {
   }
 });
 
-async function share(locale, first, readGate, takes = true) {
+async function share(locale, first, readGate, takes = true, background = undefined) {
   const controls = {};
   const bar = { hidden: true, querySelector: key => controls[key] ??= {} };
   const released = [], uploads = [], reads = [];
@@ -111,7 +111,7 @@ async function share(locale, first, readGate, takes = true) {
     },
   });
   const explorer = { uploadFiles: async files => { uploads.push(files); return takes; } };
-  await client.initShare(() => explorer);
+  await client.initShare(() => explorer, undefined, background);
   return {
     bar, uploads, reads, released,
     control: key => controls[`[data-share-${key}]`],
@@ -174,6 +174,24 @@ test('files the explorer did not take stay, for another folder', async () => {
   assert.deepEqual(ui.released, []);
   assert.equal(ui.bar.hidden, false);
   assert.equal(ui.control('upload').disabled, false);
+});
+
+test('files the phone uploads itself are not read into the page, and what it refuses the explorer gets', async () => {
+  const handed = [];
+  let ui = await share('en', { files: [photo, binary], skipped: 0 }, undefined, true, async (paths) => { handed.push(paths); return true; });
+  ui.control('upload').onclick();
+  await tick();
+  assert.deepEqual(handed, [['/one', '/two']]);
+  assert.deepEqual(ui.reads, []);
+  assert.deepEqual(ui.uploads, []);
+  // The copies are the phone's now.
+  assert.deepEqual(ui.released, []);
+  assert.equal(ui.bar.hidden, true);
+  ui = await share('en', { files: [photo], skipped: 0 }, undefined, true, async () => false);
+  ui.control('upload').onclick();
+  await tick();
+  assert.equal(ui.uploads.length, 1);
+  assert.deepEqual(ui.released, [['/one']]);
 });
 
 test('second tap during slow cache read must not upload twice', async () => {

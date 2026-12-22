@@ -93,7 +93,32 @@ class ServerCalls(private val http: OkHttpClient, private val userAgent: String)
         }
     }
 
+    /**
+     * The folder as the file view names it: `Files://Docs`; with several
+     * storages also `Files/Docs`; with one, `Docs` alone. Null for a place
+     * that holds no files of its own (the list of storages, the trash).
+     */
+    suspend fun resolve(client: FilexClient, shown: String): RemotePath? {
+        val raw = shown.trim()
+        val path = if (raw.contains("://")) {
+            runCatching { RemotePath.parse(raw) }.getOrNull()
+        } else {
+            place(raw, client.storages())
+        }
+        return path?.takeIf { it.rel.split('/').none { segment -> segment in VIRTUAL } }
+    }
+
     companion object {
+        private val VIRTUAL = setOf(".trash", ".recent", ".starred", ".shared", ".home")
+
+        fun place(raw: String, storages: List<String>): RemotePath? {
+            val clean = raw.trim('/')
+            if (storages.size == 1) return runCatching { RemotePath.parse("${storages[0]}://$clean") }.getOrNull()
+            val storage = clean.substringBefore('/')
+            if (storage !in storages) return null
+            return runCatching { RemotePath.parse("$storage://${clean.substringAfter('/', "")}") }.getOrNull()
+        }
+
         private val JSON = "application/json".toMediaType()
 
         fun parseFolder(answer: JsonObject): FolderView {

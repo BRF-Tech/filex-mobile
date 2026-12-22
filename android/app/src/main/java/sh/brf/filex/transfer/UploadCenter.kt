@@ -1,0 +1,326 @@
+package sh.brf.filex.transfer
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import com.getcapacitor.JSObject
+import io.github.mgarmash.filex.api.FilexApiException
+import io.github.mgarmash.filex.api.FilexClient
+import io.github.mgarmash.filex.model.RemotePath
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import sh.brf.filex.R
+import sh.brf.filex.sync.FolderCredentials
+import sh.brf.filex.sync.FolderSync
+import sh.brf.filex.sync.FolderSyncException
+import sh.brf.filex.sync.Revocation
+
+/**
+ * Uploads a person started ("Share to filex", "Upload in the background"),
+ * which go on with the app closed, killed or locked. Each batch has a key of
+ * its own, as a kept folder has: confined by the server to the folder it goes
+ * to, without the right to delete, valid 30 days at most and revoked when the
+ * batch is through. The account's key is used once, to ask for it.
+ *
+ * What is left to do is in BackgroundStore; UploadSchedule has Android run
+ * [drain] (a user-initiated job on Android 14 and later, WorkManager below).
+ */
+class UploadCenter private constructor(private val context: Context) {
+    private val notifier = BackgroundNotifier(context).also { it.channels() }
+    private val sync get() = FolderSync.get(context)
+    private val store get() = BackgroundStore.get(context)
+    private val outbox = File(context.filesDir, "outbox")
+    private val running = Mutex()
+
+    /** The page's listener (the plugin), while there is a page. */
+    @Volatile
+    var listener: ((JSObject) -> Unit)? = null
+
+    /** The app is in front: the page says how an upload ended, a notification need not. */
+    @Volatile
+    var visible = false
+
+    private data class Incoming(val source: String, val name: String, val size: Long, val modified: Long)
+
+    /** Shared files the app copied into its cache: moved to the outbox, where the cache's sweep does not reach. */
+    fun take(account: String, server: String, token: String, path: String, files: List<File>): JSObject =
+        enqueue(account, server, token, path) {
+            files.map { file ->
+                val dir = File(outbox, UUID.randomUUID().toString())
+                check(dir.mkdirs()) { "no outbox" }
+                val moved = File(dir, file.name)
+                val was = file.lastModified()
+                if (!file.renameTo(moved)) {
+                    file.copyTo(moved)
+                    file.delete()
+                }
+                file.parentFile?.delete()
+                Incoming(Uri.fromFile(moved).toString(), Names.clean(file.name, "file"), moved.length(), was)
+            }
+        }
+
+    /** Files picked in the system's picker: read where they are, with the access Android keeps for the app. */
+    fun pick(account: String, server: String, token: String, path: String, uris: List<Uri>): JSObject =
+        enqueue(account, server, token, path) {
+            uris.map { uri ->
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                describe(uri)
+            }
+        }
+
+    private fun describe(uri: Uri): Incoming {
+        var name: String? = null
+        var size = -1L
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                name = c.getString(0)
+                if (!c.isNull(1)) size = c.getLong(1)
+            }
+        }
+        val clean = Names.clean(name, "file-${System.currentTimeMillis()}")
+        val exact = runCatching { ContentSource.sizeOf(context.contentResolver, uri) }.getOrNull()
+        if (exact != null) return Incoming(uri.toString(), clean, exact, 0)
+        // A provider that makes the file as it is read (a cloud document): copied, an upload needs its size.
+        val dir = File(outbox, UUID.randomUUID().toString())
+        check(dir.mkdirs()) { "no outbox" }
+        val copy = File(dir, clean)
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("no stream for $uri")
+        input.use { from -> copy.outputStream().use { from.copyTo(it) } }
+        return Incoming(Uri.fromFile(copy).toString(), clean, copy.length(), size.coerceAtLeast(0))
+    }
+
+    /** Asks the server about the folder first: nothing is taken from the page that could not go there. */
+    private fun enqueue(account: String, server: String, token: String, path: String, files: () -> List<Incoming>): JSObject = runBlocking {
+        val client = FilexClient(
+            FilexClient.Config(baseUrl = server, tokenProvider = { token }, userAgent = sync.userAgent, okHttp = sync.http),
+        )
+        val calls = ServerCalls(sync.http, sync.userAgent)
+        val folder = try {
+            val found = calls.resolve(client, path) ?: throw FolderSyncException("place", "not a folder to upload to")
+            val view = calls.folder(server, token, found)
+            if (view.encrypted) throw FolderSyncException("encrypted", "the folder is encrypted")
+            if (view.readOnly) throw FolderSyncException("forbidden", "the folder is read-only")
+            found
+        } catch (error: ServerException) {
+            throw refused(error.status, error)
+        } catch (error: FilexApiException) {
+            throw refused(error.status, error)
+        } catch (error: IOException) {
+            throw FolderSyncException("unreachable", error.message ?: "server unreachable")
+        }
+        val id = sync.ensureAccount(account, server, token)
+        sweepKeys(account, token)
+        val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() && sync.keys.read(id.value, it.slot, server) != null }?.slot
+            ?: run {
+                val free = (sync.keys.pins(id.value).minOrNull() ?: 0L).coerceAtMost(FIRST_SLOT + 1) - 1
+                val label = FolderCredentials.label(android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "upload")
+                val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder), KEY_DAYS)
+                sync.keys.put(id.value, free, server, minted.token, minted.id)
+                free
+            }
+        val taken = files()
+        for (file in taken) store.addUpload(account, folder.toString(), file.name, file.source, file.size, file.modified, slot)
+        if (taken.isNotEmpty()) UploadSchedule.start(context, taken.sumOf { it.size })
+        tell(0, taken.size, 0, active = taken.isNotEmpty())
+        JSObject().put("started", taken.size)
+    }
+
+    private fun refused(status: Int, error: Exception) = FolderSyncException(
+        when (status) {
+            401 -> "refused"
+            403 -> "forbidden"
+            404 -> "place"
+            else -> "failed"
+        },
+        error.message ?: "HTTP $status",
+    )
+
+    /** Rows without a job (the phone restarted, the app was stopped): Android gets the job again. */
+    fun resume() {
+        val left = store.uploads()
+        if (left.isNotEmpty() && !running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
+    }
+
+    /**
+     * Sends what is left, oldest first; true when all of it is dealt with,
+     * false when some waits for the network or the server (Android runs it
+     * again). [show] gets the progress notification.
+     */
+    suspend fun drain(show: (Notification) -> Unit): Boolean = running.withLock {
+        val later = HashSet<Long>()
+        val senders = HashMap<Pair<String, Long>, Sender?>()
+        var done = 0
+        var failed = 0
+        var lastShown = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val left = store.uploads().filter { it.id !in later }
+            val row = left.firstOrNull() ?: break
+            val total = done + failed + left.size
+            val index = done + failed + 1
+            val folder = RemotePath.parse(row.folder)
+            fun progress(sent: Long) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastShown < 1000) return
+                lastShown = now
+                show(progressNotification(folder, index, total, sent, row.size))
+            }
+            tell(done, total, failed, active = true)
+            progress(0)
+            val sender = senders.getOrPut(row.account to row.slot) { senderFor(row, folder) }
+            var over = true
+            try {
+                if (sender == null) throw SourceGoneException("no key for ${row.folder}")
+                val uri = Uri.parse(row.source)
+                val size = ContentSource.sizeOf(context.contentResolver, uri) ?: row.size
+                sender.send(row.name, ContentSource(context.contentResolver, uri, size), row.source, row.modified) { progress(it) }
+                done++
+            } catch (gone: SourceGoneException) {
+                failed++
+            } catch (refused: ServerException) {
+                if (refused.status == 429 || refused.status >= 500) over = false else failed++
+            } catch (refused: FilexApiException) {
+                if (refused.status == 429 || (refused.status >= 500 && refused.status != 507)) over = false else failed++
+            } catch (broken: IOException) {
+                // The network, or this one file? The server answering says which.
+                val reached = runCatching { sender?.look() }.isSuccess
+                currentCoroutineContext().ensureActive()
+                if (reached && row.tries + 1 >= BackgroundStore.MAX_TRIES) {
+                    failed++
+                } else {
+                    if (reached) store.triedUpload(row.id)
+                    over = false
+                }
+                Log.i(TAG, "an upload stopped: ${broken.javaClass.simpleName}, server reached: $reached")
+            }
+            if (over) drop(row) else later.add(row.id)
+        }
+        if (done + failed > 0) sweepKeys(null, null)
+        val waiting = later.isNotEmpty()
+        tell(done, done + failed + later.size, failed, active = waiting)
+        if (failed > 0) {
+            notifier.outcome(
+                OUTCOME, context.getString(R.string.upload_failed_title),
+                context.resources.getQuantityString(R.plurals.upload_failed_text, failed, failed), R.string.upload_public_problem, needsPerson = true,
+            )
+        } else if (done > 0 && !waiting && !visible) {
+            notifier.outcome(
+                OUTCOME, context.getString(R.string.upload_done_title),
+                context.resources.getQuantityString(R.plurals.upload_done_text, done, done), R.string.upload_done_title, needsPerson = false,
+            )
+        }
+        !waiting
+    }
+
+    private fun senderFor(row: UploadRow, folder: RemotePath): Sender? {
+        val id = sync.accountId(row.account) ?: return null
+        val server = sync.server(id) ?: return null
+        val key = sync.keys.read(id.value, row.slot, server) ?: return null
+        return Sender(sync, id, server, key.token, folder)
+    }
+
+    fun startingNotification(): Notification {
+        val row = store.uploads().firstOrNull() ?: return notifier.progressNotification(
+            context.getString(R.string.upload_starting), R.string.upload_starting, 0, 0, 0, 0, cancelIntent(),
+        )
+        return progressNotification(RemotePath.parse(row.folder), 1, store.uploads().size, 0, row.size)
+    }
+
+    private fun progressNotification(folder: RemotePath, index: Int, total: Int, bytes: Long, bytesTotal: Long): Notification =
+        notifier.progressNotification(
+            context.getString(R.string.upload_progress_title, folder.name.ifEmpty { folder.storage }),
+            R.string.upload_starting, index, total, bytes, bytesTotal, cancelIntent(),
+        )
+
+    /** The progress when there is no job to carry it (WorkManager). */
+    fun post(notification: Notification) = notifier.progress(PROGRESS_TAG) { notification }
+
+    fun postDone() = notifier.progressDone(PROGRESS_TAG)
+
+    private fun cancelIntent(): PendingIntent =
+        PendingIntent.getBroadcast(context, 1, Intent(context, UploadCancel::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** The person's Cancel: what has not gone up is forgotten; what has, stays on the server. */
+    fun cancelAll() {
+        UploadSchedule.cancel(context)
+        for (row in store.uploads()) drop(row)
+        sweepKeys(null, null)
+        postDone()
+        tell(0, 0, 0, active = false)
+    }
+
+    /** Sign-out. The keys go with the account's others (FolderSync.forget). */
+    fun forget(account: String) {
+        for (row in store.uploadsOf(account)) drop(row)
+        store.forget(account)
+    }
+
+    private fun drop(row: UploadRow) {
+        store.removeUpload(row.id)
+        val uri = Uri.parse(row.source)
+        if (uri.scheme == "file") {
+            val file = File(uri.path.orEmpty())
+            // Only the outbox's own copies.
+            if (file.parentFile?.parentFile == outbox) {
+                file.delete()
+                file.parentFile?.delete()
+            }
+        } else if (store.uploads().none { it.source == row.source }) {
+            runCatching { context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+    }
+
+    /**
+     * Revokes the upload keys no file needs any more. A server before 0.70
+     * lets only the account's key do that: those wait for the next upload
+     * (or the sign-out), and expire by themselves.
+     */
+    private fun sweepKeys(account: String?, token: String?) {
+        val accounts = if (account != null) listOf(account) else sync.accountKeys()
+        for (one in accounts) {
+            val id = sync.accountId(one) ?: continue
+            val server = sync.server(id) ?: continue
+            for (slot in sync.keys.pins(id.value).filter { it <= FIRST_SLOT }) {
+                if (store.slotInUse(one, slot)) continue
+                val key = sync.keys.read(id.value, slot, server)
+                if (key == null || sync.credentials.revoke(server, key.token, key.serverId, token) == Revocation.REVOKED) {
+                    sync.keys.remove(id.value, slot)
+                }
+            }
+        }
+    }
+
+    private fun tell(done: Int, total: Int, failed: Int, active: Boolean) {
+        listener?.invoke(JSObject().put("active", active).put("done", done).put("total", total).put("failed", failed))
+    }
+
+    companion object {
+        private const val TAG = "filex-uploads"
+        private const val PROGRESS_TAG = "uploads"
+        const val OUTCOME = "uploads"
+
+        /** Upload keys sit below this among an account's folder keys (kept folders count from 1 up). */
+        const val FIRST_SLOT = -1000L
+        private const val KEY_DAYS = 30
+
+        @SuppressLint("StaticFieldLeak")
+        @Volatile
+        private var instance: UploadCenter? = null
+
+        @JvmStatic
+        fun get(context: Context): UploadCenter = instance ?: synchronized(this) {
+            instance ?: UploadCenter(context.applicationContext).also { instance = it }
+        }
+    }
+}

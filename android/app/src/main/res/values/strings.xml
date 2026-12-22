@@ -45,4 +45,18 @@
     <string name="backup_failed_text">Some photos could not be backed up. Open filex to see how many and try again.</string>
     <string name="backup_public_progress">Backing up photos</string>
     <string name="backup_public_problem">The camera backup needs you</string>
+    <string name="upload_progress_title">Uploading to %1$s</string>
+    <string name="upload_starting">Uploading files</string>
+    <string name="upload_cancel">Cancel</string>
+    <string name="upload_done_title">Upload finished</string>
+    <plurals name="upload_done_text">
+        <item quantity="one">%1$d file is on the server.</item>
+        <item quantity="other">%1$d files are on the server.</item>
+    </plurals>
+    <string name="upload_failed_title">Upload needs you</string>
+    <plurals name="upload_failed_text">
+        <item quantity="one">%1$d file could not be uploaded. Open filex and upload it again.</item>
+        <item quantity="other">%1$d files could not be uploaded. Open filex and upload them again.</item>
+    </plurals>
+    <string name="upload_public_problem">An upload needs you</string>
 </resources>

@@ -68,6 +68,17 @@ class NamesTest {
     }
 
     @Test
+    fun theFolderOnScreenBecomesAPath() {
+        assertEquals("Files://Docs/a", ServerCalls.place("Docs/a", listOf("Files")).toString())
+        assertEquals("Files://", ServerCalls.place("", listOf("Files")).toString())
+        assertEquals("Team://Docs", ServerCalls.place("Team/Docs", listOf("Files", "Team")).toString())
+        assertEquals("Team://", ServerCalls.place("Team", listOf("Files", "Team")).toString())
+        // The list of storages is no folder.
+        assertEquals(null, ServerCalls.place("", listOf("Files", "Team")))
+        assertEquals(null, ServerCalls.place("Docs", listOf("Files", "Team")))
+    }
+
+    @Test
     fun anUploadKeyCannotDelete() {
         assertEquals("read,write,root:Files://Camera/Pixel 8", FolderCredentials.uploadScopes(RemotePath.parse("Files://Camera/Pixel 8")))
     }

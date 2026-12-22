@@ -37,9 +37,9 @@ class FolderCredentials(
 ) {
     data class Minted(val token: String, val id: Long?)
 
-    fun mint(server: String, accountToken: String, folder: RemotePath, label: String, scopes: String = scopes(folder)): Minted {
+    fun mint(server: String, accountToken: String, folder: RemotePath, label: String, scopes: String = scopes(folder), days: Int = 0): Minted {
         val request = request(server, "api/tokens", accountToken)
-            .post(mintBody(label, scopes).toRequestBody(JSON))
+            .post(mintBody(label, scopes, days).toRequestBody(JSON))
             .build()
         val (code, body) = try {
             http.newCall(request).execute().use { it.code to it.body.string() }
@@ -99,9 +99,11 @@ class FolderCredentials(
 
         fun mintBody(label: String, folder: RemotePath): String = mintBody(label, scopes(folder))
 
-        fun mintBody(label: String, scopes: String): String = buildJsonObject {
+        /** [days] 0: it does not expire. */
+        fun mintBody(label: String, scopes: String, days: Int = 0): String = buildJsonObject {
             put("label", label)
             put("scopes", scopes)
+            if (days > 0) put("expires_in_days", days)
         }.toString()
 
         /** `{"token": "...", "row": {"id": 7, ...}}`; null without a token. */

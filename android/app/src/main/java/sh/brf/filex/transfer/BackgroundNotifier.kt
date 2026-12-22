@@ -49,7 +49,7 @@ class BackgroundNotifier(context: Context) {
         if (allowed()) manager.notify(tag, PROGRESS_ID, notification())
     }
 
-    fun progressNotification(title: String, publicText: Int, done: Int, total: Int, bytesDone: Long, bytesTotal: Long): Notification {
+    fun progressNotification(title: String, publicText: Int, done: Int, total: Int, bytesDone: Long, bytesTotal: Long, cancel: PendingIntent? = null): Notification {
         val text = context.getString(
             R.string.sync_progress_text, done, total,
             Formatter.formatShortFileSize(context, bytesDone), Formatter.formatShortFileSize(context, bytesTotal),
@@ -61,6 +61,11 @@ class BackgroundNotifier(context: Context) {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(1000, part, bytesTotal <= 0)
+            .apply {
+                if (cancel != null) {
+                    addAction(Notification.Action.Builder(null, context.getString(R.string.upload_cancel), cancel).build())
+                }
+            }
             .build()
     }
 

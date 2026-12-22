@@ -1,9 +1,9 @@
 /** Connect to the isolated site first. Pairing and the local explorer are the backup path. */
 import { openLive } from './live';
 import { App } from '@capacitor/app';
-import { FilexNative, hasNative } from './native';
+import { FilexNative, hasNative, type UploadState } from './native';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
 import { revokeToken } from './revoke';
@@ -33,6 +33,8 @@ export type FilexExplorerElement = HTMLElement & {
   canGoUp?: () => boolean;
   goUp?: () => Promise<boolean>;
   uploadFiles?: (files: File[], path?: string) => Promise<boolean>;
+  /** Reads the folder on screen again. */
+  reload?: () => Promise<unknown>;
 };
 type ExplorerModule = {
   loadLocales?: (opts: { base: string; timeoutMs?: number }) => Promise<unknown>;
@@ -43,6 +45,8 @@ let exchanging = false;
 
 let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
+/** The folder on screen, as the explorer's `navigate` says it; '' on the list of storages. */
+let folder = '';
 /** The account the file view is open on, with its key; null outside the file view. */
 let current: { account: Account; token: string; tools: OfflineTools } | null = null;
 /** The saved account the lock screen opens when no file view is behind it (after a restart). */
@@ -283,6 +287,7 @@ function fillStrings(): void {
   $('#biometric-choice').hidden = !hasNative();
   $('#live').hidden = $('#live-hint').hidden = $('#or').hidden = !hasNative();
   $('#menu-offline').hidden = !supportsPins();
+  $('#menu-upload').hidden = !supportsFolders();
   $('#menu-button').setAttribute('aria-label', s.menu);
   $('#offline-close').setAttribute('aria-label', s.close);
   placeIcons();
@@ -394,6 +399,13 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     },
   };
   const tools = mountOfflineTools(offlineUi(), account, token, el);
+  // The first folder is not announced, only each change.
+  folder = storages.length === 1 ? `${storages[0].name}://` : '';
+  el.addEventListener('navigate', (ev) => {
+    const detail = (ev as CustomEvent<unknown>).detail;
+    const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
+    if (typeof said?.path === 'string') folder = said.path;
+  });
   slot.append(el);
   current = { account, token, tools };
   adoptExplorerTheme(el);
@@ -623,6 +635,7 @@ function wire(): void {
     if (!$('#app-menu').hidden && !$('#app-menu').contains(target) && !$('#menu-button').contains(target)) closeMenu();
   });
   $('#offline-close').addEventListener('click', () => { $('#offline-sheet').hidden = true; });
+  $('#menu-upload').addEventListener('click', () => void pickUploads());
   $('#menu-offline').addEventListener('click', () => void current?.tools.showPins());
   $('#ask-no').addEventListener('click', () => answer?.(false));
   $('#ask-yes').addEventListener('click', () => answer?.(true));
@@ -817,13 +830,47 @@ async function saveFromServer(path: string, name: string): Promise<void> {
   }
 }
 
+/** "Share to filex" and "Upload in the background": the phone sends the files itself, also with the app closed. */
+async function uploadInBackground(files: string[]): Promise<boolean> {
+  const here = current;
+  if (!here || !explorerElement() || !supportsFolders()) return false;
+  try {
+    const { started } = await FilexNative.uploadInBackground({ accountId: keyOf(here.account), path: folder, files });
+    return started > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function pickUploads(): Promise<void> {
+  closeMenu();
+  const here = current;
+  if (!here) return;
+  try {
+    await FilexNative.pickUploads({ accountId: keyOf(here.account), path: folder });
+  } catch (err) {
+    const code = errorCode(err);
+    transfer(code === 'encrypted' ? s.uploadEncrypted : code === 'place' ? s.uploadNoFolder
+      : code === 'forbidden' ? s.uploadForbidden : code === 'unreachable' ? s.folderUnreachable : s.fileFailed, true);
+  }
+}
+
+/** What the phone's own uploads are at, in the status line; the folder on screen is read again when they end. */
+function uploadNews(state: UploadState): void {
+  if (state.active) return transfer(s.uploading(Math.min(state.done + state.failed + 1, state.total), state.total));
+  if (!state.total) return transfer('');
+  transfer(state.failed ? s.uploadsFailed(state.failed) : s.uploaded(state.done), true);
+  void explorerElement()?.reload?.();
+}
+
 async function boot(): Promise<void> {
   fillStrings();
   followSystemTheme();
   show('loading');
   installSavePicker();
   wire();
-  void initShare(explorerElement, transfer);
+  if (supportsFolders()) void FilexNative.addListener('uploadState', uploadNews);
+  void initShare(explorerElement, transfer, uploadInBackground);
   // An OS restart during sign-in must not restore the previously selected
   // account instead of completing the new account's pending request.
   if (pending) {

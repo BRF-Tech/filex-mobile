@@ -83,6 +83,15 @@ export interface SyncOptions {
   wifiOnly: boolean;
 }
 
+/** The uploads going on in the background, of every account together. */
+export interface UploadState {
+  active: boolean;
+  /** Of `total` files, in this run. */
+  done: number;
+  total: number;
+  failed: number;
+}
+
 /** Notifications of one account while the app is closed. */
 export interface PushState {
   supported: boolean;
@@ -177,6 +186,18 @@ export interface FilexNativePlugin {
   lockAccount(options: { account: string }): Promise<void>;
   /** Android 13 and later ask the person once; `granted` says whether notifications will show. */
   notificationPermission(): Promise<{ granted: boolean }>;
+  /**
+   * Shared files (their cached paths) to the folder on screen, going on with
+   * the app closed; the native side owns the copies from then on. `path` as
+   * the explorer says it. Rejects with nothing taken: `encrypted` (only the
+   * page can write there), `place` (no folder to upload to), `forbidden`,
+   * `refused`, `unreachable`, `locked`.
+   */
+  uploadInBackground(options: { accountId: string; path: string; files: string[] }): Promise<{ started: number }>;
+  /** The system's file picker, then the same (0: nothing was picked). */
+  pickUploads(options: { accountId: string; path: string }): Promise<{ started: number }>;
+  cancelUploads(): Promise<void>;
+  addListener(event: 'uploadState', fn: (state: UploadState) => void): Promise<PluginListenerHandle>;
   getBackup(options: { accountId: string }): Promise<BackupState>;
   /**
    * Asks for the photo permission when it turns the backup on. Rejects with

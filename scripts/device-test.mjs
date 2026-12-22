@@ -8,7 +8,7 @@
 //   node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL
 //        --admin-email EMAIL --admin-password-file FILE --out DIR
 //        [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK]
-//        [--pin PIN] [--only STEPS] [--adb PATH]
+//        [--pin PIN] [--big-mb N] [--only STEPS] [--adb PATH]
 //
 //   --server URL       the server as the emulator reaches it (http://10.0.2.2:5212)
 //   --host-server URL  the same server from this computer (http://127.0.0.1:5212)
@@ -23,6 +23,7 @@
 //                      (assembleDebug, assembleDebugAndroidTest)
 //   --pin PIN          the emulator's screen lock, which the app's lock needs
 //                      (default 1111; set at the start, removed at the end)
+//   --big-mb N         the size of KILLED's file (default 1024)
 //   --only STEPS       comma-separated step and test class names (default: all).
 //                      signin, keep, list and share need upgrade before them.
 //
@@ -39,9 +40,13 @@
 //   KEEP           "Keep on phone" on a folder asks for notifications, and the
 //                  folder is listed in Offline files with its last sync
 //   LIST, SHARE    the file list, and a file shared from another app uploaded
+//   KILLED         1 GB shared to the app; in the middle of its upload the app
+//                  goes to the background and its process is killed: the
+//                  upload goes on by itself, in a new process, to the last byte
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
-//   DeleteGuardTest, FolderKeyTest, LockTest and LockAfterRestartTest
+//   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, LockTest and
+//   LockAfterRestartTest
 //
 // Each step prints NAME=pass|fail SECS=<s>, each class CLASS=<name> tests=
 // passed= failures= skipped=, then DEVICE_TESTS= PASSED= FAILURES= SKIPPED=,
@@ -50,7 +55,7 @@
 // failure the screen and its UI tree are saved in DIR, the device's log at the
 // end.
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -58,7 +63,7 @@ import {
 } from './lib/device.mjs';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest',
+  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;
@@ -66,7 +71,7 @@ const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;
 const args = parseArgs(process.argv.slice(2));
 for (const need of ['serial', 'server', 'host-server', 'admin-email', 'admin-password-file', 'out']) {
   if (!args[need]) {
-    console.error('usage: node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL --admin-email EMAIL --admin-password-file FILE --out DIR [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK] [--pin PIN] [--only STEPS] [--adb PATH]');
+    console.error('usage: node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL --admin-email EMAIL --admin-password-file FILE --out DIR [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK] [--pin PIN] [--big-mb N] [--only STEPS] [--adb PATH]');
     process.exit(2);
   }
 }
@@ -393,6 +398,54 @@ if (prepared && wants('upgrade')) {
       shared.done();
     }
     return `file=${name}`;
+  });
+
+  await step('KILLED', async () => {
+    const megabytes = Number(args['big-mb'] ?? 1024);
+    const name = `filex-dt-big-${Date.now()}.bin`;
+    const cookie = await api.login(args['admin-email'], adminPassword);
+    const there = async () => {
+      const listed = await api.call('GET', `/api/files/manager?action=index&path=${encodeURIComponent('Files://')}`, { cookie });
+      return JSON.parse(listed.text).files.find((f) => f.basename === name);
+    };
+    const pid = () => sh('pidof', APP).trim();
+    const shared = await shareToApp(dev, name, { megabytes });
+    try {
+      tap(await until('Upload here', (nodes) => { const n = byId('share-upload')(nodes); return shown(n) && n; }, 180));
+    } finally {
+      shared.done();
+    }
+    // The progress notification counts the bytes sent; the first ones are enough.
+    const bytes = () => (sh('dumpsys', 'notification', '--noredact').match(/1 of 1 · ([1-9][\d.]*\s[kKMG]B) of [\d.]+\s[MG]B/) || [])[1];
+    const started = Date.now();
+    let sent;
+    while (!(sent = bytes())) {
+      if (Date.now() - started > 180_000) throw new Error('no progress notification of the upload');
+      await sleep(250);
+    }
+    const old = pid();
+    if (!old) throw new Error('the app has no process');
+    sh('input', 'keyevent', 'KEYCODE_HOME');
+    sh('su', '0', 'kill', '-9', old);
+    if (await there()) throw new Error('the upload was over before the process was killed');
+    const killed = Date.now();
+    let file;
+    let next = '';
+    while (!(file = await there())) {
+      next = pid() || next;
+      if (Date.now() - killed > 600_000) throw new Error(`the upload did not end after the process was killed (process ${next || 'not started again'})`);
+      await sleep(2000);
+    }
+    if (focus().startsWith(`${APP}/`)) throw new Error('the app came to the front by itself');
+    if (next === old) throw new Error('the process was not killed');
+    if (file.size !== megabytes * 1048576) throw new Error(`the server has ${file.size} bytes`);
+    const res = await fetch(`${args['host-server'].replace(/\/$/, '')}/api/files/manager?action=download&path=${encodeURIComponent(`Files://${name}`)}`, { headers: { Cookie: cookie } });
+    if (res.status !== 200) throw new Error(`reading it back: HTTP ${res.status}`);
+    const digest = createHash('sha256');
+    for await (const chunk of res.body) digest.update(chunk);
+    if (digest.digest('hex') !== shared.sha256) throw new Error('the server has other bytes than the phone sent');
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    return `megabytes=${megabytes} killed_after=${JSON.stringify(sent)} ended_after=${secs(killed)}s`;
   });
 }
 

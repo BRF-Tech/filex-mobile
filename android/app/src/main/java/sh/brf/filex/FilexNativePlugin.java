@@ -75,6 +75,7 @@ import sh.brf.filex.backup.CameraRoll;
 import sh.brf.filex.sync.FolderSync;
 import sh.brf.filex.sync.FolderSyncException;
 import sh.brf.filex.sync.LockState;
+import sh.brf.filex.transfer.UploadCenter;
 
 /**
  * The app's native half: what the WebView cannot do.
@@ -135,6 +136,7 @@ public class FilexNativePlugin extends Plugin {
     public void load() {
         offline = new OfflineFiles(getContext().getFilesDir(), getContext().getCacheDir());
         getBridge().addWebViewListener(new RendererWatch(this::rendererGone));
+        uploads().setListener(state -> { notifyListeners("uploadState", state); return kotlin.Unit.INSTANCE; });
         backups().setListener(state -> { notifyListeners("backupState", state); return kotlin.Unit.INSTANCE; });
         // Before any share of this run is copied in: only older entries go.
         final long started = System.currentTimeMillis();
@@ -1026,6 +1028,75 @@ public class FilexNativePlugin extends Plugin {
         call.resolve(result);
     }
 
+    // --- Uploads that go on with the app closed (transfer/UploadCenter) ------
+
+    private UploadCenter uploads() { return UploadCenter.get(getContext()); }
+
+    /**
+     * Shared files (takeShared) to a server folder, in the background: they
+     * leave the cache for the app's own storage and are the native side's from
+     * then on. Rejects with nothing taken: `encrypted` (only the page can
+     * write there), `place` (no folder to upload to), `forbidden`, ...
+     */
+    @PluginMethod
+    public void uploadInBackground(PluginCall call) {
+        Open now = openFor(call);
+        String base = server;
+        String path = call.getString("path");
+        JSArray paths = call.getArray("files", new JSArray());
+        if (now == null || path == null) { call.reject("locked", "locked"); return; }
+        folderCall(call, "upload failed", () -> {
+            String root = new File(getContext().getCacheDir(), SHARE_DIR).getCanonicalPath() + File.separator;
+            List<File> files = new ArrayList<>();
+            for (int i = 0; i < paths.length(); i++) {
+                File file = new File(paths.getString(i)).getCanonicalFile();
+                // Only our own cached copies, never a path the page made up.
+                if (file.getPath().startsWith(root) && file.isFile()) files.add(file);
+            }
+            return uploads().take(now.account(), base, now.token(), path, files);
+        });
+    }
+
+    /** The system's file picker, then the picked files go up in the background, read where they are. */
+    @PluginMethod
+    public void pickUploads(PluginCall call) {
+        if (openFor(call) == null || call.getString("path") == null) { call.reject("locked", "locked"); return; }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(call, pick, "pickedUploads");
+    }
+
+    @ActivityCallback
+    private void pickedUploads(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        Set<Uri> picked = new LinkedHashSet<>();
+        if (result.getResultCode() == Activity.RESULT_OK && data != null) {
+            if (data.getData() != null) picked.add(data.getData());
+            ClipData clip = data.getClipData();
+            for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+                if (clip.getItemAt(i).getUri() != null) picked.add(clip.getItemAt(i).getUri());
+            }
+        }
+        if (picked.isEmpty()) {
+            JSObject none = new JSObject();
+            none.put("started", 0);
+            call.resolve(none);
+            return;
+        }
+        Open now = openFor(call);
+        String base = server;
+        if (now == null) { call.reject("locked", "locked"); return; }
+        folderCall(call, "upload failed", () ->
+            uploads().pick(now.account(), base, now.token(), call.getString("path"), new ArrayList<>(picked)));
+    }
+
+    @PluginMethod
+    public void cancelUploads(PluginCall call) {
+        folderCall(call, "cancel failed", () -> { uploads().cancelAll(); return null; });
+    }
+
     // --- The camera backup (backup/BackupCenter) ----------------------------
 
     private BackupCenter backups() { return BackupCenter.get(getContext()); }
@@ -1106,6 +1177,7 @@ public class FilexNativePlugin extends Plugin {
 
     @Override protected void handleOnPause() {
         folders().getLock().background();
+        uploads().setVisible(false);
         main.removeCallbacks(relock);
         main.postDelayed(relock, LockState.RELOCK_AFTER_MS);
         super.handleOnPause();
@@ -1114,6 +1186,9 @@ public class FilexNativePlugin extends Plugin {
     @Override protected void handleOnResume() {
         main.removeCallbacks(relock);
         folders().getLock().foreground();
+        uploads().setVisible(true);
+        // What a restart of the phone or a stopped app left behind goes on.
+        folderWork.execute(() -> uploads().resume());
         folders().rootsChanged();
         super.handleOnResume();
     }
@@ -1184,6 +1259,7 @@ public class FilexNativePlugin extends Plugin {
     @Override protected void handleOnDestroy() {
         if (live != null) live.dispose();
         backups().setListener(null);
+        uploads().setListener(null);
         open = null;
         invalidate();
         offline.activate(null);
