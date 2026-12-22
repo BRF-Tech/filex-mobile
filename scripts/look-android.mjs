@@ -27,6 +27,7 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { APP, byId, device, parseArgs, shown, signInThroughBrowser, sleep } from './lib/device.mjs';
+import { spot, webview } from './lib/webview.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 if (!args.serial || !args.server || !args.out) {
@@ -245,18 +246,22 @@ try {
     if (shown(shut)) tap(shut);
     await sleep(600);
     await menu('menu-settings');
-    await until('the settings', (nodes) => shown(byId('set-backup-on')(nodes)), 20);
-    await shot('settings');
-    // Without a UnifiedPush app on the phone, and on a server without it, this says why.
-    tap(byId('set-push-on')(screen()));
-    await sleep(6000);
-    await shot('settings-push');
-    const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
-    sh('input', 'swipe', ...[width / 2, height * 0.8, width / 2, height * 0.25, 300].map((n) => String(Math.round(n))));
-    await sleep(1200);
-    await shot('settings-end');
-    const done = byId('settings-close')(screen());
-    if (shown(done)) tap(done);
+    const page = await webview(args.adb || process.env.ADB || 'adb', args.serial, sh('pidof', APP).trim());
+    try {
+      await spot(dev, page, '#set-backup-on');
+      await shot('settings');
+      // Without a UnifiedPush app on the phone, and on a server without it, this says why.
+      tap(await spot(dev, page, '#set-push-on'));
+      await sleep(6000);
+      await shot('settings-push');
+      const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
+      sh('input', 'swipe', ...[width / 2, height * 0.8, width / 2, height * 0.25, 300].map((n) => String(Math.round(n))));
+      await sleep(1200);
+      await shot('settings-end');
+      tap(await spot(dev, page, '#settings-close'));
+    } finally {
+      page.close();
+    }
     if (!listed) console.log('OFFLINE-LIST=empty after saving readme.txt');
     await menu('workspace-signout');
     await until('the question', askYes, 10);

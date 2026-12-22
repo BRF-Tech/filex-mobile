@@ -63,3 +63,32 @@ export async function webview(adbPath, serial, pid, port = 9333) {
     },
   };
 }
+
+/**
+ * Where the page shows `selector`, as something device.mjs can tap: a real
+ * touch at a real place, found by asking the page. uiautomator's tree of a
+ * WebView sometimes stays on the screen before (seen on Android 16 as the
+ * settings opened: the picture had them, the tree the file list, for as long
+ * as 20 seconds).
+ */
+export async function spot(dev, page, selector, seconds = 20) {
+  const web = dev.screen().find((n) => n.cls === 'WebView' && n.w > 0);
+  if (!web) throw new Error('no WebView on the screen');
+  let last = '';
+  for (const t0 = Date.now(); Date.now() - t0 < seconds * 1000; await sleep(400)) {
+    const at = await page.evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return null;
+      el.scrollIntoView({ block: 'nearest' });
+      const r = el.getBoundingClientRect();
+      const x = r.x + r.width / 2;
+      const y = r.y + r.height / 2;
+      const top = document.elementFromPoint(x, y);
+      return r.width && r.height && top && (el.contains(top) || top.contains(el)) ? [x, y, r.width, r.height].map((n) => Math.round(n * devicePixelRatio)) : null;
+    })()`);
+    // Twice in the same place: nothing is still moving.
+    if (at && String(at) === last) return { x: web.x - (web.w >> 1) + at[0], y: web.y - (web.h >> 1) + at[1], w: at[2], h: at[3], text: selector };
+    last = String(at);
+  }
+  throw new Error(`timed out waiting for ${selector} in the page`);
+}

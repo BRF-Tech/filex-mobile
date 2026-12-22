@@ -82,7 +82,7 @@ import { makePdf } from './ci/make-pdf.mjs';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
-import { webview } from './lib/webview.mjs';
+import { spot, webview } from './lib/webview.mjs';
 import { pushServer, sealPush } from './lib/push-server.mjs';
 
 const CLASSES = [
@@ -283,6 +283,16 @@ async function signIn(who, withLock, { atBrowser, server = address } = {}) {
 
 /** The app's process. */
 const pid = () => sh('pidof', APP).trim();
+
+/** `work` with the app's web page at hand (webview.mjs). */
+async function inPage(work) {
+  const page = await webview(ADB, args.serial, pid());
+  try {
+    return await work(page);
+  } finally {
+    page.close();
+  }
+}
 
 /** Connect's saved account of `email` (not its sign-out button). */
 const savedAccount = (email) => appNode((n) => n.cls === 'Button' && n.text.includes(email)
@@ -591,18 +601,15 @@ if (wants('upgrade')) {
       await page.evaluate('window.beforeReload = true');
       await page.send('Page.reload');
       // The new page's list, not the old one's still on the screen; the steps before have put files above the PDF.
-      for (const t0 = Date.now(); !(await page.evaluate(`(() => {
-        const row = !window.beforeReload && document.querySelector('[data-fe-path="Files://page.pdf"]');
-        row?.scrollIntoView({ block: 'center' });
-        return Boolean(row);
-      })()`).catch(() => false)); await sleep(500)) {
+      for (const t0 = Date.now(); !(await page.evaluate(`!window.beforeReload && Boolean(document.querySelector('[data-fe-path="Files://page.pdf"]'))`).catch(() => false)); await sleep(500)) {
         if (Date.now() - t0 > 60_000) throw new Error('page.pdf is not in the list after the reload');
       }
       await sleep(3000);
-      tap(await until('page.pdf on the screen', appNode((n) => n.text === 'page.pdf' && shown(n)), 20));
+      const row = await spot(dev, page, '[data-fe-path="Files://page.pdf"]');
+// Its name, left of the middle and above it.
+      tap({ ...row, x: row.x - (row.w >> 2), y: row.y - (row.h >> 2) });
       // The explorer's own words that this WebView draws no PDF, with a way to another app.
-      // (The bar's square button has the same name; that one opens the server's own page in the browser.)
-      const other = await until('the way to another app', appNode((n) => /^(Open in new tab|Yeni sekmede aç)$/.test(n.text || n.desc) && n.w > 2 * n.h), 30);
+      const other = await spot(dev, page, '.fe-preview__fallback a[target="_blank"]', 30);
       // The app's pdf.js, as an app's own page (signing) loads it: lib/pdfjsLoader names the CDN when nobody named a worker.
       const chunk = spawnSync('unzip', ['-Z1', args.apk], { encoding: 'utf8' }).stdout.split(/\r?\n/)
         .filter((n) => /^assets\/public\/explorer\/pdf-(?!worker\.).*\.js$/.test(n)).map((n) => n.split('/').pop());
@@ -659,25 +666,21 @@ if (wants('upgrade')) {
 
       await menu('menu-settings');
       // uiautomator does not say whether a WebView's switch is on: the page does, once the change is through.
-      const pushSwitch = (nodes) => { const n = byId('set-push-on')(nodes); return shown(n) && n; };
-      const turned = async (on) => {
-        const page = await webview(ADB, args.serial, pid());
-        try {
-          for (const t0 = Date.now(); ; await sleep(500)) {
-            const now = await page.evaluate("(({ checked, disabled }) => disabled ? null : checked)(document.getElementById('set-push-on'))");
-            if (now === on) return;
-            if (Date.now() - t0 > 40_000) throw new Error(`the notification switch did not turn ${on ? 'on' : 'off'}: ${await page.evaluate("document.getElementById('set-push-why').textContent.trim()") || 'no reason given'}`);
-          }
-        } finally {
-          page.close();
+      const turned = async (page, on) => {
+        for (const t0 = Date.now(); ; await sleep(500)) {
+          const now = await page.evaluate("(({ checked, disabled }) => disabled ? null : checked)(document.getElementById('set-push-on'))");
+          if (now === on) return;
+          if (Date.now() - t0 > 40_000) throw new Error(`the notification switch did not turn ${on ? 'on' : 'off'}: ${await page.evaluate("document.getElementById('set-push-why').textContent.trim()") || 'no reason given'}`);
         }
       };
-      const flip = await until('the notification switch', pushSwitch, 20);
-      await turned(false);
-      tap(flip);
-      const allowed = () => /POST_NOTIFICATIONS: granted=true/.test(sh('dumpsys', 'package', APP));
-      if (!allowed()) tap(await until('the notification question', (nodes) => nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_allow_button'), 30));
-      await turned(true);
+      await inPage(async (page) => {
+        const flip = await spot(dev, page, '#set-push-on');
+        await turned(page, false);
+        tap(flip);
+        const allowed = () => /POST_NOTIFICATIONS: granted=true/.test(sh('dumpsys', 'package', APP));
+        if (!allowed()) tap(await until('the notification question', (nodes) => nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_allow_button'), 30));
+        await turned(page, true);
+      });
       const { subscription } = push.seen;
       if (subscription?.kind !== 'unifiedpush') throw new Error(`the server got ${JSON.stringify(Object.keys(subscription ?? {}))}`);
 
@@ -702,13 +705,14 @@ if (wants('upgrade')) {
       await until('notes.txt, where the notification leads', appNode((n) => n.text === 'notes.txt'), 60);
 
       await menu('menu-settings');
-      const still = await until('the notification switch', pushSwitch, 20);
-      await turned(true);
-      tap(still);
-      await turned(false);
-      if (!push.seen.deleted) throw new Error('the server was not told that notifications are off');
-      const close = byId('settings-close')(screen());
-      if (shown(close)) tap(close);
+      await inPage(async (page) => {
+        const still = await spot(dev, page, '#set-push-on');
+        await turned(page, true);
+        tap(still);
+        await turned(page, false);
+        if (!push.seen.deleted) throw new Error('the server was not told that notifications are off');
+        tap(await spot(dev, page, '#settings-close'));
+      });
       return 'build=release sealed_by=node';
     } finally {
       sh('cmd', 'statusbar', 'collapse');
@@ -719,17 +723,20 @@ if (wants('upgrade')) {
     await step('NO_BACKUP', async () => {
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
       await menu('menu-settings');
-      await until('the backup in the full build', (nodes) => shown(byId('set-backup-on')(nodes)), 20);
+      await inPage((page) => spot(dev, page, '#set-backup-on'));
       install(args['without-backup-apk'], '-r');
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
       await menu('menu-settings');
-      const seen = await until('the settings', (nodes) => shown(byId('set-wifi')(nodes)) && nodes, 20);
-      if (shown(byId('set-backup-on')(seen))) throw new Error('the camera backup is in the settings');
-      const title = seen.find((n) => n.pkg === APP && /^(Sync and notifications|Eşitleme ve bildirimler)$/.test(n.text));
-      if (!title) throw new Error('the settings are named after a backup');
+      const title = await inPage(async (page) => {
+        await spot(dev, page, '#set-wifi');
+        const [backup, words] = await page.evaluate("[document.getElementById('set-backup-on').getClientRects().length, document.getElementById('settings-title').textContent]");
+        if (backup) throw new Error('the camera backup is in the settings');
+        return words;
+      });
+      if (!/^(Sync and notifications|Eşitleme ve bildirimler)$/.test(title)) throw new Error(`the settings are named "${title}"`);
       const asked = sh('dumpsys', 'package', APP).match(/READ_MEDIA_\w+|ACCESS_MEDIA_LOCATION|READ_EXTERNAL_STORAGE/g);
       if (asked) throw new Error(`the package asks for ${[...new Set(asked)].join(', ')}`);
-      return `title=${JSON.stringify(title.text)}`;
+      return `title=${JSON.stringify(title)}`;
     }, { needs: ['UPGRADE'] });
   }
   push?.close();
