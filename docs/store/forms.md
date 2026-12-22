@@ -47,26 +47,41 @@ encrypted in transit **No** (http is allowed on a home network).
 | `ACCESS_MEDIA_LOCATION` *(when released)* | none; it keeps the place in a backed-up photo |
 | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` up to Android 12L *(when released)* | **Photo and video permissions declaration**, below |
 
-Text for the photo and video declaration *(when released)*:
+**Photo and video permissions declaration** *(when released; compared with the
+camera backup's manifest and PRIVACY.md on 2026-12-23)*. One answer for both:
 
-> Core feature: automatic backup of the camera roll to the user's own filex
-> server. The user turns it on for an account, chooses the destination folder,
-> and may limit it to Wi-Fi and charging. From then on new photos, and videos
-> when chosen, are copied in the background without the user opening the app.
->
-> The Android photo picker cannot do this. It returns only the items picked in
-> that moment, needs the user on the screen each time, and does not tell the
-> app about photos taken later. A backup that misses every new photo until the
-> user picks it by hand is not a backup.
->
-> The permission is asked for only when the user turns the backup on. Photos go
-> only to the user's own server, never to the developer or a third party. For
-> single uploads the app uses the share sheet and the system picker.
+> filex backs up the camera roll to the user's own file server. Automatic
+> backup is a core feature: the user turns it on, picks a folder on the server
+> and can limit it to Wi-Fi and charging. From then on new photos are copied in
+> the background, without the user opening the app.
+
+`READ_MEDIA_IMAGES`:
+
+> Reads the photos in the camera folder (DCIM) to find new ones and copy them to
+> the user's server. The Android photo picker cannot do this: it returns only
+> what the user picks at that moment, needs the user on the screen every time,
+> and does not tell the app about photos taken later. The permission is asked
+> for only when the user turns the backup on, never at install or first start.
+> If the user allows only some photos, only those are backed up.
+
+`READ_MEDIA_VIDEO`:
+
+> The same backup for videos in the camera folder. It is asked for only when the
+> user adds videos to the backup, which is a separate choice. The photo picker
+> falls short for the same reason: new videos have to be found without the user.
+
+Where the data goes, for either:
+
+> Photos and videos go only to the server whose address the user entered. The
+> developer does not run that server and receives nothing; no third party does
+> either. To upload single files the app uses the share sheet and the system
+> picker, which need no permission.
 
 ⚠ Google's page names gallery apps as the main example and does not mention
 photo backup apps, so a refusal is possible. Plan for it: a Play build without
 the camera backup and these permissions. Record a short video of turning the
-backup on, in case the reviewer asks.
+backup on (the switch, the permission question, the folder, a new photo
+arriving), in case the reviewer asks.
 
 ### Content rating (IARC)
 

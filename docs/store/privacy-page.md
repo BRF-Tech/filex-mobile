@@ -44,15 +44,19 @@ Keychain entry after an app is deleted.
 
 The camera backup is off until you turn it on. The app then reads your photos
 and, if you choose, your videos, and copies them, including the place stored in
-a photo, to the folder you picked on your server. They go nowhere else.
+a photo, to the folder you picked on your server. They go nowhere else. If you
+allow only some photos, only those are copied. The app keeps a list of what it
+sent, not copies. Photos already on your server stay there when you turn the
+backup off or remove the account.
 
 ## Notifications *(When released)*
 
 Notifications are off until you turn them on.
 
 - **Android** uses UnifiedPush: messages reach you through a distributor app you
-  install yourself. Your server encrypts them, and the distributor cannot read
-  them.
+  install and choose yourself. Your server encrypts them. The distributor and
+  its server see when a message comes and how large it is, not what it says;
+  their own privacy policy applies.
 - **iPhone and iPad:** Apple delivers notifications only from the app's
   publisher, so your server sends them through a relay we run. Your server
   encrypts each message for your phone first. The relay receives your phone's
@@ -124,13 +128,18 @@ Zinciri kaydını tutabilir.
 Kamera yedeği siz açana kadar kapalıdır. Açınca uygulama fotoğraflarınızı,
 seçerseniz videolarınızı da okur ve fotoğrafın içindeki konum bilgisiyle
 birlikte sunucunuzda seçtiğiniz klasöre kopyalar. Başka hiçbir yere gitmezler.
+Yalnız bazı fotoğraflara izin verirseniz yalnız onlar kopyalanır. Uygulama neyi
+gönderdiğinin listesini tutar, kopyasını tutmaz. Yedeği kapatınca ya da hesabı
+kaldırınca sunucunuza gitmiş fotoğraflar orada kalır.
 
 ## Bildirimler *(Yayınlanınca)*
 
 Bildirimler siz açana kadar kapalıdır.
 
-- **Android** UnifiedPush kullanır: bildirimler, kendi kurduğunuz bir dağıtıcı
-  uygulama üzerinden gelir. Sunucunuz onları şifreler, dağıtıcı okuyamaz.
+- **Android** UnifiedPush kullanır: bildirimler, kendi kurup seçtiğiniz bir
+  dağıtıcı uygulama üzerinden gelir. Sunucunuz onları şifreler. Dağıtıcı ve
+  sunucusu bir bildirimin ne zaman geldiğini ve boyutunu görür, içeriğini
+  göremez; onların kendi gizlilik politikası geçerlidir.
 - **iPhone ve iPad:** Apple bildirimi yalnız uygulamanın yayıncısından kabul
   eder, bu yüzden sunucunuz onu bizim çalıştırdığımız bir aktarıcı üzerinden
   gönderir. Sunucunuz her bildirimi önce telefonunuz için şifreler. Aktarıcı
