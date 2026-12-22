@@ -163,7 +163,7 @@ password go **only** into the stores' private fields. Text for both:
 > 1. On the first screen enter https://review.filex.sh
 > 2. Tap "Add the account to this phone". The browser opens the server's
 >    sign-in page: use the account given here. No second factor is needed.
-> 3. Open "Samples" and tap a picture or the PDF to preview it.
+> 3. Open "Photos" and tap a picture to preview it.
 > 4. Go to the "Uploads" folder. In another app share a photo to filex and
 >    upload it there.
 > 5. Select a file: Open in, Share, Save offline. Select a folder: Keep on
