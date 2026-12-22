@@ -1,0 +1,34 @@
+filex is the app for your own filex server. Your files stay on the server you or your organization runs, and your phone opens them from there.
+
+You need the address of a filex server (version 0.54.0 or later) and an account on it. The app does not provide storage or accounts. filex is open source, and you can run the server yourself: https://filex.sh
+
+BROWSE AND PREVIEW
+• The same file view as on the web and in the desktop app, light and dark.
+• Preview supported files without downloading them first.
+• What you can see and do follows your account's permissions on the server.
+
+SEND FILES TO YOUR SERVER
+• Choose filex in any app's share menu, pick a folder and upload.
+• Open a file in another app, share it, or save it to the phone.
+
+KEEP FILES WITH YOU
+• Save a file offline and open it without a connection.
+• Keep a whole folder on the phone: it syncs both ways in the background and appears in Android's Files app.
+• When many files are deleted from a kept folder at once, the app asks you before it deletes them on the server.
+
+YOUR ACCOUNTS
+• Add more than one server or user.
+• Sign in through your phone's browser, on your server's own page.
+• Lock an account with your fingerprint, face or screen lock.
+• Signing out removes the account's key from the phone and revokes it on servers that support this.
+
+Or open your server's own web interface inside the app, with its own sign-in. That session ends when you close it.
+
+PRIVATE BY DESIGN
+• No ads, no analytics, no tracking and no crash reporting service.
+• The app talks to the server you add and does not send your files or your account to us.
+• No Google Play Services needed.
+
+A server at home without https works too: the app then shows "Connection not encrypted" next to the account.
+
+Source code (MIT) and help: https://github.com/BRF-Tech/filex-mobile

@@ -1,0 +1,29 @@
+filex, kendi filex sunucunuzun uygulamasıdır. Dosyalarınız sizin ya da kurumunuzun çalıştırdığı sunucuda kalır, iPhone'unuz ya da iPad'iniz onları oradan açar.
+
+Bir filex sunucusunun adresi ve o sunucuda bir hesap gerekir. Uygulama depolama alanı ya da hesap sağlamaz. filex açık kaynaktır, sunucuyu kendiniz de kurabilirsiniz: https://filex.sh
+
+GEZİN VE ÖNİZLEYİN
+• Web'deki dosya görünümünün aynısı, açık ve koyu temada.
+• Desteklenen dosyaları önce indirmeden önizleyin.
+• Neleri görüp neleri yapabileceğinizi hesabınızın sunucudaki izinleri belirler.
+
+IPHONE'UNUZUN PARÇASI
+• Herhangi bir uygulamanın paylaşım sayfasından sunucunuza dosya gönderin.
+• Telefonda tuttuğunuz klasörler Dosyalar uygulamasında görünür.
+• Dosyaları çevrimdışı saklayın, bağlantı yokken de açın.
+• Hesabı Face ID, Touch ID ya da parolanızla kilitleyin.
+
+FOTOĞRAFLARINIZI YEDEKLEYİN
+• Yeni fotoğraf ve videoları kendi sunucunuzdaki bir klasöre kopyalayın.
+• Yalnız Wi-Fi'da, yalnız şarjda ve videolar dahil seçenekleri sizde.
+• Arka planda yedekleme iOS 26.1 ya da üstünü gerektirir.
+
+BİLDİRİMLER
+• Sunucunuz destekliyorsa dosyalarınızla ilgili olaylardan haberdar olun.
+• Sunucu her bildirimi iPhone'unuz için şifreler. Aktarıcımız onu Apple'a iletir, okuyamaz ve hiçbir şey saklamaz.
+
+GİZLİLİK
+• Reklam, kullanım istatistiği, izleme ve çökme raporu servisi yoktur.
+• Uygulama eklediğiniz sunucuyla konuşur, dosyalarınızı ve hesabınızı bize göndermez.
+
+Kaynak kodu (MIT) ve yardım: https://github.com/BRF-Tech/filex-mobile
