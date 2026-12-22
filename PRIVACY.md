@@ -21,9 +21,20 @@ sends goes to the filex server you connect to, and nowhere else.
   without the lock, so the folder can sync while the account is locked. The
   server lists it with the account's API keys, where you can revoke it.
 
+- The camera backup, when you turn it on, has a key of its own as well: it
+  opens the backup's folder only and cannot delete there. The app keeps a
+  list of which photos were sent (their number on the phone, date and size),
+  not copies of them.
+- Files you upload in the background: a copy until the server has it, and a
+  key for that folder, which is revoked when they are through and ends by
+  itself after 30 days.
+- When you turn notifications on, the keys that decrypt them. The private one
+  is sealed with the Android Keystore and never leaves the phone.
+
 Removing an account from the app deletes its key, its offline files and its
-kept folders from the phone, and revokes the folders' keys on servers that
-offer it. Uninstalling the app deletes everything it kept.
+kept folders from the phone, stops its backup and notifications, and revokes
+those keys on servers that offer it. Photos already backed up stay on your
+server. Uninstalling the app deletes everything it kept.
 
 ## What leaves the phone
 
@@ -34,6 +45,16 @@ offer it. Uninstalling the app deletes everything it kept.
   server's own sign-in page; that page is your server's, not ours.
 - Kept folders sync with your server in the background, about once an hour
   and soon after a change.
+- The camera backup, only when you turn it on: new photos (and videos, if you
+  choose) go to the folder you picked on your server, as they are, with the
+  place they were taken when the photo carries it.
+- Notifications while the app is closed, only when you turn them on. They come
+  through a UnifiedPush app that you install and choose (ntfy or Sunup, for
+  example), not through Google. The app gives your filex server the address
+  that app made for it. Your server encrypts each message for this phone, so
+  the UnifiedPush app and its server see when a message comes and how large it
+  is, not what it says. Which server carries them is that app's choice, and
+  its own privacy policy applies to it.
 - When you share or open a file in another app, that file goes to the app you
   picked. Kept folders are in the Files app: another app reads one of their
   files only when you pick it there. A locked account's folders are there only
@@ -43,15 +64,28 @@ offer it. Uninstalling the app deletes everything it kept.
 
 - **Biometrics**, only to unlock an account you chose to lock.
 - **Internet**, to reach your server.
-- **Notifications**, asked the first time you keep a folder: a long sync's
-  progress and what a folder needs from you. Both kinds can be turned off on
-  their own in the phone's settings.
-- For kept folders' background sync, three that Android grants at install
-  without asking: whether there is a network, keeping the phone awake while a
-  sync runs, and scheduling the sync again after a restart.
+- **Notifications**, asked the first time you keep a folder or turn
+  notifications on: a long sync's or upload's progress, what a folder, an
+  upload or the backup needs from you, and your server's own notifications.
+  Each kind can be turned off on its own in the phone's settings.
+- **Photos and videos** (`READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`,
+  `READ_MEDIA_VISUAL_USER_SELECTED`; `READ_EXTERNAL_STORAGE` on Android 12 and
+  older), asked only when you turn on the camera backup, videos only when you
+  add them. The backup has to find new photos by itself, which Android's
+  photo picker cannot do. When you allow only some photos, only those are
+  backed up.
+- **The place in a photo** (`ACCESS_MEDIA_LOCATION`), with the photos: without
+  it Android removes the place from the copy, and the backup would not be the
+  photo you took. The app does not read or use it, and it never asks where the
+  phone is.
+- Granted by Android at install without asking, for background sync, backup and
+  uploads: whether there is a network (`ACCESS_NETWORK_STATE`), keeping the
+  phone awake while one runs (`WAKE_LOCK`), scheduling them again after a
+  restart (`RECEIVE_BOOT_COMPLETED`), and finishing an upload you started after
+  you leave the app (`RUN_USER_INITIATED_JOBS`).
 
-The app asks for nothing else: no contacts, no location, no camera or
-microphone.
+The app asks for nothing else: no contacts, no location of the phone, no
+camera or microphone.
 
 Questions: open an [issue](https://github.com/BRF-Tech/filex-mobile/issues) or
 email **security@brf.sh**.

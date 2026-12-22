@@ -73,10 +73,12 @@ that came with this plan lists where they are.
 | Token name and leftovers | ⚠ Every pairing is named `filex desktop - Linux armv81` (what Chrome on Android reports, even on an x86_64 emulator). Reinstalling or clearing the app left the earlier tokens alive on the server: three after this run (§3, shared code point 4). |
 | iOS | Project generated on Linux (Capacitor 9, Swift Package Manager, iOS 16) and the Swift written; **nothing compiled** - that needs macOS (§7). |
 
-Not measured yet: a real phone, iOS, large files, leaving the app during an
-upload, the app being killed while the browser is open (the pending attempt
-is kept for 10 minutes for that case), the Turkish strings, dark mode, a
-server older than 0.66.
+Not measured by the PoC: a real phone, iOS, large files, leaving the app
+during an upload, the app being killed while the browser is open (the pending
+attempt is kept for 10 minutes for that case), the Turkish strings, dark mode,
+a server older than 0.66. Since 2026-12-23 the emulator run of every push
+measures all of them but the first two (README, "Checks, device tests and the
+release gate").
 
 Emulator note for the build machine: a 4 GB container limit OOM-killed the
 emulator with 2.5 GB of guest memory (software rendering adds about 1.5 GB);
@@ -105,7 +107,7 @@ into this repository. What is platform-specific:
 | Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only (**written, not compiled**) |
 | Sign-in browser | Custom Tab opened from the app's own activity (`FilexNativePlugin.openAuth`; the PoC used `@capacitor/browser`, whose 9.0.2 starts its own activity before setting the listener that activity reads, and on an Android 16 emulator opened nothing) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
 | Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+) |
-| Camera-roll backup | periodic WorkManager work over MediaStore | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
+| Camera-roll backup | WorkManager over MediaStore: when a photo is added, and every six hours | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
 | Uploads in the background | user-initiated data transfer job (API 34+) | background `URLSession` |
 | Unlock | BiometricPrompt gating the Keystore key | Face ID / Touch ID gating the Keychain item |
 | Push | UnifiedPush (no Firebase) | APNs through a relay run by BRF Tech, encrypted end to end (below) |
@@ -201,9 +203,13 @@ for the same reason. Store review uses an https demo server.
   the app an endpoint (`org.unifiedpush.android:connector`, 3.3.6 on
   2026-11-19 [F33]). Recent UnifiedPush versions take Web Push (RFC 8291)
   encrypted messages, which filex already sends for browsers
-  ([NOTIFICATIONS.md → Web Push](https://github.com/BRF-Tech/filex/blob/main/docs/NOTIFICATIONS.md#web-push));
-  if that holds (to confirm in phase 2), the server side is mostly a new
-  subscription kind. One APK for Google Play, GitHub Releases and F-Droid.
+  ([NOTIFICATIONS.md → Web Push](https://github.com/BRF-Tech/filex/blob/main/docs/NOTIFICATIONS.md#web-push)).
+  Confirmed 2026-12-23 with the connector's own encryption: the server side is
+  a new subscription kind (`unifiedpush`), which it says it has in
+  `push_kinds` of `/api/files/capabilities`. The push names the server's
+  notification, not a path; the app asks the server for the place when it is
+  tapped. An account behind the app's lock shows only that something came.
+  One APK for Google Play, GitHub Releases and F-Droid.
 - **iOS: APNs through a relay, in 1.0 (decided).** APNs only takes pushes
   signed with the app publisher's key, and a self-hosted server cannot hold
   BRF Tech's key, so BRF Tech runs a small relay, as Nextcloud and Home
@@ -294,12 +300,18 @@ own weekly release rounds.
 In 1.0 on both platforms (decided).
 
 - A per-device folder chosen in the app (default
-  `<home>/Camera/<device name>`), files named as the phone names them.
+  `<first storage>/Camera/<device name>`, no folders under it), files named as
+  the phone names them; a name taken by another file gets a number.
 - The app keeps a local record of which photos (asset id + modification
   date) are uploaded; uploads use the staged protocol with `hash` and
-  `expect=none`, so a retry never duplicates or overwrites.
-- Android: periodic WorkManager work (unmetered network and charging by
-  default, switchable), a notification while it runs. Not a `dataSync`
+  `expect=none`, so a retry never duplicates or overwrites. When the record is
+  lost (a new install), a photo already in the folder is recognised by its
+  SHA-256, on servers whose listing has none by name and size.
+- The backup has a key of its own from the server, confined to its folder and
+  without the right to delete, so it runs while the account is locked.
+- Android (written 2026-12-23): WorkManager, woken by a new photo and every six
+  hours (unmetered network by default; only while charging and videos are the
+  person's choice), a notification while it runs. Not a `dataSync`
   foreground service: Play refuses those for fully automatic backup (§5).
 - iOS: the PhotoKit background upload extension where available (iOS 26.1+,
   needs the server door in shared code point 5), `BGContinuedProcessingTask`
@@ -645,8 +657,8 @@ optional; F-Droid follows in phase 3.**
   whose capabilities carry `release`, and it sits inside filex's
   compatibility window (`backend/internal/compat/windows.json`: 6 minors or
   12 months, whichever is longer), so a store app keeps working with servers
-  that update slowly. The floor moves only with that window. How the bundled
-  explorer behaves with servers older than 0.66.0 is not measured yet.
+  that update slowly. The floor moves only with that window. Every push
+  runs the device tests against 0.54.0 too (`android-oldest-server`).
 - **Gates** for an app release: the two GitHub Actions checks on its commit,
   `android-checks` (typecheck, Node tests, build, Android lint and unit
   tests, the debug, device-test and release builds) and

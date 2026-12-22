@@ -48,7 +48,15 @@ dark theme.</sub>
   (an account behind the lock only while it is open in the app). Many
   deletions made on the phone at once wait for you before they reach the
   server. Notifications show a long sync and say when a folder needs you.
-- **Share to filex** from any app, then pick the folder and upload.
+- **Camera backup**: new photos (and videos, if you want) go to a folder on
+  your server by themselves, on Wi-Fi by default, also while the account is
+  locked. Nothing is deleted there and no file is replaced.
+- **Share to filex** from any app, then pick the folder and upload. The upload,
+  or one started with *Upload in the background*, goes on with the app closed.
+- **Notifications** from your server with the app closed, without Google:
+  through a [UnifiedPush](https://unifiedpush.org/) app you choose, encrypted
+  for your phone. Needs a filex server that offers it.
+- **Only on Wi-Fi**: one switch for folder sync, uploads and the backup.
 - **Open in…**, **Share…** and **Download** (the system's save dialog) for a
   selected file.
 - **Sign out** removes the account from the phone and revokes its key on the
@@ -112,7 +120,8 @@ no Firebase, no Google Play Services, no advertising ID. Details:
    fingerprint, face or the screen lock). The second signs you in through the
    system browser and comes back on its own; if it does not, type the code the
    browser shows.
-2. The menu (⋮) in the top bar has **Offline files**, **Switch or add
+2. The menu (⋮) in the top bar has **Upload in the background**,
+   **Offline files**, **Backup, sync and notifications**, **Switch or add
    account** and **Sign out**.
 3. Select one file: the bar under the list has **Open in…**, **Share…** and
    **Save offline**. Select one folder: **Keep on phone**. Kept folders are
@@ -151,6 +160,8 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/account.ts` | The account; its token goes only to the native keystore |
 | `src/share.ts` | Files shared from other apps, handed to the explorer's own upload |
 | `src/save.ts` | The explorer's Download: the system's save dialog behind `showSaveFilePicker`, and the server's download links |
+| `src/settings.ts` | The settings sheet: camera backup, notifications, only on Wi-Fi |
+| `src/notification.ts` | Where a tapped notification leads |
 | `src/revoke.ts` | Sign out: revokes the phone's key on the server when the server can |
 | `src/offline.ts` | Open in another app, share, offline copies, kept folders |
 | `src/theme.ts` | Light and dark, from the phone's setting, for the shell and the system bars |
@@ -162,12 +173,15 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/device-test.mjs` | The device tests on an emulator with a throwaway server: the upgrade from the previous release, kept folders, the Files app, the lock, notifications (below) |
 | `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with both checks passed |
 | `scripts/ci/` | The CI runner's part: the SDK, the APKs the device tests install, the throwaway server |
-| `.github/workflows/android.yml` | The two checks, `android-checks` and `android-device-tests`, on every push and pull request |
+| `.github/workflows/android.yml` | `android-checks`, `android-device-tests`, `android-oldest-server` and `android-screens`, on every push and pull request |
 | `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
 | `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
 | `android/app/src/main/java/sh/brf/filex/sync/` | Kept folders: each folder's own server key, the background sync (WorkManager), the Files app provider, the deletion hold, notifications |
+| `android/app/src/main/java/sh/brf/filex/transfer/` | Uploads a person starts, going on with the app closed: a user-initiated data transfer job on Android 14 and later, WorkManager below |
+| `android/app/src/main/java/sh/brf/filex/backup/` | The camera backup: MediaStore, its folder's own key, WorkManager |
+| `android/app/src/main/java/sh/brf/filex/push/` | Notifications through UnifiedPush |
 | `android/core/` | Kotlin modules from [filex-android](https://github.com/mgarmash/filex-android): `model`, `api` (the server's REST client), `sync` (the two-way sync engine), `data` (accounts, pins and sync state in Room). MIT, their own [LICENSE](android/core/LICENSE) and [NOTICE](android/core/NOTICE) |
 | `ios/App/App/` | The iOS project: Keychain token store and the native plugin (not compiled yet) |
 
@@ -254,14 +268,28 @@ accepts only commits that passed both:
 |---|---|
 | The previous release (built from its tag) with two accounts, one behind the app's lock, updated in place: both accounts still saved, the locked one still asks for the PIN, the other opens without it | `UPGRADE` step |
 | This release's own sign-in opens the browser on the first tap and adds a third account | `SIGNIN` step |
+| The app's process killed while the person is in the browser: the code that comes back starts the app and still ends the sign-in | `SIGNIN_KILLED` step |
 | "Keep on phone" asks for notifications, and the folder is listed in Offline files with its last sync | `KEEP` step |
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
+| 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |
+| The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
 | 25 deletions, or half a folder from 5 files, wait for the person; "bring back" restores, "delete there too" deletes; fewer go through | `DeleteGuardTest` |
 | Each folder's own server key; removing the folder, or signing out, revokes it on the server | `FolderKeyTest` |
+| Photos in the camera roll, and each new one, reach the server unchanged, also while the account is locked; a file of the same name stays; the backup's key cannot delete; waiting for the charger and for a network that is not metered | `BackupTest` |
+| Background uploads: a key of their own that goes when they are through, nothing overwritten, one lost file does not hold up the others, a place that holds no files is refused | `UploadTest` |
+| Notifications with a stand-in UnifiedPush app and server: the subscription, a message encrypted for the phone, one that is not is dropped, a locked account's says nothing of what, sign-out ends it | `PushTest` |
 | A locked account's folders leave the Files app when it is locked, when another account is opened, after five minutes in the background and after a restart, and keep syncing meanwhile | `LockTest`, `LockAfterRestartTest` |
+
+Two more jobs run beside them:
+
+- **`android-oldest-server`**: the same tests against filex 0.54.0, the oldest
+  server the app accepts.
+- **`android-screens`**: pictures of the app's own screens, light in English
+  and dark in Turkish, kept as an artifact for two weeks. It is there to be
+  looked at, not a gate.
 
 It prints one line per step and per test class and `RESULT=pass` or
 `RESULT=fail`; a skipped test counts as a failure. On a failure the run keeps
