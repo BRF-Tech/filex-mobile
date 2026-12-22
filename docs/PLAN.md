@@ -430,9 +430,11 @@ Play Console declaration (enforced since 2025-05-28) [S9]. Backup apps are not
 named among the examples (unverified whether they qualify); the declaration
 has to argue that ongoing automatic backup cannot work through the system
 photo picker. `MANAGE_EXTERNAL_STORAGE` is **not** needed [S10].
-Decided 2026-12-23: two builds of the same source and package are ready, and
-Play gets the one it accepts: the full one, or one without the backup and
-without its permissions (`-PcameraBackup=false`). GitHub always has the full.
+**Decided 2026-12-23:** two builds of the same source and package, the full one
+and one without the camera backup and its permissions
+(`-PcameraBackup=false`). Play gets the full one first; if the declaration is
+refused, it gets the other ([store/forms.md](store/forms.md#two-builds)).
+GitHub always has the full one.
 
 **Foreground services.** Every declared type needs a description and a video;
 for `dataSync` the video "cannot show fully automatic or background backup or
@@ -592,9 +594,12 @@ optional; F-Droid follows in phase 3.**
     interim contributor policy adapted from Debian's is proposed: it "neither
     endorses nor prohibits" generative AI and encourages disclosure [S64]; a
     separate proposal would label apps that *use* AI with an anti-feature
-    [S65] (this app uses none). The merge request says plainly that the code
-    is written with an AI agent and reviewed. Nothing found that blocks 1.0;
-    to read again before submitting.
+    [S65] (this app uses none). The merge request says (decided 2026-12-23):
+    "AI tools helped in developing
+    this app. Its design and every decision in it were made by the project's
+    owner and its community." Read again on 2026-12-23: still no
+    rule, the proposals still open. The earliest date is 2027-06-12 (six
+    months of public maintenance); to read again that day.
   - **Build from source**: "Library dependencies must be built from source or
     provided in a trusted Maven repo" [S55]. F-Droid's own guide for
     JavaScript apps installs npm dependencies in an `init` step and leaves the
@@ -617,8 +622,8 @@ optional; F-Droid follows in phase 3.**
   installable on certified phones from 2027 [S16][S17].
 - **IzzyOnDroid**: takes APKs from upstream releases, about 30 MB per APK, no
   trackers [S56]. ⚠ **Its policy rejects apps "fully or in part created by
-  generative AI tools"** and asks the code to be free of it [S56]; this app's
-  code is written with an AI agent. Not a channel unless that changes.
+  generative AI tools"** and asks the code to be free of it [S56]; AI
+  tools helped in developing this app. Not a channel unless that changes.
 - **Accrescent**: developer-signed split APKs, follows Play's target SDK
   rules, manual review for camera or storage permissions; onboarding appears
   to be by allowlist (unverified) [S57]. Not planned.
