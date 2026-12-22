@@ -47,6 +47,8 @@
 //                  upload goes on by itself, in a new process, to the last byte
 //   DOWNLOAD       that file again, with the explorer's Download and Android's
 //                  save dialog: the same bytes on the phone
+//   PDF            a PDF's preview draws its page, and from the app's start until
+//                  then nothing is asked of any address but the server's
 //   PUSH           notifications turned on in the settings of the release build,
 //                  the app's process killed, a message encrypted for the phone
 //                  sent through the stand-in UnifiedPush app: the notification
@@ -71,6 +73,7 @@ import { join } from 'node:path';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
+import { webview } from './lib/webview.mjs';
 import { pushServer, sealPush } from './lib/push-server.mjs';
 
 const CLASSES = [
@@ -517,6 +520,46 @@ if (prepared && wants('upgrade')) {
     sh('rm', '-f', saved);
     if (got !== big.sha256) throw new Error('the phone has other bytes than the server');
     return `megabytes=${big.bytes / 1048576} in=${took}s`;
+  });
+
+  await step('PDF', async () => {
+    const page = await webview(ADB, args.serial, pid());
+    try {
+      page.requests.length = 0;
+      await page.send('Page.enable');
+      await page.send('Page.reload');
+      const row = await until('page.pdf in the list', appNode((n) => n.text === 'page.pdf'), 60);
+      tap(row);
+      // The page's canvas holds the square and the text: some of it is dark, not all of it.
+      const dark = `(() => {
+        const canvas = document.querySelector('.filex-viewer-pdf__page canvas');
+        if (!canvas || !canvas.width) return null;
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 150) n++;
+        return n / (data.length / 4);
+      })()`;
+      let part = null;
+      for (const t0 = Date.now(); !(part > 0.02 && part < 0.9); await sleep(1000)) {
+        part = await page.evaluate(dark);
+        if (Date.now() - t0 > 12_000 && part === null && !(await page.evaluate("Boolean(document.querySelector('.filex-viewer-pdf'))"))) {
+          // One tap only selected it.
+          await page.evaluate(`document.querySelector('[data-fe-path="Files://page.pdf"]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+        }
+        if (Date.now() - t0 > 40_000) break;
+      }
+      const own = new Set([new URL(address).origin, 'https://localhost']);
+      const others = [...new Set(page.requests.filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).origin).filter((o) => !own.has(o)))];
+      if (others.length) throw new Error(`requests went to ${others.join(', ')}`);
+      if (!page.requests.some((u) => u.startsWith(new URL(address).origin))) throw new Error('no request was seen at all');
+      if (!(part > 0.02 && part < 0.9)) throw new Error(`the page was not drawn (dark part: ${part})`);
+      return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)}`;
+    } finally {
+      page.close();
+      sh('am', 'force-stop', APP);
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await until('the menu button', byId('menu-button'), 40);
+    }
   });
 
   await step('PUSH', async () => {
