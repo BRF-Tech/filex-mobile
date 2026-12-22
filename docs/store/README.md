@@ -8,7 +8,7 @@ approval or a working build. The whole plan, with dates and sources, is
 | File | What it is |
 | --- | --- |
 | [listing/](listing) | the Play and App Store texts, English and Turkish, one file per field; `npm test` checks their lengths |
-| [forms.md](forms.md) | answers to the stores' forms, the review note, the screenshot list, **and what stops both stores today** |
+| [forms.md](forms.md) | answers to the stores' forms, the two Android builds, the review note, the screenshot list |
 | [privacy-page.md](privacy-page.md) | the mobile privacy page for docs.filex.sh, a draft |
 | [copy.md](copy.md) | release notes and TestFlight texts |
 | [../../scripts/fdroid](../../scripts/fdroid) | the F-Droid preparation |
@@ -33,21 +33,25 @@ One page, in order. The sections after it have the details.
    account: create an **APNs** key, Sandbox & Production, for `sh.brf.filex`
    (`.p8`, downloaded once). Every key goes straight into the vault: not into a
    chat, a repository or anyone else's Mac.
-6. [ ] Check and submit the forms from [forms.md](forms.md). The review account
-   comes from the vault.
+6. [ ] Check and submit the forms from [forms.md](forms.md), with the photo and
+   video declaration for the full build. The review account comes from the
+   vault. If Google refuses the declaration, say whether to answer or to switch
+   to the build without the camera backup.
 7. [ ] Look at every screenshot and approve the texts.
 8. [ ] Say "release" for each store.
 
 **An agent** (each step can start when the owner's step in brackets is done):
 
-1. [ ] Today, without any account: put the PDF worker in the package
-   ([why](forms.md#stops-both-stores)); publish the privacy page; confirm
+1. [ ] Today, without any account: release a build that carries its
+   own PDF worker ([why](forms.md#needed-in-the-build)); publish the privacy page; confirm
    `https://review.filex.sh` answers and its account signs in.
 2. [ ] [2] Generate the Play upload key on our build machine, straight into the
    vault. Make the encrypted copy of the direct key for Play App Signing.
-3. [ ] [4] Build the signed AAB from a commit that passed the release gate,
-   upload it to internal testing, install it from Play and check the
-   certificate against the one below.
+3. [ ] [4] Build both signed AABs, with and without the camera backup, from a
+   commit that passed the release gate. Upload the **full** one to internal
+   testing, install it from Play and check the certificate against the one
+   below. Keep the other ready: if Google refuses the photo and video
+   declaration, follow [Two builds](forms.md#two-builds).
 4. [ ] [4] Register `sh.brf.filex` with the direct key's certificate in the
    Android Developer Console.
 5. [ ] [5] Turn on the notification relay with the APNs key and measure that its
@@ -198,8 +202,8 @@ before the D-U-N-S number arrives and after.
 Not channels for this app:
 
 - **IzzyOnDroid**: its inclusion policy is "strongly opposed to apps which are
-  fully or in part created by generative AI tools"; this app's code is written
-  with an AI agent.
+  fully or in part created by generative AI tools"; AI tools helped in
+  developing this app.
 - **Samsung Galaxy Store**: free apps need commercial seller status too, and
   its business verification is in practice a D-U-N-S number, so it helps
   nothing before the number arrives.

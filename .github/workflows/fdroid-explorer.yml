@@ -38,4 +38,4 @@ jobs:
           path: filex-source
           persist-credentials: false
       - name: Build it and compare with npm
-        run: node scripts/fdroid/build-explorer.mjs --source filex-source --compare node_modules/@brftech/filex/dist
+        run: node scripts/fdroid/build-explorer.mjs --source filex-source --out "$RUNNER_TEMP/explorer" --compare node_modules/@brftech/filex/dist

@@ -30,13 +30,13 @@ Builds:
     init:
       - cd ../..
       - npm ci --ignore-scripts
-      - rm -rf node_modules/@brftech
+      - rm -rf node_modules/@brftech/filex/dist
     gradle:
       - yes
     prebuild:
       - cd ../..
       - node scripts/fdroid/build-explorer.mjs --source third_party/filex
-      - npx vite build
+      - npm run build
       - npx cap sync android
     scandelete:
       - node_modules
