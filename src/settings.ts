@@ -145,6 +145,9 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     }));
     on('set-push-on', (enabled) => void change(async (accountId) => {
       push = await FilexNative.setPush({ accountId, enabled });
+    }).then(() => {
+      // Why it did not turn on stands under the switch, below the screen's edge on a small phone.
+      if (!$('set-push-why').hidden) $('set-push-why').scrollIntoView({ block: 'nearest' });
     }));
     on('set-wifi', (wifiOnly) => void change(async (accountId) => {
       sync = await FilexNative.setSyncOptions({ wifiOnly });

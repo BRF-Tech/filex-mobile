@@ -251,6 +251,9 @@ try {
     tap(byId('set-push-on')(screen()));
     await sleep(6000);
     await shot('settings-push');
+    sh('input', 'swipe', '500', '1700', '500', '500', '300');
+    await sleep(1200);
+    await shot('settings-end');
     const done = byId('settings-close')(screen());
     if (shown(done)) tap(done);
     if (!listed) console.log('OFFLINE-LIST=empty after saving readme.txt');
