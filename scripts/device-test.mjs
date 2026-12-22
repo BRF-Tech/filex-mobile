@@ -167,6 +167,7 @@ async function step(name, fn, { always = false, needs = [] } = {}) {
       sh('cmd', 'statusbar', 'collapse');
       sh('am', 'force-stop', APP);
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await until('the app again', byId('menu-button'), 40).catch(() => undefined);
     }
     return false;
   }
@@ -600,10 +601,11 @@ if (wants('upgrade')) {
       await sleep(3000);
       tap(await until('page.pdf on the screen', appNode((n) => n.text === 'page.pdf' && shown(n)), 20));
       // The explorer's own words that this WebView draws no PDF, with a way to another app.
-      const other = await until('the way to another app', appNode((n) => /^(Open in new tab|Yeni sekmede aç)$/.test(n.text || n.desc) && shown(n)), 30);
+      // (The bar's square button has the same name; that one opens the server's own page in the browser.)
+      const other = await until('the way to another app', appNode((n) => /^(Open in new tab|Yeni sekmede aç)$/.test(n.text || n.desc) && n.w > 2 * n.h), 30);
       // The app's pdf.js, as an app's own page (signing) loads it: lib/pdfjsLoader names the CDN when nobody named a worker.
       const chunk = spawnSync('unzip', ['-Z1', args.apk], { encoding: 'utf8' }).stdout.split(/\r?\n/)
-        .filter((n) => /^assets\/public\/explorer\/pdf-.*\.js$/.test(n)).map((n) => n.split('/').pop());
+        .filter((n) => /^assets\/public\/explorer\/pdf-(?!worker\.).*\.js$/.test(n)).map((n) => n.split('/').pop());
       const part = await page.evaluate(`(async () => {
         const all = await Promise.all(${JSON.stringify(chunk)}.map((n) => import(new URL('./explorer/' + n, document.baseURI).href)));
         const lib = all.find((m) => m.GlobalWorkerOptions && m.getDocument);
