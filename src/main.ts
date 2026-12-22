@@ -7,7 +7,7 @@ import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
 import { revokeToken } from './revoke';
-import { baseName, installSavePicker, interceptDownloads } from './save';
+import { baseName, installSavePicker } from './save';
 import { initShare } from './share';
 import {
   beginSignIn,
@@ -25,7 +25,15 @@ import { s } from './strings';
 import { adoptExplorerTheme, followSystemTheme, syncBars } from './theme';
 import './style.css';
 
-type FilexExplorerElement = HTMLElement & { config?: Record<string, unknown> };
+/** `<filex-explorer>` and the methods a host calls on it (filex 0.70 and later). */
+export type FilexExplorerElement = HTMLElement & {
+  config?: Record<string, unknown>;
+  /** Closes the explorer's dialog, menu or drawer in front; false when nothing was open. */
+  closeTopLayer?: () => boolean;
+  canGoUp?: () => boolean;
+  goUp?: () => Promise<boolean>;
+  uploadFiles?: (files: File[], path?: string) => Promise<boolean>;
+};
 type ExplorerModule = {
   loadLocales?: (opts: { base: string; timeoutMs?: number }) => Promise<unknown>;
 };
@@ -370,14 +378,18 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     theme: 'auto',
     // Through config, not the locale attribute: the config wins over it.
     locale: explorerLocale(accountLocale, navigator.language),
-    // From filex 0.70 the explorer's Share asks the host first: here it sends
-    // the file with Android's share sheet, and the explorer keeps the link as
-    // its own choice. Older explorers ignore this key; an end-to-end encrypted
-    // file stays with the explorer, which alone can decrypt it.
-    shareFile: (file: { path?: unknown; name?: unknown; encrypted?: unknown }) => {
-      if (!supportsPins() || file.encrypted || typeof file.path !== 'string' || !file.path) return false;
-      const name = typeof file.name === 'string' && file.name ? file.name : baseName(file.path);
-      void tools.send(file.path, name).catch(() => transfer(s.fileFailed, true));
+    // The explorer asks the host first for both, and never for a file in an
+    // encrypted folder, which it alone can decrypt. Share sends the file with
+    // Android's share sheet (the link stays the explorer's own choice).
+    // Download needs the key in a header, which a new window does not carry.
+    shareFile: (file: { path: string; name?: string }) => {
+      if (!supportsPins()) return false;
+      void tools.send(file.path, file.name || baseName(file.path)).catch(() => transfer(s.fileFailed, true));
+      return true;
+    },
+    downloadFile: (file: { path: string; name?: string }) => {
+      if (!supportsPins()) return false;
+      void saveFromServer(file.path, file.name || baseName(file.path));
       return true;
     },
   };
@@ -596,8 +608,8 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
 
 function wire(): void {
   $('#menu-button').addEventListener('click', () => ($('#app-menu').hidden ? openMenu() : closeMenu()));
-  // Back presses Escape on the menu or the sheet (back() below); it closes
-  // them and goes no further, so the file view keeps its selection.
+  // Escape closes the menu or the sheet and goes no further, so the file
+  // view keeps its selection.
   for (const [id, close] of [['app-menu', closeMenu], ['offline-sheet', () => { $('#offline-sheet').hidden = true; }]] as const) {
     $(`#${id}`).addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
@@ -732,10 +744,28 @@ async function unlock(): Promise<void> {
   return openSaved(account);
 }
 
+/** The mounted explorer; null outside the file view and while the server is unreachable. */
+function explorerElement(): FilexExplorerElement | null {
+  return document.querySelector<FilexExplorerElement>('#fx filex-explorer');
+}
+
+/** Closes the shell's own menu or sheet over the file view; false when none is open. */
+function closeShellLayer(): boolean {
+  if (!$('#app-menu').hidden) {
+    closeMenu();
+    return true;
+  }
+  if (!$('#offline-sheet').hidden) {
+    $('#offline-sheet').hidden = true;
+    return true;
+  }
+  return false;
+}
+
 /**
- * Android's Back: closes what is open in the file view, then goes up a folder,
- * then leaves the app (to the background, as Android does for its own apps).
- * The explorer has these as keys (Esc, Alt+↑), so Back presses them.
+ * Android's Back: closes what is open over the file view (the shell's own
+ * layers, then the explorer's), then goes up a folder, then leaves the app
+ * (to the background, as Android does for its own apps).
  */
 async function back(): Promise<void> {
   if (answer) return answer(false);
@@ -744,44 +774,25 @@ async function back(): Promise<void> {
     case 'signedout': return show('connect');
     case 'loading': return;
     case 'explorer': {
-      const fx = $('#fx');
-      // The explorer puts its dialogs, menus and tour on the page's body: the
-      // last one open is the one on top.
-      const open = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"], [role="dialog"], [role="menu"]')]
-        .filter((el) => !$('#shell').contains(el) && el.getClientRects().length > 0)
-        .pop();
+      if (closeShellLayer()) return;
+      const fx = explorerElement();
       // The keyboard takes the first Back itself, so a field still focused
       // here has no keyboard left: in a dialog the same press closes the
       // dialog, elsewhere it only leaves the field.
       const focused = document.activeElement;
-      if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
-        focused.blur();
-        if (!open?.contains(focused)) return;
-      }
-      if (open) {
-        press(open, { key: 'Escape', code: 'Escape' });
+      const field = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement;
+      if (field) focused.blur();
+      if (fx?.closeTopLayer?.() || field) return;
+      if (fx?.canGoUp?.()) {
+        await fx.goUp?.();
         return;
       }
-      const before = explorerPlace();
-      press(fx.querySelector('filex-explorer') ?? fx, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      if (explorerPlace() !== before) return;
       return App.minimizeApp();
     }
     default: return App.minimizeApp();
   }
 }
 
-/** Where the explorer stands: its breadcrumb's text. */
-function explorerPlace(): string {
-  return $('#fx').querySelector('.fe-breadcrumb')?.textContent ?? '';
-}
-
-function press(target: Element, init: KeyboardEventInit): void {
-  target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, ...init }));
-}
-
-/** A file from the explorer's Download, through the system's save dialog. */
 let transferTimer: ReturnType<typeof setTimeout> | undefined;
 function transfer(text: string, linger = false): void {
   const el = $('#transfer');
@@ -791,10 +802,10 @@ function transfer(text: string, linger = false): void {
   if (linger) transferTimer = setTimeout(() => { el.hidden = true; }, 5000);
 }
 
-async function saveFromServer(path: string): Promise<void> {
+/** A file from the explorer's Download, through the system's save dialog. */
+async function saveFromServer(path: string, name: string): Promise<void> {
   const here = current;
   if (!here) return;
-  const name = baseName(path);
   transfer(s.downloading(name));
   try {
     const { saved } = await FilexNative.saveFromServer({
@@ -811,9 +822,8 @@ async function boot(): Promise<void> {
   followSystemTheme();
   show('loading');
   installSavePicker();
-  if (supportsPins()) interceptDownloads(() => current?.account.serverUrl ?? null, (path) => void saveFromServer(path));
   wire();
-  void initShare(() => $('#fx'), transfer);
+  void initShare(explorerElement, transfer);
   // An OS restart during sign-in must not restore the previously selected
   // account instead of completing the new account's pending request.
   if (pending) {

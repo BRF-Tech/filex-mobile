@@ -307,13 +307,12 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
     ui.actions.hidden = !file;
     if (!file) return;
     const { path, basename: name } = file;
-    // Download is the explorer's own (src/save.ts gives it the save dialog).
+    // Download and Share are the explorer's own; it asks the host for both (main.ts).
     ui.actions.append(
       wireButton(barButton('open', s.openIn), async () => {
         const fileId = await fetchFile(path, name, false);
         if (live()) await open(fileId);
       }, ui),
-      wireButton(barButton('share', s.share), () => tools.send(path, name), ui),
       wireButton(barButton('pin', s.pin), async () => {
         await fetchFile(path, name, true);
         if (live()) ui.notify(s.pinned(name), true);

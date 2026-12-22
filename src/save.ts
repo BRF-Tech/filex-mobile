@@ -1,5 +1,7 @@
 /**
- * Downloads from the file view. The explorer saves a file through the File
+ * Files the page itself writes: a download from an encrypted folder, which the
+ * explorer decrypts here. (A plain file's Download is fetched natively,
+ * main.ts `downloadFile`.) The explorer saves such a file through the File
  * System Access API's `showSaveFilePicker` when the page has it, and through a
  * link to a blob otherwise; an Android WebView has neither a save dialog nor a
  * download manager, so the link would do nothing. This puts the system's own
@@ -90,46 +92,9 @@ export function savePicker(bridge: SaveBridge) {
   };
 }
 
-/**
- * The server path a link downloads, when it is this server's own download
- * link (`<server>/api/files/manager?action=download&path=…`), else null.
- */
-export function downloadPathOf(url: unknown, server: string | null): string | null {
-  if (!server || (typeof url !== 'string' && !(url instanceof URL))) return null;
-  let link: URL;
-  let base: URL;
-  try {
-    base = new URL(server.endsWith('/') ? server : `${server}/`);
-    link = new URL(String(url), base);
-  } catch {
-    return null;
-  }
-  if (link.origin !== base.origin || !link.pathname.startsWith(base.pathname)) return null;
-  if (link.pathname.slice(base.pathname.length) !== 'api/files/manager') return null;
-  if (link.searchParams.get('action') !== 'download') return null;
-  return link.searchParams.get('path') || null;
-}
-
 /** The file name at the end of a server path (`Files://Docs/a.pdf` → `a.pdf`). */
 export function baseName(path: string): string {
   return suggestedName(path.replace(/^[^/]*:\/\//, '').split('/').filter(Boolean).pop());
-}
-
-/**
- * The explorer's Download of a single file opens the server's download link
- * in a new window. In a browser the session cookie signs that request; this
- * app signs in with a key in a header, which a new window does not carry,
- * and Android would hand the link to the browser. A link to this server's
- * download goes to `download` instead; every other window opens as before.
- */
-export function interceptDownloads(server: () => string | null, download: (path: string) => void): void {
-  const open = window.open.bind(window);
-  window.open = ((url?: string | URL, target?: string, features?: string) => {
-    const path = downloadPathOf(url, server());
-    if (path === null) return open(url, target, features);
-    download(path);
-    return null;
-  }) as typeof window.open;
 }
 
 /** Android only, with the native bridge; a browser keeps its own. */

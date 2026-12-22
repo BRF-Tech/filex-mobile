@@ -144,36 +144,20 @@ test('a cancelled dialog is an AbortError; a stopped save is removed once', asyn
   await assert.rejects(out.write({ type: 'seek', position: 0 }), { name: 'InvalidStateError' });
 });
 
-test('only this server’s download link becomes a save; every other window opens', () => {
-  const server = 'https://files.example.org/team';
-  const link = path => `${server}/api/files/manager?q=download&action=download&path=${encodeURIComponent(path)}`;
-  assert.equal(save.downloadPathOf(link('Files://Docs/a & b.pdf'), server), 'Files://Docs/a & b.pdf');
-  assert.equal(save.downloadPathOf(new URL(link('Files://x')), `${server}/`), 'Files://x');
-  for (const [url, base] of [
-    [link('Files://x'), 'https://other.example.org/team'],
-    [link('Files://x').replace('/team/', '/other/'), server],
-    [`${server}/api/files/manager?action=preview&path=Files%3A%2F%2Fx`, server],
-    [`${server}/api/files/manager?action=download`, server],
-    [`${server}/api/files/managerx?action=download&path=x`, server],
-    [link('Files://x'), null],
-    ['not a url', server],
-    [undefined, server],
-  ]) assert.equal(save.downloadPathOf(url, base), null, String(url));
+test('a saved file is named after the end of its server path', () => {
   assert.equal(save.baseName('Files://Docs/a & b.pdf'), 'a & b.pdf');
   assert.equal(save.baseName('Files://top.txt'), 'top.txt');
   assert.equal(save.baseName('Files://'), 'download');
+});
 
-  const opened = [], saved = [];
-  const window = { open: (...args) => { opened.push(args); return 'win'; } };
-  const intercepting = load('save', {
-    '@capacitor/core': { Capacitor: { getPlatform: () => 'android' } },
-    './native': { FilexNative: {}, hasNative: () => true },
-  }, { window });
-  intercepting.interceptDownloads(() => server, path => saved.push(path));
-  assert.equal(window.open(link('Files://Docs/r.pdf'), '_blank'), null);
-  assert.equal(window.open('https://example.org/help', '_blank', 'noopener'), 'win');
-  assert.deepEqual(saved, ['Files://Docs/r.pdf']);
-  assert.deepEqual(opened, [['https://example.org/help', '_blank', 'noopener']]);
+test('the shell drives the explorer through its own methods and hooks only', () => {
+  const main = read('src/main.ts');
+  for (const hook of ['shareFile', 'downloadFile']) assert.match(main, new RegExp(`${hook}: \\(file:`));
+  for (const method of ['closeTopLayer', 'canGoUp', 'goUp']) assert.match(main, new RegExp(`fx\\??\\.${method}\\?\\.\\(`));
+  // No pressed keys, no faked drop, no page text read to learn where it stands.
+  for (const name of ['main', 'share', 'save', 'offline']) {
+    assert.doesNotMatch(read(`src/${name}.ts`), /KeyboardEvent\(|DragEvent\(|fe-breadcrumb|window\.open =/, name);
+  }
 });
 
 test('the suggested name is a file name and nothing more', () => {
