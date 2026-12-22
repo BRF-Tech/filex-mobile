@@ -2,8 +2,63 @@
 
 A checklist. Official pages checked on 2026-12-14, the channels outside Google
 Play on 2026-12-16. A box is work to do; it is not proof of an account, an
-approval or a working build. Listing drafts are in [copy.md](copy.md); the
-whole plan, with dates and sources, is [PLAN.md](../PLAN.md).
+approval or a working build. The whole plan, with dates and sources, is
+[PLAN.md](../PLAN.md).
+
+| File | What it is |
+| --- | --- |
+| [listing/](listing) | the Play and App Store texts, English and Turkish, one file per field; `npm test` checks their lengths |
+| [forms.md](forms.md) | answers to the stores' forms, the review note, the screenshot list, **and what stops both stores today** |
+| [privacy-page.md](privacy-page.md) | the mobile privacy page for docs.filex.sh, a draft |
+| [copy.md](copy.md) | release notes and TestFlight texts |
+| [../../scripts/fdroid](../../scripts/fdroid) | the F-Droid preparation |
+
+## When the D-U-N-S number arrives
+
+One page, in order. The sections after it have the details.
+
+**The owner** (accounts, identity, payment and agreements; no agent can do these):
+
+1. [ ] Compare the D&B record with the trade registry: legal name and address,
+   letter by letter. Correct the record first if they differ.
+2. [ ] **Google Play Console**, organization account: US$25, the D-U-N-S number,
+   identity documents, phone, website ownership. The payments profile carries
+   the same name and address.
+3. [ ] **Apple Developer Program**, organization: US$99 a year, an Apple Account
+   with two-factor authentication. Take Apple's verification call. Accept the
+   agreements.
+4. [ ] Play Console: create `sh.brf.filex`, create the service account for
+   uploads. Android Developer Console: complete the developer verification.
+5. [ ] App Store Connect: create an API key (`.p8`, downloaded once). Developer
+   account: create an **APNs** key, Sandbox & Production, for `sh.brf.filex`
+   (`.p8`, downloaded once). Every key goes straight into the vault: not into a
+   chat, a repository or anyone else's Mac.
+6. [ ] Check and submit the forms from [forms.md](forms.md). The review account
+   comes from the vault.
+7. [ ] Look at every screenshot and approve the texts.
+8. [ ] Say "release" for each store.
+
+**An agent** (each step can start when the owner's step in brackets is done):
+
+1. [ ] Today, without any account: put the PDF worker in the package
+   ([why](forms.md#stops-both-stores)); publish the privacy page; confirm
+   `https://review.filex.sh` answers and its account signs in.
+2. [ ] [2] Generate the Play upload key on our build machine, straight into the
+   vault. Make the encrypted copy of the direct key for Play App Signing.
+3. [ ] [4] Build the signed AAB from a commit that passed the release gate,
+   upload it to internal testing, install it from Play and check the
+   certificate against the one below.
+4. [ ] [4] Register `sh.brf.filex` with the direct key's certificate in the
+   Android Developer Console.
+5. [ ] [5] Turn on the notification relay with the APNs key and measure that its
+   logs hold no token, address or message. A real notification on a locked
+   iPhone through TestFlight.
+6. [ ] [5] Register the app and extension identifiers and the app group, sign on
+   GitHub's macOS runner (never on a borrowed Mac), upload to TestFlight:
+   internal group first, then the external one after Apple's beta review.
+7. [ ] Take the screenshots ([list](forms.md#screenshots)) and fill in the
+   listing, English then Turkish.
+8. [ ] [8] Release, then check both listings from a phone that is not ours.
 
 ## Decided on 2026-12-16
 
