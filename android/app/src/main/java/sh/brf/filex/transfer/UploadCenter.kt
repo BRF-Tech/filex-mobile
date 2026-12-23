@@ -265,7 +265,7 @@ class UploadCenter private constructor(private val context: Context) {
             R.string.upload_starting, index, total, bytes, bytesTotal, cancelIntent(),
         )
 
-    /** The progress when there is no job to carry it (WorkManager). */
+    /** The progress when no user-initiated job carries it. */
     fun post(notification: Notification) = notifier.progress(PROGRESS_TAG) { notification }
 
     fun postDone() = notifier.progressDone(PROGRESS_TAG)
