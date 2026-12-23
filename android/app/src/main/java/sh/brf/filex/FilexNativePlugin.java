@@ -69,9 +69,17 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
+import org.unifiedpush.android.connector.UnifiedPush;
+
+import sh.brf.filex.backup.BackupCenter;
+import sh.brf.filex.backup.BackupSettings;
+import sh.brf.filex.backup.CameraRoll;
+import sh.brf.filex.push.PushCenter;
 import sh.brf.filex.sync.FolderSync;
 import sh.brf.filex.sync.FolderSyncException;
 import sh.brf.filex.sync.LockState;
+import sh.brf.filex.transfer.BackgroundOptions;
+import sh.brf.filex.transfer.UploadCenter;
 
 /**
  * The app's native half: what the WebView cannot do.
@@ -89,7 +97,17 @@ import sh.brf.filex.sync.LockState;
  */
 @CapacitorPlugin(
     name = "FilexNative",
-    permissions = { @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }) }
+    permissions = {
+        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
+        // The camera backup's, per Android version: an alias counts as granted
+        // only with every permission in it, and asks for all of them at once.
+        @Permission(alias = "photos34", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "videos34", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "photos33", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "videos33", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "photos29", strings = { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.ACCESS_MEDIA_LOCATION }),
+        @Permission(alias = "photos26", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
+    }
 )
 public class FilexNativePlugin extends Plugin {
 
@@ -106,6 +124,13 @@ public class FilexNativePlugin extends Plugin {
     private final ExecutorService downloads = Executors.newSingleThreadExecutor();
     private volatile CancellationSignal prompt;
     private volatile String server;
+    /**
+     * The open account and its key, for the calls that name only the account
+     * (backup, push, background uploads). In memory, from the lock opening
+     * until the account is locked, another one opens, or the app goes away.
+     */
+    private record Open(String account, String token) {}
+    private volatile Open open;
     private long operation;
 
     /** Copies made to open, share or save a file, and unclaimed shares, live this long. */
@@ -115,6 +140,8 @@ public class FilexNativePlugin extends Plugin {
     public void load() {
         offline = new OfflineFiles(getContext().getFilesDir(), getContext().getCacheDir());
         getBridge().addWebViewListener(new RendererWatch(this::rendererGone));
+        uploads().setListener(state -> { notifyListeners("uploadState", state); return kotlin.Unit.INSTANCE; });
+        backups().setListener(state -> { notifyListeners("backupState", state); return kotlin.Unit.INSTANCE; });
         // Before any share of this run is copied in: only older entries go.
         final long started = System.currentTimeMillis();
         downloads.execute(() -> {
@@ -122,12 +149,27 @@ public class FilexNativePlugin extends Plugin {
             OfflineFiles.sweepEntries(new File(getContext().getCacheDir(), SHARE_DIR), CACHE_MAX_AGE_MS, started);
         });
         handleShare(getActivity().getIntent());
+        handleNotification(getActivity().getIntent());
     }
 
     @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         handleShare(intent);
+        handleNotification(intent);
+    }
+
+    /** A tapped notification: which account's, and the server's id of it; the page finds the file (it holds the key). */
+    private void handleNotification(Intent intent) {
+        if (intent == null || !intent.hasExtra(PushCenter.EXTRA_ACCOUNT)) return;
+        // Taken once: a recreated activity gets the same intent again.
+        if (intent.getBooleanExtra(CONSUMED, false)) return;
+        intent.putExtra(CONSUMED, true);
+        JSObject opened = new JSObject();
+        opened.put("accountId", intent.getStringExtra(PushCenter.EXTRA_ACCOUNT));
+        opened.put("path", "");
+        opened.put("id", intent.getLongExtra(PushCenter.EXTRA_ID, 0));
+        notifyListeners("notificationOpened", opened, true);
     }
 
     // ---------------------------------------------------------------- sign-in page
@@ -451,6 +493,35 @@ public class FilexNativePlugin extends Plugin {
         }
     }
 
+    /** The open account's key outside this class's instance, for push/PushCenter (an address can come at any time). */
+    private static volatile Open held;
+
+    /**
+     * The account's key when it can be had without asking the person: the open
+     * account's, or a stored one that is not behind the lock. Null otherwise.
+     */
+    public static String tokenAtHand(Context context, String account) {
+        Open now = held;
+        if (now != null && now.account().equals(account)) return now.token();
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            String id = prefKey(account);
+            String value = prefs.getString(id, null);
+            if (value == null || !value.startsWith("v2:")) return null;
+            String[] parts = value.split(":");
+            KeyStore ks = KeyStore.getInstance(KEYSTORE);
+            ks.load(null);
+            if (!ks.containsAlias(KEY_ALIAS)) return null;
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, ((KeyStore.SecretKeyEntry) ks.getEntry(KEY_ALIAS, null)).getSecretKey(),
+                new GCMParameterSpec(128, Base64.decode(parts[1], Base64.NO_WRAP)));
+            c.updateAAD((account + "\n" + prefs.getString(id + ".url", null)).getBytes(StandardCharsets.UTF_8));
+            return new String(c.doFinal(Base64.decode(parts[2], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static String prefKey(String account) throws Exception {
         byte[] d = MessageDigest.getInstance("SHA-256").digest(account.getBytes(StandardCharsets.UTF_8));
         return "t." + Base64.encodeToString(d, Base64.NO_WRAP | Base64.URL_SAFE | Base64.NO_PADDING);
@@ -530,6 +601,7 @@ public class FilexNativePlugin extends Plugin {
         boolean biometric = call.getBoolean("biometric", false);
         if (account == null || token == null || base == null) { call.reject("missing account"); return; }
         long op = invalidate();
+        held = open = null;
         offline.activate(null);
         folders().getLock().opened(null);
         try {
@@ -556,6 +628,9 @@ public class FilexNativePlugin extends Plugin {
                 String id = prefKey(account);
                 if (!prefs().edit().putString(id, value).putString(id + ".url", base).commit()) throw new IllegalStateException();
                 server = base;
+                held = open = new Open(account, token);
+                push().opened(account, base, token);
+                uploads().opened(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -571,6 +646,7 @@ public class FilexNativePlugin extends Plugin {
         String account = call.getString("account");
         JSObject ret = new JSObject();
         long op = invalidate();
+        held = open = null;
         offline.activate(null);
         folders().getLock().opened(null);
         try {
@@ -601,8 +677,12 @@ public class FilexNativePlugin extends Plugin {
             }
             Verified read = authorized -> {
                 if (start == 1) authorized.updateAAD((account + "\n" + base).getBytes(StandardCharsets.UTF_8));
-                ret.put("token", new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8));
+                String token = new String(authorized.doFinal(Base64.decode(parts[start + 1], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+                ret.put("token", token);
                 server = base;
+                held = open = new Open(account, token);
+                push().opened(account, base, token);
+                uploads().opened(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -619,6 +699,8 @@ public class FilexNativePlugin extends Plugin {
             invalidate();
             String account = call.getString("account");
             String id = prefKey(account);
+            Open was = open;
+            if (was != null && was.account().equals(account)) held = open = null;
             boolean deleted = prefs().edit().remove(id).remove(id + ".url").commit();
             offline.forget(account);
             folders().getLock().closed(account);
@@ -973,6 +1055,8 @@ public class FilexNativePlugin extends Plugin {
     /** The page locked the account: its folders leave the Files app. */
     @PluginMethod
     public void lockAccount(PluginCall call) {
+        Open was = open;
+        if (was != null && was.account().equals(call.getString("account"))) held = open = null;
         folders().getLock().closed(call.getString("account"));
         folders().rootsChanged();
         call.resolve();
@@ -996,11 +1080,247 @@ public class FilexNativePlugin extends Plugin {
         call.resolve(result);
     }
 
+    // --- Uploads that go on with the app closed (transfer/UploadCenter) ------
+
+    private UploadCenter uploads() { return UploadCenter.get(getContext()); }
+
+    /**
+     * Shared files (takeShared) to a server folder, in the background: they
+     * leave the cache for the app's own storage and are the native side's from
+     * then on. Rejects with nothing taken: `encrypted` (only the page can
+     * write there), `place` (no folder to upload to), `forbidden`, ...
+     */
+    @PluginMethod
+    public void uploadInBackground(PluginCall call) {
+        Open now = openFor(call);
+        String base = server;
+        String path = call.getString("path");
+        JSArray paths = call.getArray("files", new JSArray());
+        if (now == null || path == null) { call.reject("locked", "locked"); return; }
+        folderCall(call, "upload failed", () -> {
+            String root = new File(getContext().getCacheDir(), SHARE_DIR).getCanonicalPath() + File.separator;
+            List<File> files = new ArrayList<>();
+            for (int i = 0; i < paths.length(); i++) {
+                File file = new File(paths.getString(i)).getCanonicalFile();
+                // Only our own cached copies, never a path the page made up.
+                if (file.getPath().startsWith(root) && file.isFile()) files.add(file);
+            }
+            return uploads().take(now.account(), base, now.token(), path, files);
+        });
+    }
+
+    /** The system's file picker, then the picked files go up in the background, read where they are. */
+    @PluginMethod
+    public void pickUploads(PluginCall call) {
+        if (openFor(call) == null || call.getString("path") == null) { call.reject("locked", "locked"); return; }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(call, pick, "pickedUploads");
+    }
+
+    @ActivityCallback
+    private void pickedUploads(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        Set<Uri> picked = new LinkedHashSet<>();
+        if (result.getResultCode() == Activity.RESULT_OK && data != null) {
+            if (data.getData() != null) picked.add(data.getData());
+            ClipData clip = data.getClipData();
+            for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
+                if (clip.getItemAt(i).getUri() != null) picked.add(clip.getItemAt(i).getUri());
+            }
+        }
+        if (picked.isEmpty()) {
+            JSObject none = new JSObject();
+            none.put("started", 0);
+            call.resolve(none);
+            return;
+        }
+        Open now = openFor(call);
+        String base = server;
+        if (now == null) { call.reject("locked", "locked"); return; }
+        folderCall(call, "upload failed", () ->
+            uploads().pick(now.account(), base, now.token(), call.getString("path"), new ArrayList<>(picked)));
+    }
+
+    @PluginMethod
+    public void cancelUploads(PluginCall call) {
+        folderCall(call, "cancel failed", () -> { uploads().cancelAll(); return null; });
+    }
+
+    // --- Notifications while the app is closed (push/PushCenter) -------------
+
+    private PushCenter push() { return PushCenter.get(getContext()); }
+
+    @PluginMethod
+    public void getPush(PluginCall call) {
+        String account = call.getString("accountId");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "push unavailable", () -> push().state(account));
+    }
+
+    /**
+     * Turning it on: does the server send there, may the app show
+     * notifications, is there an app to carry them. What is missing is the
+     * answer's `reason`, and the switch stays off.
+     */
+    @PluginMethod
+    public void setPush(PluginCall call) {
+        Open now = openFor(call);
+        String base = server;
+        if (now == null) { call.reject("locked", "locked"); return; }
+        if (!call.getBoolean("enabled", false)) {
+            folderCall(call, "push failed", () -> { push().turnOff(now.account(), base, now.token()); return push().state(now.account()); });
+            return;
+        }
+        folderWork.execute(() -> {
+            try {
+                String key = push().offer(base, now.token());
+                boolean ask = Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED;
+                String missing = key == null ? "server" : push().distributors().isEmpty() ? "no-distributor"
+                    : !ask && !push().allowed() ? "permission" : null;
+                if (missing != null) {
+                    push().refused(now.account(), missing);
+                    call.resolve(push().state(now.account()));
+                    return;
+                }
+                // Asked only once the server and the phone can: a permission is not asked for nothing.
+                if (ask) {
+                    getActivity().runOnUiThread(() -> requestPermissionForAlias("notifications", call, "pushAllowed"));
+                    return;
+                }
+                // Several to choose from: the system asks the person, once.
+                getActivity().runOnUiThread(() -> UnifiedPush.tryUseCurrentOrDefaultDistributor(getActivity(), chosen -> {
+                    folderCall(call, "push failed", () -> {
+                        if (!chosen) push().refused(now.account(), "no-distributor");
+                        else push().register(now.account(), base, now.token(), key);
+                        return push().state(now.account());
+                    });
+                    return kotlin.Unit.INSTANCE;
+                }));
+            } catch (FolderSyncException e) {
+                call.reject(e.getMessage(), e.getCode());
+            } catch (Exception e) {
+                call.reject("push failed");
+            }
+        });
+    }
+
+    @PermissionCallback
+    private void pushAllowed(PluginCall call) {
+        if (getPermissionState("notifications") == PermissionState.GRANTED) { setPush(call); return; }
+        Open now = openFor(call);
+        if (now == null) { call.reject("locked", "locked"); return; }
+        push().refused(now.account(), "permission");
+        call.resolve(push().state(now.account()));
+    }
+
+    // --- The camera backup (backup/BackupCenter) ----------------------------
+
+    private BackupCenter backups() { return BackupCenter.get(getContext()); }
+
+    /** The open account, when it is the one the page names in `accountId`; null when it is not. */
+    private Open openFor(PluginCall call) {
+        Open now = open;
+        String account = call.getString("accountId");
+        if (now == null || !now.account().equals(account)) return null;
+        try { offline.session(account); } catch (Exception e) { return null; }
+        return now;
+    }
+
+    @PluginMethod
+    public void getBackup(PluginCall call) {
+        String account = call.getString("accountId");
+        if (account == null) { call.reject("missing account"); return; }
+        Open now = openFor(call);
+        String base = server;
+        folderCall(call, "backup unavailable", () -> backups().state(account, base, now == null ? null : now.token()));
+    }
+
+    /** Turning it on asks for the photos first; without them it stays as it was (code `permission`). */
+    @PluginMethod
+    public void setBackup(PluginCall call) {
+        if (!BuildConfig.CAMERA_BACKUP) { call.reject("this build has no camera backup", "unsupported"); return; }
+        if (openFor(call) == null) { call.reject("locked", "locked"); return; }
+        boolean videos = call.getBoolean("includeVideos", false);
+        // Asked when it is turned on or videos are added, not at every other change:
+        // "only some photos" would bring Android's picker up each time.
+        BackupSettings before = backups().settings(call.getString("accountId"));
+        boolean same = before.getEnabled() && (before.getIncludeVideos() || !videos)
+            && backups().getRoll().access() != CameraRoll.Access.NONE;
+        if (call.getBoolean("enabled", false) && !same && !photosAsked(videos)) {
+            requestPermissionForAlias(photoAlias(videos), call, "photosAnswered");
+            return;
+        }
+        applyBackup(call);
+    }
+
+    private static String photoAlias(boolean videos) {
+        if (Build.VERSION.SDK_INT >= 34) return videos ? "videos34" : "photos34";
+        if (Build.VERSION.SDK_INT == 33) return videos ? "videos33" : "photos33";
+        return Build.VERSION.SDK_INT >= 29 ? "photos29" : "photos26";
+    }
+
+    private boolean photosAsked(boolean videos) {
+        if (backups().getRoll().access() != CameraRoll.Access.ALL) return false;
+        return Build.VERSION.SDK_INT < 33 || !videos
+            || getContext().checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @PermissionCallback
+    private void photosAnswered(PluginCall call) {
+        if (backups().getRoll().access() == CameraRoll.Access.NONE) { call.reject("photos not allowed", "permission"); return; }
+        applyBackup(call);
+    }
+
+    private void applyBackup(PluginCall call) {
+        Open now = openFor(call);
+        if (now == null) { call.reject("locked", "locked"); return; }
+        String base = server;
+        BackupSettings wanted = new BackupSettings(call.getBoolean("enabled", false), call.getString("folder", ""),
+            call.getBoolean("wifiOnly", true), call.getBoolean("chargingOnly", false), call.getBoolean("includeVideos", false));
+        folderCall(call, "backup failed", () -> {
+            backups().set(now.account(), base, now.token(), wanted);
+            return backups().state(now.account(), base, now.token());
+        });
+    }
+
+    @PluginMethod
+    public void backupNow(PluginCall call) {
+        String account = call.getString("accountId");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "backup failed", () -> {
+            JSObject result = new JSObject();
+            result.put("started", backups().now(account));
+            return result;
+        });
+    }
+
+    /** "Only on Wi-Fi": folder sync, uploads and the camera backup of every account on this phone. */
+    @PluginMethod
+    public void getSyncOptions(PluginCall call) {
+        folderCall(call, "options unavailable", this::syncOptions);
+    }
+
+    @PluginMethod
+    public void setSyncOptions(PluginCall call) {
+        boolean wifi = call.getBoolean("wifiOnly", false);
+        folderCall(call, "options failed", () -> { folders().setWifiOnly(wifi); return syncOptions(); });
+    }
+
+    private JSObject syncOptions() {
+        JSObject options = new JSObject();
+        options.put("wifiOnly", BackgroundOptions.INSTANCE.wifiOnly(getContext()));
+        return options;
+    }
+
     /** The app's own relock (src/main.ts RELOCK_AFTER_MS) also takes a locked account's folders out of the Files app. */
     private final Runnable relock = () -> folders().rootsChanged();
 
     @Override protected void handleOnPause() {
         folders().getLock().background();
+        uploads().setVisible(false);
         main.removeCallbacks(relock);
         main.postDelayed(relock, LockState.RELOCK_AFTER_MS);
         super.handleOnPause();
@@ -1009,6 +1329,9 @@ public class FilexNativePlugin extends Plugin {
     @Override protected void handleOnResume() {
         main.removeCallbacks(relock);
         folders().getLock().foreground();
+        uploads().setVisible(true);
+        // What a restart of the phone or a stopped app left behind goes on.
+        folderWork.execute(() -> uploads().resume());
         folders().rootsChanged();
         super.handleOnResume();
     }
@@ -1078,6 +1401,9 @@ public class FilexNativePlugin extends Plugin {
 
     @Override protected void handleOnDestroy() {
         if (live != null) live.dispose();
+        backups().setListener(null);
+        uploads().setListener(null);
+        held = open = null;
         invalidate();
         offline.activate(null);
         downloads.shutdownNow();

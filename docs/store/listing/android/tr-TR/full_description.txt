@@ -1,0 +1,34 @@
+filex, kendi filex sunucunuzun uygulamasıdır. Dosyalarınız sizin ya da kurumunuzun çalıştırdığı sunucuda kalır, telefonunuz onları oradan açar.
+
+Bir filex sunucusunun adresi (sürüm 0.54.0 veya üstü) ve o sunucuda bir hesap gerekir. Uygulama depolama alanı ya da hesap sağlamaz. filex açık kaynaktır, sunucuyu kendiniz de kurabilirsiniz: https://filex.sh
+
+GEZİN VE ÖNİZLEYİN
+• Web'deki ve masaüstü uygulamasındaki dosya görünümünün aynısı, açık ve koyu temada.
+• Desteklenen dosyaları önce indirmeden önizleyin.
+• Neleri görüp neleri yapabileceğinizi hesabınızın sunucudaki izinleri belirler.
+
+SUNUCUNUZA DOSYA GÖNDERİN
+• Herhangi bir uygulamanın paylaşım menüsünde filex'i seçin, klasörü belirleyin ve yükleyin.
+• Bir dosyayı başka bir uygulamada açın, paylaşın ya da telefona kaydedin.
+
+DOSYALARINIZ YANINIZDA OLSUN
+• Bir dosyayı çevrimdışı saklayın, bağlantı yokken de açın.
+• Bir klasörün tamamını telefonda tutun: arka planda iki yönlü eşitlenir ve Android'in Dosyalar uygulamasında görünür.
+• Telefonda tutulan bir klasörden aynı anda çok sayıda dosya silinirse uygulama, sunucudan silmeden önce size sorar.
+
+HESAPLARINIZ
+• Birden fazla sunucu ya da kullanıcı ekleyin.
+• Telefonunuzun tarayıcısında, sunucunuzun kendi sayfasında oturum açın.
+• Hesabı parmak izi, yüz ya da ekran kilidiyle kilitleyin.
+• Oturumu kapatınca hesabın anahtarı telefondan silinir ve bunu destekleyen sunucularda iptal edilir.
+
+İsterseniz sunucunuzun kendi web arayüzünü uygulamanın içinde, kendi oturum açma sayfasıyla açın. Bu oturum siz kapatınca biter.
+
+GİZLİLİK
+• Reklam, kullanım istatistiği, izleme ve çökme raporu servisi yoktur.
+• Uygulama eklediğiniz sunucuyla konuşur, dosyalarınızı ve hesabınızı bize göndermez.
+• Google Play Hizmetleri gerekmez.
+
+Evinizdeki https'siz bir sunucu da çalışır: uygulama o hesabın yanında "Bağlantı şifresiz" yazar.
+
+Kaynak kodu (MIT) ve yardım: https://github.com/BRF-Tech/filex-mobile

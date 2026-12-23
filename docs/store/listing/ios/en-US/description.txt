@@ -1,0 +1,29 @@
+filex is the app for your own filex server. Your files stay on the server you or your organization runs, and your iPhone or iPad opens them from there.
+
+You need the address of a filex server and an account on it. The app does not provide storage or accounts. filex is open source, and you can run the server yourself: https://filex.sh
+
+BROWSE AND PREVIEW
+• The same file view as on the web, light and dark.
+• Preview supported files without downloading them first.
+• What you can see and do follows your account's permissions on the server.
+
+PART OF YOUR IPHONE
+• Send files to your server from the share sheet of any app.
+• Folders you keep appear in the Files app.
+• Save files offline and open them without a connection.
+• Lock an account with Face ID, Touch ID or your passcode.
+
+BACK UP YOUR PHOTOS
+• Copy new photos and videos to a folder on your own server.
+• Choose Wi-Fi only, charging only, and whether videos are included.
+• Backing up in the background needs iOS 26.1 or later.
+
+NOTIFICATIONS
+• Hear about what happens to your files when your server supports it.
+• The server encrypts each notification for your iPhone. Our relay passes it to Apple, cannot read it and keeps nothing.
+
+PRIVATE BY DESIGN
+• No ads, no analytics, no tracking and no crash reporting service.
+• The app talks to the server you add and does not send your files or your account to us.
+
+Source code (MIT) and help: https://github.com/BRF-Tech/filex-mobile

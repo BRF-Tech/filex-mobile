@@ -88,10 +88,10 @@ test('both platforms: only a complete browser handoff is actionable', () => {
   }
 });
 
-async function share(locale, first, readGate) {
+async function share(locale, first, readGate, takes = true, background = undefined) {
   const controls = {};
   const bar = { hidden: true, querySelector: key => controls[key] ??= {} };
-  const released = [], drops = [], reads = [];
+  const released = [], uploads = [], reads = [];
   let batch = first, notify;
   const bridge = {
     async takeShared() { return batch; },
@@ -109,13 +109,11 @@ async function share(locale, first, readGate) {
       if (readGate) await readGate;
       return new Response(Uint8Array.of(0, 255, index));
     },
-    DataTransfer: class { files = []; items = { add: file => this.files.push(file) }; },
-    DragEvent: class { constructor(type, options) { this.type = type; Object.assign(this, options); } },
   });
-  const root = { dispatchEvent: event => drops.push(event) };
-  await client.initShare(() => ({ querySelector: selector => selector === '.fe' ? root : null }));
+  const explorer = { uploadFiles: async files => { uploads.push(files); return takes; } };
+  await client.initShare(() => explorer, undefined, background);
   return {
-    bar, drops, reads, released,
+    bar, uploads, reads, released,
     control: key => controls[`[data-share-${key}]`],
     async receive(next) { batch = next; notify(); await tick(); },
   };
@@ -133,9 +131,8 @@ test('cold + warm share: explicit upload, original bytes, order, MIME and cache 
   ui.control('upload').onclick();
   await tick();
   assert.deepEqual(ui.reads, ['cache:/one', 'cache:/two']);
-  assert.equal(ui.drops.length, 1);
-  assert.equal(ui.drops[0].type, 'drop');
-  const files = ui.drops[0].dataTransfer.files;
+  assert.equal(ui.uploads.length, 1);
+  const files = ui.uploads[0];
   assert.deepEqual(files.map(f => [f.name, f.type]), [['İzmir.jpg', 'image/jpeg'], ['item.bin', 'application/octet-stream']]);
   assert.deepEqual(await Promise.all(files.map(async f => [...new Uint8Array(await f.arrayBuffer())])), [[0,255,1], [0,255,2]]);
   assert.deepEqual(ui.released, [['/one', '/two']]);
@@ -153,7 +150,7 @@ test('Turkish: unreadable share disables upload, dismiss resets counts without u
   ui.control('dismiss').onclick();
   assert.deepEqual(ui.released, [['/one']]);
   assert.deepEqual(ui.reads, []);
-  assert.deepEqual(ui.drops, []);
+  assert.deepEqual(ui.uploads, []);
 });
 
 test('a second share arriving during a cache read stays available for confirmation', async () => {
@@ -169,7 +166,35 @@ test('a second share arriving during a cache read stays available for confirmati
   assert.equal(ui.control('title').textContent, '1 file to upload');
 });
 
-test('second tap during slow cache read must not duplicate the drop', async () => {
+test('files the explorer did not take stay, for another folder', async () => {
+  const ui = await share('en', { files: [photo], skipped: 0 }, undefined, false);
+  ui.control('upload').onclick();
+  await tick();
+  assert.equal(ui.uploads.length, 1);
+  assert.deepEqual(ui.released, []);
+  assert.equal(ui.bar.hidden, false);
+  assert.equal(ui.control('upload').disabled, false);
+});
+
+test('files the phone uploads itself are not read into the page, and what it refuses the explorer gets', async () => {
+  const handed = [];
+  let ui = await share('en', { files: [photo, binary], skipped: 0 }, undefined, true, async (paths) => { handed.push(paths); return true; });
+  ui.control('upload').onclick();
+  await tick();
+  assert.deepEqual(handed, [['/one', '/two']]);
+  assert.deepEqual(ui.reads, []);
+  assert.deepEqual(ui.uploads, []);
+  // The copies are the phone's now.
+  assert.deepEqual(ui.released, []);
+  assert.equal(ui.bar.hidden, true);
+  ui = await share('en', { files: [photo], skipped: 0 }, undefined, true, async () => false);
+  ui.control('upload').onclick();
+  await tick();
+  assert.equal(ui.uploads.length, 1);
+  assert.deepEqual(ui.released, [['/one']]);
+});
+
+test('second tap during slow cache read must not upload twice', async () => {
   const { promise, resolve } = Promise.withResolvers();
   const ui = await share('en', { files: [photo], skipped: 0 }, promise);
   const button = ui.control('upload');
@@ -178,7 +203,7 @@ test('second tap during slow cache read must not duplicate the drop', async () =
   if (!button.disabled && !ui.bar.hidden) button.onclick();
   resolve();
   await tick();
-  assert.equal(ui.drops.length, 1);
+  assert.equal(ui.uploads.length, 1);
 });
 
 test('Android source contract: package, callback and both share actions', () => {

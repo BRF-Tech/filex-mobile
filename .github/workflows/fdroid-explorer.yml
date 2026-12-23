@@ -1,0 +1,41 @@
+# The explorer built from filex's public source is the one npm serves, file by
+# file (scripts/fdroid/build-explorer.mjs). F-Droid builds from source, so this
+# has to hold for every version the app pins. Runs when the pin or the script
+# changes.
+name: fdroid-explorer
+
+on:
+  push:
+    branches: ['**']
+    paths: [package.json, 'scripts/fdroid/**', .github/workflows/fdroid-explorer.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  explorer:
+    name: fdroid-explorer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: The pinned version
+        id: pin
+        run: echo "tag=v$(node -p 'require("./package.json").dependencies["@brftech/filex"]')" >> "$GITHUB_OUTPUT"
+      - name: filex's source at that tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BRF-Tech/filex
+          ref: ${{ steps.pin.outputs.tag }}
+          path: filex-source
+          persist-credentials: false
+      - name: Build it and compare with npm
+        run: node scripts/fdroid/build-explorer.mjs --source filex-source --out "$RUNNER_TEMP/explorer" --compare node_modules/@brftech/filex/dist

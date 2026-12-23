@@ -1,13 +1,15 @@
 /** Connect to the isolated site first. Pairing and the local explorer are the backup path. */
 import { openLive } from './live';
 import { App } from '@capacitor/app';
-import { FilexNative, hasNative } from './native';
+import { FilexNative, hasNative, type OpenedNotification, type UploadState } from './native';
+import { mountSettings } from './settings';
+import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsPins, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
 import { revokeToken } from './revoke';
-import { baseName, installSavePicker, interceptDownloads } from './save';
+import { baseName, installSavePicker } from './save';
 import { initShare } from './share';
 import {
   beginSignIn,
@@ -25,7 +27,19 @@ import { s } from './strings';
 import { adoptExplorerTheme, followSystemTheme, syncBars } from './theme';
 import './style.css';
 
-type FilexExplorerElement = HTMLElement & { config?: Record<string, unknown> };
+/** `<filex-explorer>` and the methods a host calls on it (filex 0.70 and later). */
+export type FilexExplorerElement = HTMLElement & {
+  config?: Record<string, unknown>;
+  /** Closes the explorer's dialog, menu or drawer in front; false when nothing was open. */
+  closeTopLayer?: () => boolean;
+  canGoUp?: () => boolean;
+  goUp?: () => Promise<boolean>;
+  uploadFiles?: (files: File[], path?: string) => Promise<boolean>;
+  /** Goes to a notification's place (src/notification.ts); false when it leads nowhere here. */
+  revealNotification?: (dest: unknown) => Promise<boolean>;
+  /** Reads the folder on screen again. */
+  reload?: () => Promise<unknown>;
+};
 type ExplorerModule = {
   loadLocales?: (opts: { base: string; timeoutMs?: number }) => Promise<unknown>;
 };
@@ -35,6 +49,8 @@ let exchanging = false;
 
 let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
+/** The folder on screen, as the explorer's `navigate` says it; '' on the list of storages. */
+let folder = '';
 /** The account the file view is open on, with its key; null outside the file view. */
 let current: { account: Account; token: string; tools: OfflineTools } | null = null;
 /** The saved account the lock screen opens when no file view is behind it (after a restart). */
@@ -60,6 +76,7 @@ function show(next: View): void {
   if (next !== 'explorer') {
     closeMenu();
     $('#offline-sheet').hidden = true;
+    settings.close();
   }
   if (next === 'connect') renderAccounts();
   syncBars();
@@ -91,8 +108,9 @@ function setAppBar(account: Account | null): void {
   if (!account) return;
   const label = serverLabel(account.serverUrl);
   // The mark goes first: a long address is cut at its end, never the warning.
+  // It says http by itself, and there is little room beside it.
   if (label.insecure) line.append(insecureMark());
-  line.append(label.text);
+  line.append(label.text.replace(/^http:\/\//i, ''));
 }
 
 function openMenu(): void {
@@ -127,6 +145,12 @@ function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary'):
     };
   });
 }
+
+/** Backup, sync and notifications (src/settings.ts), over the file view as the offline files are. */
+const settings = mountSettings({
+  account: () => (current ? keyOf(current.account) : null),
+  folder: () => folder,
+});
 
 /** The offline files over the file view; Back or the close button leaves it. */
 function showSheet(): void {
@@ -172,6 +196,7 @@ function closeWorkspace(): void {
   $('#file-actions').replaceChildren();
   $('#file-actions').hidden = true;
   $('#offline-sheet').hidden = true;
+  settings.close();
   closeMenu();
   setAppBar(null);
   $('#memory-note').hidden = true;
@@ -217,6 +242,7 @@ async function unlockToken(account: Account): Promise<string | null | 'invalidat
 function sayError(where: string, err: unknown): void {
   const el = $(`#${where} [data-error]`);
   el.textContent = !err ? '' : lockWords(err) ?? `${s.failed}: ${String((err as Error)?.message ?? err)}`;
+  if (err) el.scrollIntoView({ block: 'nearest' });
 }
 
 /**
@@ -263,7 +289,9 @@ function refusal(check: ServerCheck, pairing: boolean): string | null {
 
 function refuse(text: string): void {
   show('connect');
-  $('#connect [data-error]').textContent = text;
+  const el = $('#connect [data-error]');
+  el.textContent = text;
+  el.scrollIntoView({ block: 'nearest' });
 }
 
 function fillStrings(): void {
@@ -275,6 +303,9 @@ function fillStrings(): void {
   $('#biometric-choice').hidden = !hasNative();
   $('#live').hidden = $('#live-hint').hidden = $('#or').hidden = !hasNative();
   $('#menu-offline').hidden = !supportsPins();
+  $('#menu-upload').hidden = !supportsFolders();
+  $('#menu-settings').hidden = !supportsPins();
+  $('#settings-close').setAttribute('aria-label', s.close);
   $('#menu-button').setAttribute('aria-label', s.menu);
   $('#offline-close').setAttribute('aria-label', s.close);
   placeIcons();
@@ -284,8 +315,10 @@ function fillStrings(): void {
 // Only the bundled module may execute in the Capacitor bridge context.
 // Remote UI needs a separate native surface with its own short-lived session.
 function loadExplorer(): Promise<ExplorerModule> {
-  const url = new URL('./explorer/filex.js', document.baseURI).toString();
-  return explorerLoaded ??= import(/* @vite-ignore */ url);
+  const at = (file: string): string => new URL(`./explorer/${file}`, document.baseURI).toString();
+  // pdf-worker.js (scripts/copy-explorer.mjs) names the app's own copy of the
+  // pdf.js worker before any PDF can open; without it that is a public CDN's.
+  return explorerLoaded ??= import(/* @vite-ignore */ at('pdf-worker.js')).then(() => import(/* @vite-ignore */ at('filex.js')));
 }
 
 /**
@@ -366,27 +399,93 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     multiStorageRoot: storages.length > 1,
     initialPath: storages.length === 1 ? `${storages[0].name}://` : undefined,
     pathPersist: 'none',
+    pdfWorkerUrl: new URL('./explorer/pdf.worker.min.mjs', document.baseURI).toString(),
     trashVisible: true,
     theme: 'auto',
     // Through config, not the locale attribute: the config wins over it.
     locale: explorerLocale(accountLocale, navigator.language),
-    // From filex 0.70 the explorer's Share asks the host first: here it sends
-    // the file with Android's share sheet, and the explorer keeps the link as
-    // its own choice. Older explorers ignore this key; an end-to-end encrypted
-    // file stays with the explorer, which alone can decrypt it.
-    shareFile: (file: { path?: unknown; name?: unknown; encrypted?: unknown }) => {
-      if (!supportsPins() || file.encrypted || typeof file.path !== 'string' || !file.path) return false;
-      const name = typeof file.name === 'string' && file.name ? file.name : baseName(file.path);
-      void tools.send(file.path, name).catch(() => transfer(s.fileFailed, true));
+    // The explorer asks the host first for both, and never for a file in an
+    // encrypted folder, which it alone can decrypt. Share sends the file with
+    // Android's share sheet (the link stays the explorer's own choice).
+    // Download needs the key in a header, which a new window does not carry.
+    shareFile: (file: { path: string; name?: string }) => {
+      if (!supportsPins()) return false;
+      void tools.send(file.path, file.name || baseName(file.path)).catch(() => transfer(s.fileFailed, true));
+      return true;
+    },
+    downloadFile: (file: { path: string; name?: string }) => {
+      if (!supportsPins()) return false;
+      void saveFromServer(file.path, file.name || baseName(file.path));
       return true;
     },
   };
   const tools = mountOfflineTools(offlineUi(), account, token, el);
+  // The first folder is not announced, only each change.
+  folder = storages.length === 1 ? `${storages[0].name}://` : '';
+  el.addEventListener('navigate', (ev) => {
+    const detail = (ev as CustomEvent<unknown>).detail;
+    const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
+    if (typeof said?.path === 'string') folder = said.path;
+  });
+  // Android's WebView draws no PDF: the explorer then offers the file in a new
+  // tab, which carries no key. The phone's own PDF app gets it instead.
+  el.addEventListener('click', (ev) => {
+    const link = (ev.target as Element).closest?.<HTMLAnchorElement>('.fe-preview__fallback a[target="_blank"]');
+    if (!link || !supportsPins() || !link.href.startsWith(serverUrl(account.serverUrl, '/api/files/').toString())) return;
+    const path = new URL(link.href).searchParams.get('path');
+    if (!path) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    void tools.view(path, baseName(path)).catch(() => transfer(s.fileFailed, true));
+  }, true);
   slot.append(el);
   current = { account, token, tools };
   adoptExplorerTheme(el);
   setAppBar(account);
   show('explorer');
+  if (supportsPins()) void settings.name();
+  void followNotification();
+}
+
+/** A tapped notification that has not been followed yet: its account may have to be opened first. */
+let tapped: OpenedNotification | null = null;
+
+/**
+ * Goes to the tapped notification's file, in its own account. A locked
+ * account asks for its lock first; another account's file view is left only
+ * when the person says so.
+ */
+async function followNotification(): Promise<void> {
+  const to = tapped;
+  // Loading and signing in come back here when the file view opens.
+  if (!to || exchanging || view === 'loading' || view === 'waiting') return;
+  if (current && keyOf(current.account) === to.accountId) {
+    if (view !== 'explorer') return;
+    tapped = null;
+    const { account, token } = current;
+    const fx = explorerElement();
+    const dest = to.path ? destinationOf(to.path)
+      : to.id ? await findNotification(account.serverUrl, token, to.id).catch(() => null) : null;
+    if (!fx || !dest || dest.kind === 'none' || current?.account !== account) return;
+    closeMenu();
+    $('#offline-sheet').hidden = true;
+    settings.close();
+    await fx.revealNotification?.(dest);
+    return;
+  }
+  const account = listAccounts().find((one) => keyOf(one) === to.accountId);
+  if (!account) {
+    tapped = null;
+    return;
+  }
+  if (current) {
+    if (!(await ask(s.confirmSwitch, s.continueAnyway))) {
+      tapped = null;
+      return;
+    }
+    closeWorkspace();
+  }
+  await openSaved(account);
 }
 
 /** The file view when the server cannot be reached: say so, offer the offline files and another try. */
@@ -596,9 +695,9 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
 
 function wire(): void {
   $('#menu-button').addEventListener('click', () => ($('#app-menu').hidden ? openMenu() : closeMenu()));
-  // Back presses Escape on the menu or the sheet (back() below); it closes
-  // them and goes no further, so the file view keeps its selection.
-  for (const [id, close] of [['app-menu', closeMenu], ['offline-sheet', () => { $('#offline-sheet').hidden = true; }]] as const) {
+  // Escape closes the menu or the sheet and goes no further, so the file
+  // view keeps its selection.
+  for (const [id, close] of [['app-menu', closeMenu], ['settings-sheet', settings.close], ['offline-sheet', () => { $('#offline-sheet').hidden = true; }]] as const) {
     $(`#${id}`).addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       ev.stopPropagation();
@@ -611,6 +710,12 @@ function wire(): void {
     if (!$('#app-menu').hidden && !$('#app-menu').contains(target) && !$('#menu-button').contains(target)) closeMenu();
   });
   $('#offline-close').addEventListener('click', () => { $('#offline-sheet').hidden = true; });
+  $('#menu-upload').addEventListener('click', () => void pickUploads());
+  $('#menu-settings').addEventListener('click', () => {
+    closeMenu();
+    void settings.open();
+  });
+  $('#settings-close').addEventListener('click', settings.close);
   $('#menu-offline').addEventListener('click', () => void current?.tools.showPins());
   $('#ask-no').addEventListener('click', () => answer?.(false));
   $('#ask-yes').addEventListener('click', () => answer?.(true));
@@ -685,6 +790,12 @@ function wire(): void {
     const link = parseAuthLink(url);
     if (link) void finish(link.state, link.code);
   });
+  if (hasNative()) {
+    void FilexNative.addListener('notificationOpened', (opened) => {
+      tapped = opened;
+      void followNotification();
+    });
+  }
   void App.addListener('backButton', () => void back());
   void App.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) {
@@ -728,14 +839,39 @@ async function unlock(): Promise<void> {
   if (token === 'invalidated') return signedOut('invalidated');
   if (!token) return signedOut('refused');
   lockedFor = null;
-  if (current) return show('explorer');
+  if (current) {
+    show('explorer');
+    return followNotification();
+  }
   return openSaved(account);
 }
 
+/** The mounted explorer; null outside the file view and while the server is unreachable. */
+function explorerElement(): FilexExplorerElement | null {
+  return document.querySelector<FilexExplorerElement>('#fx filex-explorer');
+}
+
+/** Closes the shell's own menu or sheet over the file view; false when none is open. */
+function closeShellLayer(): boolean {
+  if (!$('#app-menu').hidden) {
+    closeMenu();
+    return true;
+  }
+  if (!$('#offline-sheet').hidden) {
+    $('#offline-sheet').hidden = true;
+    return true;
+  }
+  if (!$('#settings-sheet').hidden) {
+    settings.close();
+    return true;
+  }
+  return false;
+}
+
 /**
- * Android's Back: closes what is open in the file view, then goes up a folder,
- * then leaves the app (to the background, as Android does for its own apps).
- * The explorer has these as keys (Esc, Alt+↑), so Back presses them.
+ * Android's Back: closes what is open over the file view (the shell's own
+ * layers, then the explorer's), then goes up a folder, then leaves the app
+ * (to the background, as Android does for its own apps).
  */
 async function back(): Promise<void> {
   if (answer) return answer(false);
@@ -744,44 +880,25 @@ async function back(): Promise<void> {
     case 'signedout': return show('connect');
     case 'loading': return;
     case 'explorer': {
-      const fx = $('#fx');
-      // The explorer puts its dialogs, menus and tour on the page's body: the
-      // last one open is the one on top.
-      const open = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"], [role="dialog"], [role="menu"]')]
-        .filter((el) => !$('#shell').contains(el) && el.getClientRects().length > 0)
-        .pop();
+      if (closeShellLayer()) return;
+      const fx = explorerElement();
       // The keyboard takes the first Back itself, so a field still focused
       // here has no keyboard left: in a dialog the same press closes the
       // dialog, elsewhere it only leaves the field.
       const focused = document.activeElement;
-      if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
-        focused.blur();
-        if (!open?.contains(focused)) return;
-      }
-      if (open) {
-        press(open, { key: 'Escape', code: 'Escape' });
+      const field = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement;
+      if (field) focused.blur();
+      if (fx?.closeTopLayer?.() || field) return;
+      if (fx?.canGoUp?.()) {
+        await fx.goUp?.();
         return;
       }
-      const before = explorerPlace();
-      press(fx.querySelector('filex-explorer') ?? fx, { key: 'ArrowUp', code: 'ArrowUp', altKey: true });
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      if (explorerPlace() !== before) return;
       return App.minimizeApp();
     }
     default: return App.minimizeApp();
   }
 }
 
-/** Where the explorer stands: its breadcrumb's text. */
-function explorerPlace(): string {
-  return $('#fx').querySelector('.fe-breadcrumb')?.textContent ?? '';
-}
-
-function press(target: Element, init: KeyboardEventInit): void {
-  target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, ...init }));
-}
-
-/** A file from the explorer's Download, through the system's save dialog. */
 let transferTimer: ReturnType<typeof setTimeout> | undefined;
 function transfer(text: string, linger = false): void {
   const el = $('#transfer');
@@ -791,10 +908,10 @@ function transfer(text: string, linger = false): void {
   if (linger) transferTimer = setTimeout(() => { el.hidden = true; }, 5000);
 }
 
-async function saveFromServer(path: string): Promise<void> {
+/** A file from the explorer's Download, through the system's save dialog. */
+async function saveFromServer(path: string, name: string): Promise<void> {
   const here = current;
   if (!here) return;
-  const name = baseName(path);
   transfer(s.downloading(name));
   try {
     const { saved } = await FilexNative.saveFromServer({
@@ -806,14 +923,47 @@ async function saveFromServer(path: string): Promise<void> {
   }
 }
 
+/** "Share to filex" and "Upload in the background": the phone sends the files itself, also with the app closed. */
+async function uploadInBackground(files: string[]): Promise<boolean> {
+  const here = current;
+  if (!here || !explorerElement() || !supportsFolders()) return false;
+  try {
+    const { started } = await FilexNative.uploadInBackground({ accountId: keyOf(here.account), path: folder, files });
+    return started > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function pickUploads(): Promise<void> {
+  closeMenu();
+  const here = current;
+  if (!here) return;
+  try {
+    await FilexNative.pickUploads({ accountId: keyOf(here.account), path: folder });
+  } catch (err) {
+    const code = errorCode(err);
+    transfer(code === 'encrypted' ? s.uploadEncrypted : code === 'place' ? s.uploadNoFolder
+      : code === 'forbidden' ? s.uploadForbidden : code === 'unreachable' ? s.folderUnreachable : s.fileFailed, true);
+  }
+}
+
+/** What the phone's own uploads are at, in the status line; the folder on screen is read again when they end. */
+function uploadNews(state: UploadState): void {
+  if (state.active) return transfer(s.uploading(Math.min(state.done + state.failed + 1, state.total), state.total));
+  if (!state.total) return transfer('');
+  transfer(state.failed ? s.uploadsFailed(state.failed) : s.uploaded(state.done), true);
+  void explorerElement()?.reload?.();
+}
+
 async function boot(): Promise<void> {
   fillStrings();
   followSystemTheme();
   show('loading');
   installSavePicker();
-  if (supportsPins()) interceptDownloads(() => current?.account.serverUrl ?? null, (path) => void saveFromServer(path));
   wire();
-  void initShare(() => $('#fx'), transfer);
+  if (supportsFolders()) void FilexNative.addListener('uploadState', uploadNews);
+  void initShare(explorerElement, transfer, uploadInBackground);
   // An OS restart during sign-in must not restore the previously selected
   // account instead of completing the new account's pending request.
   if (pending) {

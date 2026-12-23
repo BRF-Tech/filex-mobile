@@ -27,40 +27,30 @@ the Turkish lines are the Turkish listing's text.
 
 ## Google Play
 
-**Name:** filex
+The listing is in [listing/android](listing/android). It describes the released
+app only.
 
-**Short description**
+**Add when released** (sections of the full description, after "KEEP FILES WITH
+YOU"). "BACK UP YOUR PHOTOS" belongs to the full build only: leave it out when
+Play carries [the other one](forms.md#two-builds).
 
-- EN: Connect to your filex server to browse, preview and upload files.
-- TR: Kendi filex sunucunuza bağlanın, dosyaları görüntüleyin ve yükleyin.
+> BACK UP YOUR PHOTOS
+> • Copy new photos and videos to a folder on your own server, in the
+> background.
+> • Choose Wi-Fi only, charging only, and whether videos are included.
+>
+> NOTIFICATIONS
+> • Hear about what happens to your files, through UnifiedPush and without
+> Google Play Services.
 
-**Full description (EN)**
-
-Browse folders on your filex server, preview supported files and upload to a
-folder you choose. To send a file from another app, select filex in the share
-menu.
-
-Sign in directly in the isolated site view. Pair separately in the backup
-explorer for device sharing.
-
-You need the address of a reachable filex server and an account on it. Enter
-the address and sign in on your server's login page. Your account permissions
-determine which folders you can see and what you can do. The app does not
-provide storage hosting.
-
-**Full description (TR)**
-
-Telefonunuzdan filex sunucunuzdaki klasörleri açın, desteklenen dosyaları
-önizleyin ve seçtiğiniz klasöre dosya yükleyin. Başka bir uygulamadan dosya
-göndermek için paylaşım menüsünde filex'i seçin.
-
-Canlı görünümde doğrudan sitede oturum açın. Cihaz paylaşımı için yedek
-gezginde ayrı hesap eşleştirin.
-
-Başlamak için erişebildiğiniz bir filex sunucusunun adresi ve bu sunucuda bir
-hesap gerekir. Adresi girin ve sunucunuzun giriş sayfasında oturum açın.
-Görebildiğiniz klasörler ve yapabildiğiniz işlemler hesap izinlerinize
-bağlıdır. Uygulama depolama hizmeti sağlamaz.
+> FOTOĞRAFLARINIZI YEDEKLEYİN
+> • Yeni fotoğraf ve videoları arka planda kendi sunucunuzdaki bir klasöre
+> kopyalayın.
+> • Yalnız Wi-Fi'da, yalnız şarjda ve videolar dahil seçenekleri sizde.
+>
+> BİLDİRİMLER
+> • Dosyalarınızla ilgili olaylardan UnifiedPush ile, Google Play Hizmetleri
+> olmadan haberdar olun.
 
 **Release notes (internal and closed testing)**
 
@@ -70,6 +60,9 @@ bağlıdır. Uygulama depolama hizmeti sağlamaz.
   deneyebilirsiniz. Lütfen yalnızca örnek dosyalar kullanın.
 
 ## TestFlight: external group
+
+The App Store listing is in [listing/ios](listing/ios); all of it waits for the
+iOS release.
 
 **Beta App Description**
 
@@ -106,20 +99,4 @@ bağlıdır. Uygulama depolama hizmeti sağlamaz.
 
 ## Both stores: private review note
 
-Only for App access / Beta App Review Information. Adapt it after the package
-and the access are verified. Name a separately monitored [support address]
-for Play's and TestFlight's feedback fields.
-
-> Enter [review server URL] on the connection screen. Choose Open server
-> interface and sign in directly on the site with the demo credentials
-> provided in the private access fields. Close the site, pair separately in
-> Backup explorer via the system browser, open [sample folder] and preview
-> [sample image]. From another app, share a small sample document to filex,
-> select [writable folder] and confirm the upload. Reopen the folder to verify
-> the result.
->
-> The primary view displays the selected server's current website in an
-> isolated web view without native bridge access or app credentials. The
-> backup file browser and native integrations are packaged with the build.
-> The native integration receives files from the system share menu.
-> [Describe any build-specific limitations and how to reproduce them.]
+In [forms.md → Review access](forms.md#review-access).

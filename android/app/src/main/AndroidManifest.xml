@@ -7,6 +7,20 @@
     <!-- Folder sync: its progress and what needs the person (sync/SyncNotifier). Asked when a folder is first kept. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!--
+      The camera backup reads the photos and videos in DCIM (backup/CameraRoll),
+      and asks only when a person turns it on. ACCESS_MEDIA_LOCATION: without it
+      Android blanks the place in a photo's EXIF, and the copy on the server
+      would not be the photo. VISUAL_USER_SELECTED: Android 14's "select
+      photos" answer is told from "all".
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <!-- Uploads a person starts go on with the app closed (transfer/UploadJob): Android 14's user-initiated job. -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!--
       No foreground service (docs/PLAN.md, "Foreground services"): folder sync
       is plain WorkManager work. WorkManager's own manifest brings the
       permission and its service for work that asks to run in the foreground;
@@ -80,6 +94,23 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+
+        <!-- UnifiedPush (push/PushCenter): started by the connector library's own receiver, never by another app. -->
+        <service
+            android:name=".push.PushReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".transfer.UploadJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver
+            android:name=".transfer.UploadCancel"
+            android:exported="false" />
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

@@ -86,6 +86,8 @@ export interface OfflineUi {
 export interface OfflineTools {
   /** Opens the sheet with this account's offline files. */
   showPins: () => Promise<void>;
+  /** Fetches a file and opens it in another app. */
+  view: (path: string, name: string) => Promise<void>;
   /** Fetches a file and hands it to Android's share sheet. */
   send: (path: string, name: string) => Promise<void>;
 }
@@ -281,6 +283,10 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
       ui.showSheet();
       await refresh().catch(() => { ui.list.replaceChildren(emptyPins(s.fileFailed)); });
     },
+    view: async (path, name) => {
+      const fileId = await fetchFile(path, name, false);
+      if (live()) await open(fileId);
+    },
     send: async (path, name) => {
       const fileId = await fetchFile(path, name, false);
       if (live()) await shareCopy(fileId);
@@ -307,13 +313,12 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
     ui.actions.hidden = !file;
     if (!file) return;
     const { path, basename: name } = file;
-    // Download is the explorer's own (src/save.ts gives it the save dialog).
+    // Download and Share are the explorer's own; it asks the host for both (main.ts).
     ui.actions.append(
       wireButton(barButton('open', s.openIn), async () => {
         const fileId = await fetchFile(path, name, false);
         if (live()) await open(fileId);
       }, ui),
-      wireButton(barButton('share', s.share), () => tools.send(path, name), ui),
       wireButton(barButton('pin', s.pin), async () => {
         await fetchFile(path, name, true);
         if (live()) ui.notify(s.pinned(name), true);

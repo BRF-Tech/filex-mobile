@@ -33,4 +33,29 @@
     </plurals>
     <string name="sync_public_progress">Bir klasör eşitleniyor</string>
     <string name="sync_public_problem">Telefonda tutulan bir klasör seni bekliyor</string>
+    <string name="transfer_channel_progress">Yüklemeler ve kamera yedeği</string>
+    <string name="transfer_channel_problems">Yükleme ve yedek sorunları</string>
+    <string name="backup_progress_title">Kamera rulon yedekleniyor</string>
+    <string name="backup_problem_title">Kamera yedeği seni bekliyor</string>
+    <string name="backup_key_text">Sunucu yedeğin anahtarını artık kabul etmiyor. filex\'i açıp yedeği yeniden başlat.</string>
+    <string name="backup_failed_text">Bazı fotoğraflar yedeklenemedi. Kaç tane olduğunu görmek ve yeniden denemek için filex\'i aç.</string>
+    <string name="backup_public_progress">Fotoğraflar yedekleniyor</string>
+    <string name="backup_public_problem">Kamera yedeği seni bekliyor</string>
+    <string name="upload_progress_title">%1$s klasörüne yükleniyor</string>
+    <string name="upload_starting">Dosyalar yükleniyor</string>
+    <string name="upload_cancel">Vazgeç</string>
+    <string name="upload_done_title">Yükleme bitti</string>
+    <plurals name="upload_done_text">
+        <item quantity="one">%1$d dosya sunucuda.</item>
+        <item quantity="other">%1$d dosya sunucuda.</item>
+    </plurals>
+    <string name="upload_failed_title">Yükleme seni bekliyor</string>
+    <plurals name="upload_failed_text">
+        <item quantity="one">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
+        <item quantity="other">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
+    </plurals>
+    <string name="upload_public_problem">Bir yükleme seni bekliyor</string>
+    <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
+    <string name="push_channel">Sunucundan bildirimler</string>
+    <string name="push_hidden">Yeni bir bildirimin var</string>
 </resources>

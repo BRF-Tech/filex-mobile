@@ -32,6 +32,9 @@
 
       <section id="connect" class="page" hidden>
         <h1 data-s="title"></h1>
+        <!-- Above the form: under it they were below the edge of a phone's screen. -->
+        <p class="notice info" id="connect-note" role="status" hidden></p>
+        <p class="error" data-error role="alert"></p>
         <div id="saved" class="card" hidden>
           <h2 data-s="savedAccounts"></h2>
           <div id="accounts"></div>
@@ -52,8 +55,6 @@
             <p class="hint" data-s="hint"></p>
           </div>
         </form>
-        <p class="notice info" id="connect-note" role="status" hidden></p>
-        <p class="error" data-error role="alert"></p>
       </section>
 
       <section id="loading" class="page center" hidden role="status">
@@ -112,7 +113,9 @@
         <button type="button" id="menu-button" class="icon" aria-haspopup="menu" aria-expanded="false" aria-controls="app-menu" data-icon="more"></button>
       </header>
       <div id="app-menu" role="menu" hidden>
+        <button type="button" role="menuitem" id="menu-upload" data-icon="upload"><span data-s="uploadBackground"></span></button>
         <button type="button" role="menuitem" id="menu-offline" data-icon="pin"><span data-s="offline"></span></button>
+        <button type="button" role="menuitem" id="menu-settings" data-icon="settings"><span data-s="settings"></span></button>
         <button type="button" role="menuitem" id="switch-account" data-icon="users"><span data-s="switchAccount"></span></button>
         <hr />
         <button type="button" role="menuitem" id="workspace-signout" data-icon="signOut"><span data-s="signOut"></span></button>
@@ -128,6 +131,34 @@
         <button type="button" id="offline-close" class="icon" data-icon="close"></button>
       </header>
       <div id="offline-list"></div>
+    </section>
+
+    <section id="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <header>
+        <h2 id="settings-title" data-s="settings"></h2>
+        <button type="button" id="settings-close" class="icon" data-icon="close"></button>
+      </header>
+      <div id="settings-body">
+        <p class="error" id="settings-error" role="alert"></p>
+        <div class="set-group" id="set-backup" hidden>
+          <h2 data-s="setBackup"></h2>
+          <label class="set-row"><span class="set-text"><span data-s="setBackupOn"></span><small data-s="setBackupHint"></small></span><input id="set-backup-on" type="checkbox" role="switch" /></label>
+          <div class="set-row"><span class="set-text"><span data-s="setFolder"></span><small id="set-folder"></small></span><button type="button" id="set-folder-here" class="secondary" data-s="setFolderHere"></button></div>
+          <label class="set-row"><span class="set-text"><span data-s="setBackupWifi"></span></span><input id="set-backup-wifi" type="checkbox" role="switch" /></label>
+          <label class="set-row"><span class="set-text"><span data-s="setCharging"></span></span><input id="set-backup-charging" type="checkbox" role="switch" /></label>
+          <label class="set-row"><span class="set-text"><span data-s="setVideos"></span></span><input id="set-backup-videos" type="checkbox" role="switch" /></label>
+          <div class="set-row" id="set-backup-line"><span class="set-text"><small id="set-backup-state" role="status"></small></span><button type="button" id="set-backup-now" class="secondary" data-s="setBackupNow"></button></div>
+        </div>
+        <div class="set-group" id="set-push" hidden>
+          <h2 data-s="setPush"></h2>
+          <label class="set-row"><span class="set-text"><span data-s="setPushOn"></span><small data-s="setPushHint"></small></span><input id="set-push-on" type="checkbox" role="switch" /></label>
+          <p class="notice info" id="set-push-why" role="status" hidden data-icon="info"><span></span></p>
+        </div>
+        <div class="set-group" id="set-sync" hidden>
+          <h2 data-s="setSync"></h2>
+          <label class="set-row"><span class="set-text"><span data-s="setWifi"></span><small data-s="setWifiHint"></small></span><input id="set-wifi" type="checkbox" role="switch" /></label>
+        </div>
+      </div>
     </section>
 
     <p id="transfer" role="status" hidden></p>

@@ -1,0 +1,1 @@
+bulut,dosya,depolama,nas,yedek,eşitleme,fotoğraf,yükleme,webdav,s3,sftp,çevrimdışı,sürücü

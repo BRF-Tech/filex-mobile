@@ -22,12 +22,15 @@ def signingValue = { suffix ->
 
 // The app's version is package.json's (README.md -> Versions). versionCode
 // orders every release and pre-release of it:
-//   ((major * 100 + minor) * 100 + patch) * 1000 + stage
+//   (((major * 100 + minor) * 100 + patch) * 1000 + stage) * 2
 // stage: alpha.N = 100 + N, beta.N = 200 + N, rc.N = 300 + N, the release 999.
-// 0.2.0-beta.1 -> 200201, 0.2.0 -> 200999, 1.4.2 -> 10402999.
+// 0.2.0-beta.3 -> 400406, 0.2.0 -> 401998, 1.4.2 -> 20805998.
+// The odd code after it is the same version's build without the camera backup
+// (below): above the full build Google Play refused, below the next version's.
+// (0.2.0-beta.1 and -beta.2 were 200201 and 200202, before the doubling.)
 // VersionTest (src/test) checks the build against the same rule.
 def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version as String
-def appVersionCode = { String v ->
+def appVersionCode = { String v, boolean withBackup ->
     def m = v =~ /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(alpha|beta|rc)\.([1-9]\d?))?$/
     if (!m.matches()) {
         throw new GradleException("package.json version \"$v\": use MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-alpha.N, -beta.N or -rc.N (N 1-99)")
@@ -35,12 +38,22 @@ def appVersionCode = { String v ->
     int major = Integer.parseInt(m.group(1))
     int minor = Integer.parseInt(m.group(2))
     int patch = Integer.parseInt(m.group(3))
-    if (major > 209 || minor > 99 || patch > 99) {
-        throw new GradleException("package.json version \"$v\": major 0-209, minor and patch 0-99")
+    if (major > 104 || minor > 99 || patch > 99) {
+        throw new GradleException("package.json version \"$v\": major 0-104, minor and patch 0-99")
     }
     int stage = m.group(4) == null ? 999 : ['alpha': 100, 'beta': 200, 'rc': 300][m.group(4)] + Integer.parseInt(m.group(5))
-    ((major * 100 + minor) * 100 + patch) * 1000 + stage
+    (((major * 100 + minor) * 100 + patch) * 1000 + stage) * 2 + (withBackup ? 0 : 1)
 }
+
+// -PcameraBackup=false: the same app without the camera backup, for Google Play
+// should it refuse the photo permissions (docs/PLAN.md, section 5). Its
+// manifest names none of them (src/withoutCameraBackup), getBackup says
+// supported: false. Every other build, GitHub's always, has the backup.
+def cameraBackupFlag = providers.gradleProperty('cameraBackup').getOrElse('true')
+if (!(cameraBackupFlag in ['true', 'false'])) {
+    throw new GradleException('cameraBackup must be true or false')
+}
+def cameraBackup = cameraBackupFlag == 'true'
 
 android {
     namespace = "sh.brf.filex"
@@ -49,13 +62,20 @@ android {
         applicationId "sh.brf.filex"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode appVersionCode(appVersion)
+        versionCode appVersionCode(appVersion, cameraBackup)
+        buildConfigField "boolean", "CAMERA_BACKUP", "$cameraBackup"
         versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    if (!cameraBackup) {
+        sourceSets {
+            debug.manifest.srcFile 'src/withoutCameraBackup/AndroidManifest.xml'
+            release.manifest.srcFile 'src/withoutCameraBackup/AndroidManifest.xml'
         }
     }
     // BuildConfig carries the version to VersionTest.
@@ -98,6 +118,10 @@ dependencies {
     implementation project(':core:sync')
     implementation project(':core:data')
     implementation libs.work.runtime.ktx
+    // Push without Google: the connector to the person's UnifiedPush app. It
+    // talks to nothing itself (broadcasts to that app only) and decrypts with
+    // Tink, on the phone.
+    implementation libs.unifiedpush.connector
     implementation libs.okhttp
     implementation libs.kotlinx.coroutines.core
     implementation libs.kotlinx.serialization.json
@@ -106,6 +130,9 @@ dependencies {
     testImplementation libs.kotlinx.coroutines.test
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    androidTestImplementation libs.mockwebserver
+    // The connector's own Web Push encryption, to play the server's part.
+    androidTestImplementation libs.tink
     // The device tests (src/androidTest, scripts/device-test.mjs): the runner,
     // ActivityScenario, and UiAutomator for the system's file picker.
     androidTestImplementation "androidx.test:runner:${rootProject.ext.androidxTestVersion}"

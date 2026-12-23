@@ -8,6 +8,11 @@ the phone and get what a browser tab cannot do: a lock with fingerprint or
 face, files kept offline, "Share to filex" from any app, and "Open in…" for
 your files.
 
+> **In 0.2.0-beta.1 and 0.2.0-beta.2 a page that draws a PDF** (signing, for
+> one) **contacts a public CDN** (`cdn.jsdelivr.net`, for a piece of pdf.js; the
+> file is not sent). The next release carries that piece itself:
+> [PRIVACY.md](PRIVACY.md).
+>
 > **Beta.** This is `0.2.0-beta.2`. It works for daily use against a filex
 > server, and it changes between betas. Every beta and every later release is
 > signed with the same key, so updates install over each other without losing
@@ -48,7 +53,18 @@ dark theme.</sub>
   (an account behind the lock only while it is open in the app). Many
   deletions made on the phone at once wait for you before they reach the
   server. Notifications show a long sync and say when a folder needs you.
-- **Share to filex** from any app, then pick the folder and upload.
+- **Camera backup**: new photos (and videos, if you want) go to a folder on
+  your server by themselves, on Wi-Fi by default, also while the account is
+  locked. Nothing is deleted there and no file is replaced. A photo already in
+  the folder is recognised by its SHA-256; on an older server whose file list
+  carries none, a file with the same name and size counts as the same photo and
+  is not sent again.
+- **Share to filex** from any app, then pick the folder and upload. The upload,
+  or one started with *Upload in the background*, goes on with the app closed.
+- **Notifications** from your server with the app closed, without Google:
+  through a [UnifiedPush](https://unifiedpush.org/) app you choose, encrypted
+  for your phone. Needs a filex server that offers it.
+- **Only on Wi-Fi**: one switch for folder sync, uploads and the backup.
 - **Open in…**, **Share…** and **Download** (the system's save dialog) for a
   selected file.
 - **Sign out** removes the account from the phone and revokes its key on the
@@ -112,7 +128,8 @@ no Firebase, no Google Play Services, no advertising ID. Details:
    fingerprint, face or the screen lock). The second signs you in through the
    system browser and comes back on its own; if it does not, type the code the
    browser shows.
-2. The menu (⋮) in the top bar has **Offline files**, **Switch or add
+2. The menu (⋮) in the top bar has **Upload in the background**,
+   **Offline files**, **Backup, sync and notifications**, **Switch or add
    account** and **Sign out**.
 3. Select one file: the bar under the list has **Open in…**, **Share…** and
    **Save offline**. Select one folder: **Keep on phone**. Kept folders are
@@ -151,6 +168,8 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/account.ts` | The account; its token goes only to the native keystore |
 | `src/share.ts` | Files shared from other apps, handed to the explorer's own upload |
 | `src/save.ts` | The explorer's Download: the system's save dialog behind `showSaveFilePicker`, and the server's download links |
+| `src/settings.ts` | The settings sheet: camera backup, notifications, only on Wi-Fi |
+| `src/notification.ts` | Where a tapped notification leads |
 | `src/revoke.ts` | Sign out: revokes the phone's key on the server when the server can |
 | `src/offline.ts` | Open in another app, share, offline copies, kept folders |
 | `src/theme.ts` | Light and dark, from the phone's setting, for the shell and the system bars |
@@ -160,14 +179,17 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
 | `scripts/device-test.mjs` | The device tests on an emulator with a throwaway server: the upgrade from the previous release, kept folders, the Files app, the lock, notifications (below) |
-| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with both checks passed |
+| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with its three checks passed |
 | `scripts/ci/` | The CI runner's part: the SDK, the APKs the device tests install, the throwaway server |
-| `.github/workflows/android.yml` | The two checks, `android-checks` and `android-device-tests`, on every push and pull request |
+| `.github/workflows/android.yml` | `android-checks`, `android-device-tests`, `android-oldest-server` and `android-screens`, on every push and pull request |
 | `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
 | `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
 | `android/app/src/main/java/sh/brf/filex/sync/` | Kept folders: each folder's own server key, the background sync (WorkManager), the Files app provider, the deletion hold, notifications |
+| `android/app/src/main/java/sh/brf/filex/transfer/` | Uploads a person starts, going on with the app closed: a user-initiated data transfer job on Android 14 and later with an ordinary job behind it, WorkManager below |
+| `android/app/src/main/java/sh/brf/filex/backup/` | The camera backup: MediaStore, its folder's own key, WorkManager |
+| `android/app/src/main/java/sh/brf/filex/push/` | Notifications through UnifiedPush |
 | `android/core/` | Kotlin modules from [filex-android](https://github.com/mgarmash/filex-android): `model`, `api` (the server's REST client), `sync` (the two-way sync engine), `data` (accounts, pins and sync state in Room). MIT, their own [LICENSE](android/core/LICENSE) and [NOTICE](android/core/NOTICE) |
 | `ios/App/App/` | The iOS project: Keychain token store and the native plugin (not compiled yet) |
 
@@ -209,12 +231,21 @@ commit that passed the release gate (below).
 
 `package.json`'s `version` is the app's version, and the only place it is
 written. Android's `versionName` is that string; `versionCode` is computed from
-it: `((major × 100 + minor) × 100 + patch) × 1000 + stage`, where `stage` is
+it: `(((major × 100 + minor) × 100 + patch) × 1000 + stage) × 2`, where `stage` is
 `100 + N` for `-alpha.N`, `200 + N` for `-beta.N`, `300 + N` for `-rc.N` and
-`999` for the release (`0.2.0-beta.1` → `200201`, `0.2.0` → `200999`). Other
+`999` for the release (`0.2.0-beta.3` → `400406`, `0.2.0` → `401998`). Other
 forms fail the build. To release, change the version with
 `npm version <version> --no-git-tag-version`, commit, and tag `v<version>`
 ([PLAN.md → Versions](docs/PLAN.md#9-versions-and-the-filex-release-process)).
+
+Google Play may refuse the photo permissions the camera backup needs. The same
+source then builds without it: `-PcameraBackup=false` leaves those permissions
+out of the manifest and the backup out of the settings, and nothing else.
+`scripts/build-android.sh` builds both and checks both manifests; the second
+one's files are named `without-camera-backup`. Its `versionCode` is one above
+the full build's of the same version, so it can follow that one when Play
+refuses it, and is below the next version's. The APKs on GitHub always have
+the backup.
 
 ### Smoke run
 
@@ -254,14 +285,33 @@ accepts only commits that passed both:
 |---|---|
 | The previous release (built from its tag) with two accounts, one behind the app's lock, updated in place: both accounts still saved, the locked one still asks for the PIN, the other opens without it | `UPGRADE` step |
 | This release's own sign-in opens the browser on the first tap and adds a third account | `SIGNIN` step |
+| The app's process killed while the person is in the browser: the code that comes back starts the app and still ends the sign-in | `SIGNIN_KILLED` step |
+| The tests' own footing: Android's lock screen comes up in the middle of a step, and the step enters the PIN and goes on | `LOCK_SCREEN` step |
 | "Keep on phone" asks for notifications, and the folder is listed in Offline files with its last sync | `KEEP` step |
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
+| 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |
+| The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
+| A PDF opened from the list goes to another app on the phone (the explorer cannot draw one in Android's WebView), the pdf.js in the app draws a page, and the page and its workers ask nothing of any address but the server's | `PDF` step |
+| A 3D model packed with Draco and a Lottie animation, opened from the list, ask nothing of any address but the server's | `PREVIEWS` step |
+| Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
+| The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
 | 25 deletions, or half a folder from 5 files, wait for the person; "bring back" restores, "delete there too" deletes; fewer go through | `DeleteGuardTest` |
 | Each folder's own server key; removing the folder, or signing out, revokes it on the server | `FolderKeyTest` |
+| Photos in the camera roll, and each new one, reach the server unchanged, also while the account is locked; a file of the same name stays; the backup's key cannot delete; waiting for the charger and for a network that is not metered | `BackupTest` |
+| Background uploads: a key of their own that goes when they are through, nothing overwritten, one lost file does not hold up the others, a place that holds no files is refused | `UploadTest` |
+| Notifications with a stand-in UnifiedPush app and server: the subscription, a message encrypted for the phone, one that is not is dropped, a locked account's says nothing of what, sign-out ends it | `PushTest` |
 | A locked account's folders leave the Files app when it is locked, when another account is opened, after five minutes in the background and after a restart, and keep syncing meanwhile | `LockTest`, `LockAfterRestartTest` |
+
+Two more jobs run beside them:
+
+- **`android-oldest-server`**: the same tests against filex 0.54.0, the oldest
+  server the app accepts. A release needs it too.
+- **`android-screens`**: pictures of the app's own screens, light in English
+  and dark in Turkish, kept as an artifact for two weeks. It is there to be
+  looked at, not a gate.
 
 It prints one line per step and per test class and `RESULT=pass` or
 `RESULT=fail`; a skipped test counts as a failure. On a failure the run keeps
@@ -282,8 +332,8 @@ node scripts/device-test.mjs --serial emulator-5554 \
 
 **The release gate.** Releases are signed on our build machine, never on
 CI, and only from a commit that `scripts/release-gate.mjs` passes: it is on
-`main`, and its latest `android-checks` and `android-device-tests` runs on
-GitHub concluded `success`. `scripts/build-android-container.sh --signing`
+`main`, and its latest `android-checks`, `android-device-tests` and
+`android-oldest-server` runs on GitHub concluded `success`. `scripts/build-android-container.sh --signing`
 runs it first and builds nothing when it fails; there is no override. A copy
 made with `git archive` carries its commit in `scripts/source-commit`.
 

@@ -6,8 +6,11 @@
 #   node    npm ci, typecheck, Node tests, web build, cap sync android    (Node 24)
 #   gradle  JVM unit tests (the app and android/core), lint, debug APK,   (JDK 21 and
 #           the device tests' APK, release APK and release bundle         the Android SDK with
-#           (AAB, for Play)                                               API 37; ANDROID_HOME
-#                                                                         points at it)
+#           (AAB, for Play), and the two again without the camera         API 37; ANDROID_HOME
+#           backup, for a Play that refuses the photo permissions         points at it)
+#
+# The manifests of all four are checked: the photo permissions are in the full
+# build and in no other.
 #
 # BUNDLETOOL, when set, is bundletool's all-in-one jar: the bundle is then
 # checked with `bundletool validate`.
@@ -61,7 +64,7 @@ report() {
     echo "APK $apk bytes=$(wc -c < "$apk") sha256=$(sha256sum "$apk" | cut -d' ' -f1)"
     [ -n "$bt" ] && "$bt/aapt2" dump badging "$apk" 2>/dev/null | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission):"
   done
-  for apk in app/build/outputs/apk/release/*.apk; do
+  for apk in app/build/outputs/apk/release/*.apk app/build/outputs/apk/without-camera-backup/*.apk; do
     [ -f "$apk" ] && [ -n "$bt" ] || continue
     case "$apk" in *unsigned*) continue ;; esac
     "$bt/apksigner" verify --verbose --print-certs "$apk" 2>&1 | grep -E "^(Verified|Verifies|Signer|Number of signers|WARNING|DOES NOT|ERROR)"
@@ -117,6 +120,40 @@ unit_dir() {
   esac
 }
 
+PHOTO_PERMISSIONS='READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED ACCESS_MEDIA_LOCATION READ_EXTERNAL_STORAGE'
+
+# photo_permissions yes|no FILE...: the backup's permissions are all in each file's manifest, or none is.
+photo_permissions() {
+  want=$1
+  shift
+  for file in "$@"; do
+    [ -f "$file" ] || { echo "no $file"; return 1; }
+    # The manifest inside is binary: in an APK UTF-16 or UTF-8, read by aapt2; in a bundle protobuf, with plain names.
+    case "$file" in
+      *.apk) names=$("$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$file") || return 1 ;;
+      *) names=$(unzip -p "$file" base/manifest/AndroidManifest.xml | grep -aoE 'android\.permission\.[A-Z_]+') || return 1 ;;
+    esac
+    echo "$names" | grep -q 'android\.permission\.INTERNET' || { echo "$file: its manifest was not read"; return 1; }
+    for p in $PHOTO_PERMISSIONS; do
+      if echo "$names" | grep -qE "android\.permission\.$p([^A-Z_]|$)"; then has=yes; else has=no; fi
+      [ "$has" = "$want" ] || { echo "$file: $p in the manifest: $has, wanted: $want"; return 1; }
+    done
+    echo "PHOTO_PERMISSIONS=$want $file"
+  done
+}
+
+# The release build's outputs, out of the way of the next one's and named for what they are.
+keep_without_backup() {
+  for dir in apk bundle; do
+    mkdir -p "app/build/outputs/$dir/without-camera-backup" || return 1
+    rm -f "app/build/outputs/$dir/without-camera-backup"/app-*
+    for file in "app/build/outputs/$dir/release"/app-release*.a?[bk]; do
+      name=$(basename "$file")
+      mv "$file" "app/build/outputs/$dir/without-camera-backup/app-without-camera-backup${name#app}" || return 1
+    done
+  done
+}
+
 phase_gradle() {
   cd "$ROOT/android" || exit 2
   echo "== $(java -version 2>&1 | head -1)"
@@ -130,6 +167,10 @@ phase_gradle() {
   # The device tests (src/androidTest): compiled here, run on an emulator by
   # .github/workflows/android.yml (scripts/device-test.mjs).
   step ASSEMBLE_DEVICE_TESTS $gradle assembleDebugAndroidTest
+  signing=
+  [ -z "${FILEX_SIGNING:-}" ] || signing="-PfilexSigning=$FILEX_SIGNING"
+  step RELEASE_WITHOUT_CAMERA_BACKUP $gradle assembleRelease bundleRelease -PcameraBackup=false $signing \
+    && step KEEP_WITHOUT_CAMERA_BACKUP keep_without_backup
   if [ -n "${FILEX_SIGNING:-}" ]; then
     step ASSEMBLE_RELEASE_SIGNED $gradle assembleRelease "-PfilexSigning=$FILEX_SIGNING"
     step BUNDLE_RELEASE_SIGNED $gradle bundleRelease "-PfilexSigning=$FILEX_SIGNING"
@@ -137,8 +178,11 @@ phase_gradle() {
     step ASSEMBLE_RELEASE_UNSIGNED $gradle assembleRelease
     step BUNDLE_RELEASE_UNSIGNED $gradle bundleRelease
   fi
+  step PHOTO_PERMISSIONS_FULL photo_permissions yes app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab
+  step PHOTO_PERMISSIONS_WITHOUT photo_permissions no \
+    app/build/outputs/apk/without-camera-backup/*.apk app/build/outputs/bundle/without-camera-backup/*.aab
   if [ -n "${BUNDLETOOL:-}" ]; then
-    for aab in app/build/outputs/bundle/release/*.aab; do
+    for aab in app/build/outputs/bundle/*/*.aab; do
       [ -f "$aab" ] || continue
       step BUNDLE_VALIDATE java -jar "$BUNDLETOOL" validate "--bundle=$aab"
     done

@@ -6,6 +6,9 @@
 #
 #   scripts/ci/build-apks.sh OUT
 #
+# With WITHOUT_BACKUP set, also without-backup.apk: this commit's release
+# without the camera backup.
+#
 # OUT receives new-release.apk, old-release.apk, debug.apk and
 # device-tests.apk. OLD_TAG names the previous release (default: the newest
 # v* tag behind this commit). Needs Node 24, JDK 21, the Android SDK with
@@ -45,6 +48,10 @@ echo "== this commit"
 web "$ROOT"
 gradle "$ROOT" assembleRelease assembleDebug assembleDebugAndroidTest
 cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$OUT/new-release.apk"
+if [ -n "${WITHOUT_BACKUP:-}" ]; then
+  gradle "$ROOT" assembleRelease -PcameraBackup=false
+  cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$OUT/without-backup.apk"
+fi
 cp "$ROOT/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT/debug.apk"
 cp "$ROOT/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" "$OUT/device-tests.apk"
 

@@ -16,6 +16,7 @@ DIR=$(cd "$DIR" && pwd)
 printf 'filex device tests\n' > "$DIR/files/readme.txt"
 printf 'notes\n' > "$DIR/files/Docs/notes.txt"
 printf 'not a photo\n' > "$DIR/files/Photos/photo.txt"
+node "$(dirname "$0")/make-pdf.mjs" "$DIR/files/page.pdf"
 chmod -R a+rwX "$DIR/files"
 
 PASS=$(openssl rand -hex 20)

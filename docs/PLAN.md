@@ -73,10 +73,13 @@ that came with this plan lists where they are.
 | Token name and leftovers | ⚠ Every pairing is named `filex desktop - Linux armv81` (what Chrome on Android reports, even on an x86_64 emulator). Reinstalling or clearing the app left the earlier tokens alive on the server: three after this run (§3, shared code point 4). |
 | iOS | Project generated on Linux (Capacitor 9, Swift Package Manager, iOS 16) and the Swift written; **nothing compiled** - that needs macOS (§7). |
 
-Not measured yet: a real phone, iOS, large files, leaving the app during an
-upload, the app being killed while the browser is open (the pending attempt
-is kept for 10 minutes for that case), the Turkish strings, dark mode, a
-server older than 0.66.
+Not measured by the PoC: a real phone, iOS, large files, leaving the app
+during an upload, the app being killed while the browser is open (the pending
+attempt is kept for 10 minutes for that case), the Turkish strings, dark mode,
+a server older than 0.66. Since 2026-12-23 the emulator run of every push
+measures all of them but the first two (README, "Checks, device tests and the
+release gate"); the Turkish strings and dark mode are in its pictures, which
+somebody has to look at.
 
 Emulator note for the build machine: a 4 GB container limit OOM-killed the
 emulator with 2.5 GB of guest memory (software rendering adds about 1.5 GB);
@@ -105,7 +108,7 @@ into this repository. What is platform-specific:
 | Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only (**written, not compiled**) |
 | Sign-in browser | Custom Tab opened from the app's own activity (`FilexNativePlugin.openAuth`; the PoC used `@capacitor/browser`, whose 9.0.2 starts its own activity before setting the listener that activity reads, and on an Android 16 emulator opened nothing) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
 | Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+) |
-| Camera-roll backup | periodic WorkManager work over MediaStore | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
+| Camera-roll backup | WorkManager over MediaStore: when a photo is added, and every six hours | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
 | Uploads in the background | user-initiated data transfer job (API 34+) | background `URLSession` |
 | Unlock | BiometricPrompt gating the Keystore key | Face ID / Touch ID gating the Keychain item |
 | Push | UnifiedPush (no Firebase) | APNs through a relay run by BRF Tech, encrypted end to end (below) |
@@ -201,9 +204,13 @@ for the same reason. Store review uses an https demo server.
   the app an endpoint (`org.unifiedpush.android:connector`, 3.3.6 on
   2026-11-19 [F33]). Recent UnifiedPush versions take Web Push (RFC 8291)
   encrypted messages, which filex already sends for browsers
-  ([NOTIFICATIONS.md → Web Push](https://github.com/BRF-Tech/filex/blob/main/docs/NOTIFICATIONS.md#web-push));
-  if that holds (to confirm in phase 2), the server side is mostly a new
-  subscription kind. One APK for Google Play, GitHub Releases and F-Droid.
+  ([NOTIFICATIONS.md → Web Push](https://github.com/BRF-Tech/filex/blob/main/docs/NOTIFICATIONS.md#web-push)).
+  Confirmed 2026-12-23 with the connector's own encryption: the server side is
+  a new subscription kind (`unifiedpush`), which it says it has in
+  `push_kinds` of `/api/files/capabilities`. The push names the server's
+  notification, not a path; the app asks the server for the place when it is
+  tapped. An account behind the app's lock shows only that something came.
+  One APK for Google Play, GitHub Releases and F-Droid.
 - **iOS: APNs through a relay, in 1.0 (decided).** APNs only takes pushes
   signed with the app publisher's key, and a self-hosted server cannot hold
   BRF Tech's key, so BRF Tech runs a small relay, as Nextcloud and Home
@@ -288,18 +295,38 @@ own weekly release rounds.
    breadcrumb to see whether it moved. A download hook (or the explorer's
    own authenticated fetch-and-save for bearer hosts) and a navigation API
    (`canGoUp`, a path-change event) would replace both.
+9. **Previews without a public CDN.** The app takes these with the explorer
+   release after 0.73.2:
+   - pdf.js's worker inside the package. The app's own copy
+     (`scripts/copy-explorer.mjs`, `pdf-worker.js`, `pdfWorkerUrl`) goes then.
+   - 3D models. `@google/model-viewer` asks `www.gstatic.com` for its Draco and
+     Basis decoders and names a Lottie loader on `cdn.jsdelivr.net`. The
+     package 0.73.2 leaves model-viewer out, so the app says a model cannot be
+     shown and asks nobody. A package that brings it has to bring the
+     decoders too, and to load the model with the host's key: 0.73.2 hands
+     model-viewer the bare address, which a bearer host's server refuses: `tests/explorer-addresses.test.mjs` stops on a new CDN
+     address in the package, the `PREVIEWS` device test on a request to one.
+   - A PDF in the preview, which Android's WebView does not draw: pdf.js there.
+   - `fill` and the `theme-change` event (`{ mode, dark }`) in place of the
+     shell's own height and theme handling, where they cover it.
 
 ### The camera-roll backup, concretely
 
 In 1.0 on both platforms (decided).
 
 - A per-device folder chosen in the app (default
-  `<home>/Camera/<device name>`), files named as the phone names them.
+  `<first storage>/Camera/<device name>`, no folders under it), files named as
+  the phone names them; a name taken by another file gets a number.
 - The app keeps a local record of which photos (asset id + modification
   date) are uploaded; uploads use the staged protocol with `hash` and
-  `expect=none`, so a retry never duplicates or overwrites.
-- Android: periodic WorkManager work (unmetered network and charging by
-  default, switchable), a notification while it runs. Not a `dataSync`
+  `expect=none`, so a retry never duplicates or overwrites. When the record is
+  lost (a new install), a photo already in the folder is recognised by its
+  SHA-256, on servers whose listing has none by name and size.
+- The backup has a key of its own from the server, confined to its folder and
+  without the right to delete, so it runs while the account is locked.
+- Android (written 2026-12-23): WorkManager, woken by a new photo and every six
+  hours (unmetered network by default; only while charging and videos are the
+  person's choice), a notification while it runs. Not a `dataSync`
   foreground service: Play refuses those for fully automatic backup (§5).
 - iOS: the PhotoKit background upload extension where available (iOS 26.1+,
   needs the server door in shared code point 5), `BGContinuedProcessingTask`
@@ -418,6 +445,11 @@ Play Console declaration (enforced since 2025-05-28) [S9]. Backup apps are not
 named among the examples (unverified whether they qualify); the declaration
 has to argue that ongoing automatic backup cannot work through the system
 photo picker. `MANAGE_EXTERNAL_STORAGE` is **not** needed [S10].
+**Decided 2026-12-23:** two builds of the same source and package, the full one
+and one without the camera backup and its permissions
+(`-PcameraBackup=false`). Play gets the full one first; if the declaration is
+refused, it gets the other ([store/forms.md](store/forms.md#two-builds)).
+GitHub always has the full one.
 
 **Foreground services.** Every declared type needs a description and a video;
 for `dataSync` the video "cannot show fully automatic or background backup or
@@ -550,7 +582,8 @@ The options that were compared:
 ## 8. Outside Google Play
 
 The 2026-09-12 decision: phones without Google Play get the app too. One APK
-without Firebase serves every channel. **Decided 2026-12-09: GitHub Releases
+without Firebase serves every channel. (Play may get the
+build without the camera backup instead: §5.) **Decided 2026-12-09: GitHub Releases
 for Obtainium and F-Droid, both in 1.0, and the package registered under
 Android developer verification.** **Decided 2026-12-16: GitHub Releases +
 Obtainium is the open beta's channel (about 2027-01-13); Huawei AppGallery is
@@ -576,9 +609,12 @@ optional; F-Droid follows in phase 3.**
     interim contributor policy adapted from Debian's is proposed: it "neither
     endorses nor prohibits" generative AI and encourages disclosure [S64]; a
     separate proposal would label apps that *use* AI with an anti-feature
-    [S65] (this app uses none). The merge request says plainly that the code
-    is written with an AI agent and reviewed. Nothing found that blocks 1.0;
-    to read again before submitting.
+    [S65] (this app uses none). The merge request says (decided 2026-12-23):
+    "AI tools helped in developing
+    this app. Its design and every decision in it were made by the project's
+    owner and its community." Read again on 2026-12-23: still no
+    rule, the proposals still open. The earliest date is 2027-06-12 (six
+    months of public maintenance); to read again that day.
   - **Build from source**: "Library dependencies must be built from source or
     provided in a trusted Maven repo" [S55]. F-Droid's own guide for
     JavaScript apps installs npm dependencies in an `init` step and leaves the
@@ -601,8 +637,8 @@ optional; F-Droid follows in phase 3.**
   installable on certified phones from 2027 [S16][S17].
 - **IzzyOnDroid**: takes APKs from upstream releases, about 30 MB per APK, no
   trackers [S56]. ⚠ **Its policy rejects apps "fully or in part created by
-  generative AI tools"** and asks the code to be free of it [S56]; this app's
-  code is written with an AI agent. Not a channel unless that changes.
+  generative AI tools"** and asks the code to be free of it [S56]; AI
+  tools helped in developing this app. Not a channel unless that changes.
 - **Accrescent**: developer-signed split APKs, follows Play's target SDK
   rules, manual review for camera or storage permissions; onboarding appears
   to be by allowlist (unverified) [S57]. Not planned.
@@ -625,13 +661,15 @@ optional; F-Droid follows in phase 3.**
 - **The version lives in `package.json`** and nowhere else: Android's
   `versionName` is that string, and `versionCode` is computed from it by
   `android/app/build.gradle`:
-  `((major × 100 + minor) × 100 + patch) × 1000 + stage`, where `stage` is
+  `(((major × 100 + minor) × 100 + patch) × 1000 + stage) × 2`, where `stage` is
   `100 + N` for `-alpha.N`, `200 + N` for `-beta.N`, `300 + N` for `-rc.N`
-  and `999` for the release. `0.2.0-beta.1` → `200201`, `0.2.0` → `200999`,
-  `1.4.2` → `10402999`. Every later version gets a higher code; minor and
+  and `999` for the release. `0.2.0-beta.3` → `400406`, `0.2.0` → `401998`,
+  `1.4.2` → `20805998` (the first two betas were `200201` and `200202`). Every later version gets a higher code; minor and
   patch stay below 100, `N` from 1 to 99, and any other form fails the
-  build. `VersionTest` checks the built app against the rule. iOS
-  `CFBundleVersion` will take the same number.
+  build. The build without the camera backup (§5) takes the odd code after it:
+  Play accepts it after refusing the full one, and the next version with the
+  backup is above both. `VersionTest` checks the built app against the rule.
+  iOS `CFBundleVersion` takes the number before the doubling.
 - **A release** is one commit that changes `package.json`'s version (and the
   two copies `npm install` writes into `package-lock.json`); its tag is
   `v<version>`.
@@ -645,24 +683,25 @@ optional; F-Droid follows in phase 3.**
   whose capabilities carry `release`, and it sits inside filex's
   compatibility window (`backend/internal/compat/windows.json`: 6 minors or
   12 months, whichever is longer), so a store app keeps working with servers
-  that update slowly. The floor moves only with that window. How the bundled
-  explorer behaves with servers older than 0.66.0 is not measured yet.
-- **Gates** for an app release: the two GitHub Actions checks on its commit,
+  that update slowly. The floor moves only with that window. Every push
+  runs the device tests against 0.54.0 too (`android-oldest-server`).
+- **Gates** for an app release: the three GitHub Actions checks on its commit,
   `android-checks` (typecheck, Node tests, build, Android lint and unit
-  tests, the debug, device-test and release builds) and
+  tests, the debug, device-test and release builds),
+  `android-oldest-server` (the device tests against 0.54.0) and
   `android-device-tests` (the device tests on an emulator against a
   throwaway server: the upgrade from the previous release with its accounts
   and lock, kept folders, the Files app, two-way sync, the deletion hold,
   folder keys, the lock, notifications; README → "Checks, device tests and
   the release gate"); the same build again on our Linux build machine under
   its heavy-work lock, which signs only after `scripts/release-gate.mjs`
-  found the commit on `main` with both checks passed; the iOS build on macOS
+  found the commit on `main` with all three passed; the iOS build on macOS
   CI; and the screenshot check the filex release process already demands
-  (English store screenshots, looked at before they are uploaded). Both
-  checks are required on `main` by branch protection, administrators
-  included. Nobody is asked to test on a phone: what a phone shows is
-  measured by the device tests, and a behaviour they cannot reach gets the
-  nearest measurement there, not a manual step.
+  (English store screenshots, looked at before they are uploaded). The
+  first check and the device tests are required on `main` by branch
+  protection, administrators included. Nobody is asked to test on a phone:
+  what a phone shows is measured by the device tests, and a behaviour they
+  cannot reach gets the nearest measurement there, not a manual step.
 
 ## 10. Updates and rollback
 

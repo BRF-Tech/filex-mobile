@@ -8,7 +8,7 @@
 //   node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL
 //        --admin-email EMAIL --admin-password-file FILE --out DIR
 //        [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK]
-//        [--pin PIN] [--only STEPS] [--adb PATH]
+//        [--pin PIN] [--big-mb N] [--only STEPS] [--adb PATH]
 //
 //   --server URL       the server as the emulator reaches it (http://10.0.2.2:5212)
 //   --host-server URL  the same server from this computer (http://127.0.0.1:5212)
@@ -23,8 +23,9 @@
 //                      (assembleDebug, assembleDebugAndroidTest)
 //   --pin PIN          the emulator's screen lock, which the app's lock needs
 //                      (default 1111; set at the start, removed at the end)
+//   --big-mb N         the size of KILLED's file (default 1024)
 //   --only STEPS       comma-separated step and test class names (default: all).
-//                      signin, keep, list and share need upgrade before them.
+//                      The steps from signin to push need upgrade before them.
 //
 // The steps (README.md, "Checks, device tests and the release gate", lists
 // what each one measures):
@@ -36,12 +37,38 @@
 //                  are still there, the locked one still asks for the PIN, the
 //                  other opens without it
 //   SIGNIN         this release's own sign-in, a third account
+//   SIGNIN_KILLED  a fourth; the app's process is killed while the browser is
+//                  in front, and the code that comes back still ends the sign-in
+//   LOCK_SCREEN    Android's own lock screen brought up in the middle of a step:
+//                  the wait enters the PIN and goes on (this script's own check)
 //   KEEP           "Keep on phone" on a folder asks for notifications, and the
 //                  folder is listed in Offline files with its last sync
 //   LIST, SHARE    the file list, and a file shared from another app uploaded
+//   KILLED         1 GB shared to the app; in the middle of its upload the app
+//                  goes to the background and its process is killed: the
+//                  upload goes on by itself, in a new process, to the last byte
+//   DOWNLOAD       that file again, with the explorer's Download and Android's
+//                  save dialog: the same bytes on the phone
+//   PDF            a PDF opened from the list goes to another app on the phone
+//                  (the explorer's preview cannot draw one in a WebView), the
+//                  app's own pdf.js draws its page, and until then nothing is
+//                  asked of any address but the server's
+//   PREVIEWS       a 3D model packed with Draco and a Lottie animation opened
+//                  from the list: again no address but the server's
+//   PUSH           notifications turned on in the settings of the release build,
+//                  the app's process killed, a message encrypted for the phone
+//                  sent through the stand-in UnifiedPush app: the notification
+//                  shows and a tap opens the file; turned off, the server is
+//                  told. The server is the test one behind lib/push-server.mjs
+//                  on port 5213 (--push-port)
+//   NO_BACKUP      with --without-backup-apk: the build without the camera
+//                  backup, over the full one: its settings do not have it
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
-//   DeleteGuardTest, FolderKeyTest, LockTest and LockAfterRestartTest
+//   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
+//   LockTest and LockAfterRestartTest
+//
+// A step whose earlier step failed is not run, and is a failure that says so.
 //
 // Each step prints NAME=pass|fail SECS=<s>, each class CLASS=<name> tests=
 // passed= failures= skipped=, then DEVICE_TESTS= PASSED= FAILURES= SKIPPED=,
@@ -50,15 +77,19 @@
 // failure the screen and its UI tree are saved in DIR, the device's log at the
 // end.
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { makePdf } from './ci/make-pdf.mjs';
+import { makeDracoModel, makeLottie } from './ci/make-previews.mjs';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
+import { spot, webview } from './lib/webview.mjs';
+import { pushServer, sealPush } from './lib/push-server.mjs';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest',
+  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;
@@ -66,7 +97,7 @@ const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;
 const args = parseArgs(process.argv.slice(2));
 for (const need of ['serial', 'server', 'host-server', 'admin-email', 'admin-password-file', 'out']) {
   if (!args[need]) {
-    console.error('usage: node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL --admin-email EMAIL --admin-password-file FILE --out DIR [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK] [--pin PIN] [--only STEPS] [--adb PATH]');
+    console.error('usage: node scripts/device-test.mjs --serial SERIAL --server URL --host-server URL --admin-email EMAIL --admin-password-file FILE --out DIR [--old-apk APK] [--apk APK] [--debug-apk APK] [--test-apk APK] [--pin PIN] [--big-mb N] [--only STEPS] [--adb PATH]');
     process.exit(2);
   }
 }
@@ -77,8 +108,8 @@ const wants = (name) => !only || only.has(name.toLowerCase());
 mkdirSync(args.out, { recursive: true });
 
 const ADB = args.adb || process.env.ADB || 'adb';
-const dev = device(args.serial, ADB);
-const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus } = dev;
+const dev = device(args.serial, ADB, { pin });
+const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus, lockScreen, unlockScreen } = dev;
 const api = serverApi(args['host-server']);
 const address = args.server.replace(/\/$/, '');
 const secs = (t0) => Math.round((Date.now() - t0) / 1000);
@@ -104,42 +135,62 @@ function evidence(name) {
   }
 }
 
-/**
- * The lock screen out of the way. Right after a boot it can come up seconds
- * after the emulator says it has booted, after PREPARE dismissed it and set
- * the PIN, and then covers the app and the system picker until the PIN is
- * entered. While it shows, the focused window is SystemUI's NotificationShade.
- */
-async function unlockScreen() {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (!/NotificationShade/.test(focus())) return;
-    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
-    sh('wm', 'dismiss-keyguard');
-    await sleep(1500);
-    if (/NotificationShade/.test(focus())) {
-      dev.type(pin);
-      sh('input', 'keyevent', '66');
-      await sleep(2000);
-    }
-  }
-  if (/NotificationShade/.test(focus())) throw new Error('the lock screen does not go away');
-}
+/** The steps that did not pass, each with the step that failed first. */
+const failed = new Map();
 
-async function step(name, fn, always = false) {
+/**
+ * One step. `needs`: the steps it builds on; when one of them failed it cannot
+ * run, and says so (as a failure) instead of timing out on a screen that was
+ * never reached.
+ */
+async function step(name, fn, { always = false, needs = [] } = {}) {
   if (!always && !wants(name)) return true;
   uiSteps++;
   const t0 = Date.now();
+  const blocker = needs.find((n) => failed.has(n));
+  if (blocker) {
+    const root = failed.get(blocker);
+    failed.set(name, root);
+    uiFailures++;
+    console.log(`${name}=fail SECS=0 reason="${root} failed, not run"`);
+    return false;
+  }
   try {
     if (name !== 'PREPARE') await unlockScreen();
     const note = await fn();
-    console.log(`${name.toUpperCase()}=pass SECS=${secs(t0)}${note ? ` ${note}` : ''}`);
+    console.log(`${name}=pass SECS=${secs(t0)}${note ? ` ${note}` : ''}`);
     return true;
   } catch (err) {
+    failed.set(name, name);
     uiFailures++;
-    console.log(`${name.toUpperCase()}=fail SECS=${secs(t0)} reason=${JSON.stringify(String(err?.message ?? err))}`);
+    console.log(`${name}=fail SECS=${secs(t0)} reason=${JSON.stringify(String(err?.message ?? err))}`);
     evidence(name.toLowerCase());
+    // Whatever it left open (a sheet, the browser, the shade) is not the next step's to find.
+    if (name !== 'PREPARE' && versionName()) {
+      sh('cmd', 'statusbar', 'collapse');
+      sh('am', 'force-stop', APP);
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await until('the app again', byId('menu-button'), 40).catch(() => undefined);
+    }
     return false;
   }
+}
+
+/**
+ * Android's lock screen, brought up as the power button does it. Seconds after
+ * a boot the lock screen's own process can still be starting and miss that the
+ * phone went to sleep; nothing locks then until the button is pressed again.
+ */
+async function raiseLockScreen() {
+  for (const t0 = Date.now(); !lockScreen();) {
+    if (Date.now() - t0 > 30_000) throw new Error('the lock screen did not come up');
+    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+    sh('input', 'keyevent', 'KEYCODE_SLEEP');
+    for (const pressed = Date.now(); !lockScreen() && Date.now() - pressed < 6000;) await sleep(500);
+  }
+  sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+  await sleep(1000);
+  if (!lockScreen()) throw new Error('the lock screen did not stay up');
 }
 
 function install(apk, ...flags) {
@@ -169,8 +220,9 @@ async function toConnect() {
   await keyboardDown();
 }
 
-async function menu(itemId) {
-  tap(await until('the menu button', byId('menu-button'), 10));
+/** `wait`: 40 for an app that was just started; its first screen read alone can take over 8 s. */
+async function menu(itemId, wait = 10) {
+  tap(await until('the menu button', byId('menu-button'), wait));
   tap(await until('the menu', (all) => { const n = byId(itemId)(all); return shown(n) && n; }, 10));
 }
 
@@ -205,9 +257,9 @@ async function fileView(email, { noPrompt = false } = {}) {
   await clearSelection();
 }
 
-async function signIn(who, withLock) {
+async function signIn(who, withLock, { atBrowser, server = address } = {}) {
   await toConnect();
-  fill(await until('the address field', connectShown, 10), address);
+  fill(await until('the address field', connectShown, 10), server);
   await sleep(400);
   await keyboardDown();
   const box = byId('biometric')(screen());
@@ -234,8 +286,48 @@ async function signIn(who, withLock) {
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
     tap(await until('Open the browser again', (nodes) => { const n = byId('open-again')(nodes); return shown(n) && n; }, 30));
   }
+  await atBrowser?.();
   await signInWithTestBrowser(dev, { api, page, email: who.email, password: who.password, unlock: withLock ? enterPin : undefined });
   await fileView(who.email);
+}
+
+/** The app's process. */
+const pid = () => sh('pidof', APP).trim();
+
+/** `work` with the app's web page at hand (webview.mjs). */
+async function inPage(work) {
+  const page = await webview(ADB, args.serial, pid());
+  try {
+    return await work(page);
+  } finally {
+    page.close();
+  }
+}
+
+/** The page loaded again with its requests counted from here, and `name` in the new list (not the old one still on the screen). */
+async function reloaded(page, name) {
+  page.requests.length = 0;
+  await page.send('Page.enable');
+  await page.evaluate('window.beforeReload = true');
+  await page.send('Page.reload');
+  for (const t0 = Date.now(); !(await page.evaluate(`!window.beforeReload && Boolean(document.querySelector('[data-fe-path="Files://${name}"]'))`).catch(() => false)); await sleep(500)) {
+    if (Date.now() - t0 > 60_000) throw new Error(`${name} is not in the list after the reload`);
+  }
+  await sleep(3000);
+}
+
+/** A tap on a file of the list: on its name, left of the row's middle and above it. */
+async function openRow(page, name) {
+  const row = await spot(dev, page, `[data-fe-path="Files://${name}"]`);
+  tap({ ...row, x: row.x - (row.w >> 2), y: row.y - (row.h >> 2) });
+}
+
+/** Fails when the page or a worker of it asked any address but the app's own and the server's. */
+function onlyTheServer(page) {
+  const own = new Set([new URL(address).origin, 'https://localhost']);
+  const others = [...new Set(page.requests.filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).origin).filter((o) => !own.has(o)))];
+  if (others.length) throw new Error(`requests went to ${others.join(', ')}`);
+  if (!page.requests.some((u) => u.startsWith(new URL(address).origin))) throw new Error('no request was seen at all');
 }
 
 /** Connect's saved account of `email` (not its sign-out button). */
@@ -249,7 +341,7 @@ adb('logcat', '-c');
 const plain = person('plain');
 const locked = person('locked');
 
-const prepared = await step('PREPARE', async () => {
+await step('PREPARE', async () => {
   sh('svc', 'power', 'stayon', 'true');
   sh('settings', 'put', 'system', 'screen_off_timeout', '1800000');
   sh('input', 'keyevent', 'KEYCODE_WAKEUP');
@@ -257,6 +349,19 @@ const prepared = await step('PREPARE', async () => {
   sh('locksettings', 'clear', '--old', pin);
   const set = sh('locksettings', 'set-pin', pin);
   if (!/set/i.test(set)) throw new Error(`the screen lock: ${set.trim()}`);
+  // Until the PIN has been entered once, the lock screen of a boot can still
+  // come up over anything: it is brought up here and answered, and has to stay
+  // away before the first step starts.
+  await raiseLockScreen();
+  for (let away = 0, t0 = Date.now(); away < 5; await sleep(1000)) {
+    if (Date.now() - t0 > 90_000) throw new Error('the lock screen does not stay away');
+    if (lockScreen()) {
+      await unlockScreen();
+      away = 0;
+    } else {
+      away++;
+    }
+  }
   if (args['test-apk']) install(args['test-apk'], '-r', '-t');
   // The stand-in browser takes the sign-in page: the default browser.
   const view = ['-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', `${address}/admin/login`];
@@ -291,9 +396,9 @@ const prepared = await step('PREPARE', async () => {
   const health = await api.call('GET', '/healthz');
   if (health.status !== 200) throw new Error(`the server answers /healthz with ${health.status}`);
   return `browser=${resolved} turned_off=${disabledBrowsers.join(',') || 'none'}`;
-}, true);
+}, { always: true });
 
-if (prepared && wants('upgrade')) {
+if (wants('upgrade')) {
   await step('UPGRADE', async () => {
     if (!args['old-apk'] || !args.apk) throw new Error('needs --old-apk and --apk');
     const admin = await api.login(args['admin-email'], adminPassword);
@@ -334,7 +439,7 @@ if (prepared && wants('upgrade')) {
     tap(await until(`${plain.email} on Connect`, savedAccount(plain.email), 10));
     await fileView(plain.email, { noPrompt: true });
     return `from=${before} to=${after} browser_retries=${browserRetries}`;
-  });
+  }, { needs: ['PREPARE'] });
 
   await step('SIGNIN', async () => {
     // This release's own sign-in: a third account, added beside the two.
@@ -346,7 +451,38 @@ if (prepared && wants('upgrade')) {
     await signIn(third, false);
     if (browserRetries !== before) throw new Error('this release needed the browser opened again');
     return `account=${third.email}`;
-  });
+  }, { needs: ['UPGRADE'] });
+
+  await step('SIGNIN_KILLED', async () => {
+    // Android takes the app's process while the person is in the browser: the
+    // code that comes back starts the app again, and it finishes the sign-in.
+    const fourth = person('killed');
+    await api.createUser(await api.login(args['admin-email'], adminPassword), fourth.email, fourth.password);
+    await menu('switch-account');
+    tap(await until('the question', askYes, 10));
+    await signIn(fourth, false, {
+      atBrowser: async () => {
+        const old = pid();
+        if (!old) throw new Error('the app has no process');
+        sh('su', '0', 'kill', '-9', old);
+        await sleep(1500);
+        if (pid() === old) throw new Error('the process was not killed');
+        // With the task gone too, nothing of the app's screen is left to come back to.
+        if (!focus().startsWith(TEST_BROWSER)) throw new Error(`${focus() || 'no window'} is in front after the kill`);
+      },
+    });
+    return `account=${fourth.email}`;
+  }, { needs: ['UPGRADE'] });
+
+  await step('LOCK_SCREEN', async () => {
+    // Android's lock screen in the middle of a step: the wait answers it and goes on.
+    await until('the menu button', byId('menu-button'), 10);
+    await raiseLockScreen();
+    if (screen().some((n) => n.pkg === APP)) throw new Error('the app shows over the lock screen');
+    await until('the menu button, behind the lock screen', byId('menu-button'), 10);
+    if (lockScreen()) throw new Error('the lock screen is still up');
+    return 'raised=1 cleared=1';
+  }, { needs: ['UPGRADE'] });
 
   await step('KEEP', async () => {
     const row = await until('Docs', appNode((n) => n.text === 'Docs' && n.cls === 'TextView'), 10);
@@ -375,13 +511,13 @@ if (prepared && wants('upgrade')) {
       if (shown(close)) tap(close);
       await sleep(800);
     }
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('LIST', async () => {
     const want = ['readme.txt', 'Docs', 'Photos'];
     await until(`the names ${want.join(', ')}`, (nodes) => want.every((w) => nodes.some((n) => n.pkg === APP && n.text === w)), 20);
     return `names=${want.length}`;
-  });
+  }, { needs: ['UPGRADE'] });
 
   await step('SHARE', async () => {
     const name = `filex-dt-${Date.now()}.txt`;
@@ -393,7 +529,282 @@ if (prepared && wants('upgrade')) {
       shared.done();
     }
     return `file=${name}`;
-  });
+  }, { needs: ['UPGRADE'] });
+
+  /** KILLED's file on the server, which DOWNLOAD fetches again. */
+  let big = null;
+  await step('KILLED', async () => {
+    const megabytes = Number(args['big-mb'] ?? 1024);
+    const name = `filex-dt-big-${Date.now()}.bin`;
+    const cookie = await api.login(args['admin-email'], adminPassword);
+    const there = async () => {
+      const listed = await api.call('GET', `/api/files/manager?action=index&path=${encodeURIComponent('Files://')}`, { cookie });
+      return JSON.parse(listed.text).files.find((f) => f.basename === name);
+    };
+    const shared = await shareToApp(dev, name, { megabytes });
+    try {
+      tap(await until('Upload here', (nodes) => { const n = byId('share-upload')(nodes); return shown(n) && n; }, 180));
+    } finally {
+      shared.done();
+    }
+    // The progress notification counts the bytes sent; the first ones are enough.
+    const bytes = () => (sh('dumpsys', 'notification', '--noredact').match(/1 of 1 · ([1-9][\d.]*\s[kKMG]B) of [\d.]+\s[MG]B/) || [])[1];
+    const started = Date.now();
+    let sent;
+    while (!(sent = bytes())) {
+      if (Date.now() - started > 180_000) throw new Error('no progress notification of the upload');
+      await sleep(250);
+    }
+    const old = pid();
+    if (!old) throw new Error('the app has no process');
+    sh('input', 'keyevent', 'KEYCODE_HOME');
+    sh('su', '0', 'kill', '-9', old);
+    if (await there()) throw new Error('the upload was over before the process was killed');
+    const killed = Date.now();
+    let file;
+    let next = '';
+    let asked = false;
+    while (!(file = await there())) {
+      next = pid() || next;
+      if (!next && Date.now() - killed > 45_000 && !asked) {
+        asked = true;
+        writeFileSync(join(args.out, 'killed-jobs.txt'), sh('dumpsys', 'jobscheduler', APP));
+      }
+      if (Date.now() - killed > 600_000) throw new Error(`the upload did not end after the process was killed (process ${next || 'not started again'})`);
+      await sleep(2000);
+    }
+    if (focus().startsWith(`${APP}/`)) throw new Error('the app came to the front by itself');
+    if (next === old) throw new Error('the process was not killed');
+    if (file.size !== megabytes * 1048576) throw new Error(`the server has ${file.size} bytes`);
+    // The server lists the file a moment before it has put its bytes in place.
+    let back;
+    for (let i = 0; i < 10 && back !== shared.sha256; i++) {
+      if (i) await sleep(3000);
+      back = await (async () => {
+        const res = await fetch(`${args['host-server'].replace(/\/$/, '')}/api/files/manager?action=download&path=${encodeURIComponent(`Files://${name}`)}`, { headers: { Cookie: cookie } });
+        if (res.status !== 200) return `HTTP ${res.status}`;
+        const digest = createHash('sha256');
+        for await (const chunk of res.body) digest.update(chunk);
+        return digest.digest('hex');
+      })().catch((error) => error.message);
+    }
+    if (back !== shared.sha256) throw new Error(`the server has other bytes than the phone sent (${back})`);
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    big = { name, sha256: shared.sha256, bytes: file.size };
+    return `megabytes=${megabytes} killed_after=${JSON.stringify(sent)} ended_after=${secs(killed)}s`;
+  }, { needs: ['UPGRADE'] });
+
+  await step('DOWNLOAD', async () => {
+    if (!big) throw new Error('KILLED left no file on the server');
+    // A fresh start: the list as the server has it now.
+    sh('am', 'force-stop', APP);
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    const row = await until(`${big.name} in the list`, appNode((n) => n.text === big.name), 60);
+    const download = appNode((n) => /^(Download|İndir)$/.test(n.text.trim() || n.desc.trim()));
+    const box = await until('its check box', appNode((n) => n.cls === 'CheckBox' && Math.abs(n.y - row.y) < 60), 8).catch(() => null);
+    if (box) tap(box);
+    else longPress(row);
+    await sleep(1000);
+    // On the explorer's own bar, else in the row's menu.
+    tap(await until('Download', (nodes) => { const n = download(nodes); return shown(n) && n; }, 6).catch(async () => {
+      longPress(row);
+      return until('Download in the menu', (nodes) => { const n = download(nodes); return shown(n) && n; }, 10);
+    }));
+    tap(await until('the save dialog', (nodes) => nodes.find((n) => /documentsui/.test(n.pkg) && n.cls === 'Button'
+      && /^(save|kaydet)$/i.test(n.text)), 20));
+    const t0 = Date.now();
+    const saved = `/sdcard/Download/${big.name}`;
+    const size = () => Number(sh('stat', '-c', '%s', saved).trim()) || 0;
+    while (size() !== big.bytes) {
+      if (Date.now() - t0 > 600_000) throw new Error(`${size()} of ${big.bytes} bytes saved`);
+      await sleep(2000);
+    }
+    const took = secs(t0);
+    await sleep(1000);
+    const got = sh('sha256sum', saved).trim().split(/\s/)[0];
+    sh('rm', '-f', saved);
+    if (got !== big.sha256) throw new Error('the phone has other bytes than the server');
+    return `megabytes=${big.bytes / 1048576} in=${took}s`;
+  }, { needs: ['KILLED'] });
+
+  await step('PDF', async () => {
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    await until('the menu button', byId('menu-button'), 40);
+    const page = await webview(ADB, args.serial, pid());
+    try {
+      await reloaded(page, 'page.pdf');
+      await openRow(page, 'page.pdf');
+      // The explorer's own words that this WebView draws no PDF, with a way to another app.
+      const other = await spot(dev, page, '.fe-preview__fallback a[target="_blank"]', 30);
+      // The app's pdf.js, as an app's own page (signing) loads it: lib/pdfjsLoader names the CDN when nobody named a worker.
+      const chunk = spawnSync('unzip', ['-Z1', args.apk], { encoding: 'utf8' }).stdout.split(/\r?\n/)
+        .filter((n) => /^assets\/public\/explorer\/pdf-(?!worker\.).*\.js$/.test(n)).map((n) => n.split('/').pop());
+      const part = await page.evaluate(`(async () => {
+        const all = await Promise.all(${JSON.stringify(chunk)}.map((n) => import(new URL('./explorer/' + n, document.baseURI).href)));
+        const lib = all.find((m) => m.GlobalWorkerOptions && m.getDocument);
+        if (!lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + lib.version + '/legacy/build/pdf.worker.min.mjs';
+        const doc = await lib.getDocument({ data: Uint8Array.from(atob('${makePdf().toString('base64')}'), (c) => c.charCodeAt(0)) }).promise;
+        const first = await doc.getPage(1);
+        const viewport = first.getViewport({ scale: 1 });
+        const canvas = Object.assign(document.createElement('canvas'), { width: viewport.width, height: viewport.height });
+        await first.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 150) n++;
+        return n / (data.length / 4);
+      })()`);
+      onlyTheServer(page);
+      if (!page.requests.some((u) => /\/pdf\.worker\.min\.mjs$/.test(u))) throw new Error('the worker was not seen');
+      // The square is 40,000 of the page's 484,704 points.
+      if (!(part > 0.07 && part < 0.12)) throw new Error(`the page was not drawn (dark part: ${part})`);
+      tap(other);
+      const read = await until('the PDF in another app', (nodes) => nodes.find((n) => n.pkg === TEST_BROWSER && n.text.startsWith('FILEX_TEST_PDF ')), 40, (nodes) => {
+        const choice = nodes.find((n) => n.text === 'Test PDF app');
+        if (choice) tap(choice);
+      });
+      if (read.text !== `FILEX_TEST_PDF %PDF- ${makePdf().length}`) throw new Error(`the other app read "${read.text}"`);
+      sh('am', 'force-stop', APP);
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await until('the menu button', byId('menu-button'), 40);
+      return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)} opened_in=another_app`;
+    } finally {
+      page.close();
+    }
+  }, { needs: ['UPGRADE'] });
+
+  await step('PREVIEWS', async () => {
+    const stamp = `${Date.now()}`;
+    const model = `dt-${stamp}.glb`;
+    const lottie = `dt-${stamp}.json`;
+    const cookie = await api.login(args['admin-email'], adminPassword);
+    for (const [name, bytes] of [[model, makeDracoModel()], [lottie, makeLottie(`lottie ${stamp}`)]]) {
+      const form = new FormData();
+      form.append('path', 'Files://');
+      form.append('file[]', new Blob([bytes]), name);
+      const res = await fetch(`${args['host-server'].replace(/\/$/, '')}/api/files/manager?action=upload&path=${encodeURIComponent('Files://')}`, { method: 'POST', headers: { Cookie: cookie }, body: form });
+      if (!res.ok) throw new Error(`${name} to the server: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    }
+    await until('the menu button', byId('menu-button'), 40);
+    const page = await webview(ADB, args.serial, pid());
+    try {
+      await reloaded(page, model);
+      const shown = [];
+      for (const [name, there] of [
+        // Drawn, or the explorer's own words that it cannot be shown here.
+        [model, "document.querySelector('.filex-viewer-3d model-viewer') ? 'drawn' : document.querySelector('.filex-viewer-3d .filex-viewer-fallback p') && !document.querySelector('.filex-viewer-3d .filex-viewer-fallback__icon--spin') ? `says ${JSON.stringify(document.querySelector('.filex-viewer-3d .filex-viewer-fallback p').textContent.trim())}` : ''"],
+        [lottie, `[...document.querySelectorAll('.fe-preview')].some((el) => el.textContent.includes('lottie ${stamp}')) ? 'text' : document.querySelector('.fe-preview canvas, .fe-preview svg.lottie') ? 'drawn' : ''`],
+      ]) {
+        await openRow(page, name);
+        let how = '';
+        for (const t0 = Date.now(); !(how = await page.evaluate(there)); await sleep(500)) {
+          if (Date.now() - t0 > 40_000) throw new Error(`no preview of ${name}`);
+        }
+        // What the preview asks for once it is there.
+        await sleep(5000);
+        onlyTheServer(page);
+        // Without a viewer for it, the file itself is not asked for either.
+        if (!how.startsWith('says') && !page.requests.some((u) => u.startsWith(new URL(address).origin) && u.includes(name))) throw new Error(`${name} was not asked of the server`);
+        shown.push(how);
+        await page.evaluate("document.querySelector('filex-explorer').closeTopLayer()");
+        await sleep(1000);
+      }
+      return `requests=${page.requests.length} others=0 draco_model=${shown[0]} lottie=${shown[1]}`;
+    } finally {
+      page.close();
+    }
+  }, { needs: ['UPGRADE'] });
+
+  /** Stays up after PUSH: the account it added has this address. */
+  let push = null;
+  await step('PUSH', async () => {
+    const port = Number(args['push-port'] ?? 5213);
+    const title = `Ada shared a file ${fresh()}`;
+    push = await pushServer(args['host-server'], port, [{ id: 7, target: { kind: 'file', storage: 'Files', path: 'Docs/notes.txt' } }]);
+    try {
+      const fifth = person('push');
+      await api.createUser(await api.login(args['admin-email'], adminPassword), fifth.email, fifth.password);
+      await menu('switch-account');
+      tap(await until('the question', askYes, 10));
+      const at = new URL(address);
+      at.port = String(port);
+      await signIn(fifth, false, { server: at.origin });
+
+      await menu('menu-settings');
+      // uiautomator does not say whether a WebView's switch is on: the page does, once the change is through.
+      const turned = async (page, on) => {
+        for (const t0 = Date.now(); ; await sleep(500)) {
+          const now = await page.evaluate("(({ checked, disabled }) => disabled ? null : checked)(document.getElementById('set-push-on'))");
+          if (now === on) return;
+          if (Date.now() - t0 > 40_000) throw new Error(`the notification switch did not turn ${on ? 'on' : 'off'}: ${await page.evaluate("document.getElementById('set-push-why').textContent.trim()") || 'no reason given'}`);
+        }
+      };
+      await inPage(async (page) => {
+        const flip = await spot(dev, page, '#set-push-on');
+        await turned(page, false);
+        tap(flip);
+        const allowed = () => /POST_NOTIFICATIONS: granted=true/.test(sh('dumpsys', 'package', APP));
+        if (!allowed()) tap(await until('the notification question', (nodes) => nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_allow_button'), 30));
+        await turned(page, true);
+      });
+      const { subscription } = push.seen;
+      if (subscription?.kind !== 'unifiedpush') throw new Error(`the server got ${JSON.stringify(Object.keys(subscription ?? {}))}`);
+
+      sh('input', 'keyevent', 'KEYCODE_HOME');
+      const old = pid();
+      sh('su', '0', 'kill', '-9', old);
+      // Gone for certain: a message handed to a process on its way out is lost with it.
+      for (const t0 = Date.now(); pid() === old; await sleep(250)) {
+        if (Date.now() - t0 > 20_000) throw new Error('the process was not killed');
+      }
+      const token = subscription.endpoint.split('/').pop();
+      const sealed = sealPush(subscription.keys, JSON.stringify({ v: 1, id: 7, title, body: 'notes.txt', tag: 'dt-7' }));
+      sh('am', 'broadcast', '-n', `${TEST_BROWSER}/sh.brf.filex.device.TestDistributor`, '-a', 'sh.brf.filex.device.DELIVER',
+        '--es', 'token', token, '--es', 'bytes', sealed.toString('base64url'));
+      const posted = () => sh('dumpsys', 'notification', '--noredact').includes(title);
+      for (const t0 = Date.now(); !posted(); await sleep(1000)) {
+        if (Date.now() - t0 > 60_000) throw new Error('no notification of the message');
+      }
+      if (pid() === old) throw new Error('the process was not killed');
+      sh('cmd', 'statusbar', 'expand-notifications');
+      tap(await until('the notification', (nodes) => nodes.find((n) => n.text === title), 20));
+      await until('notes.txt, where the notification leads', appNode((n) => n.text === 'notes.txt'), 60);
+
+      await menu('menu-settings');
+      await inPage(async (page) => {
+        const still = await spot(dev, page, '#set-push-on');
+        await turned(page, true);
+        tap(still);
+        await turned(page, false);
+        if (!push.seen.deleted) throw new Error('the server was not told that notifications are off');
+        tap(await spot(dev, page, '#settings-close'));
+      });
+      return 'build=release sealed_by=node';
+    } finally {
+      sh('cmd', 'statusbar', 'collapse');
+    }
+  }, { needs: ['UPGRADE'] });
+
+  if (args['without-backup-apk']) {
+    await step('NO_BACKUP', async () => {
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await menu('menu-settings', 40);
+      await inPage((page) => spot(dev, page, '#set-backup-on'));
+      install(args['without-backup-apk'], '-r');
+      sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+      await menu('menu-settings', 40);
+      const title = await inPage(async (page) => {
+        await spot(dev, page, '#set-wifi');
+        const [backup, words] = await page.evaluate("[document.getElementById('set-backup-on').getClientRects().length, document.getElementById('settings-title').textContent]");
+        if (backup) throw new Error('the camera backup is in the settings');
+        return words;
+      });
+      if (!/^(Sync and notifications|Eşitleme ve bildirimler)$/.test(title)) throw new Error(`the settings are named "${title}"`);
+      const asked = sh('dumpsys', 'package', APP).match(/READ_MEDIA_\w+|ACCESS_MEDIA_LOCATION|READ_EXTERNAL_STORAGE/g);
+      if (asked) throw new Error(`the package asks for ${[...new Set(asked)].join(', ')}`);
+      return `title=${JSON.stringify(title)}`;
+    }, { needs: ['UPGRADE'] });
+  }
+  push?.close();
 }
 
 // --- the instrumented tests ------------------------------------------------------
@@ -446,7 +857,7 @@ function runClass(cls) {
 }
 
 const classes = CLASSES.filter(wants);
-if (prepared && classes.length) {
+if (classes.length) {
   const ready = await step('INSTALL_DEBUG', async () => {
     if (!args['debug-apk'] || !args['test-apk']) throw new Error('needs --debug-apk and --test-apk');
     // The release is signed with another key than the debug build and its tests.
@@ -454,11 +865,16 @@ if (prepared && classes.length) {
     install(args['debug-apk']);
     install(args['test-apk'], '-r', '-t');
     return `version=${versionName()}`;
-  }, true);
+  }, { always: true, needs: ['PREPARE'] });
   if (ready) {
     for (const cls of classes) {
       await unlockScreen().catch((err) => console.log(`LOCK_SCREEN before ${cls}: ${err.message}`));
       runClass(cls);
+    }
+  } else {
+    for (const cls of classes) {
+      totals.broken++;
+      console.log(`CLASS=${cls} tests=0 passed=0 failures=0 skipped=0 SECS=0 broken="${failed.get('INSTALL_DEBUG')} failed, not run"`);
     }
   }
 }

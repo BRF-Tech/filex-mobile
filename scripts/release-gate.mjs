@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The release gate: a signed build is made only from a commit that is on
 // main and whose checks passed on GitHub: android-checks (unit tests, lint,
-// builds) and android-device-tests (the emulator run, scripts/device-test.mjs).
+// builds), android-device-tests (the emulator run, scripts/device-test.mjs) and
+// android-oldest-server (the same run against the oldest server accepted).
 // scripts/build-android-container.sh runs it before it signs anything.
 //
 //   node scripts/release-gate.mjs COMMIT [--repo OWNER/NAME] [--branch main]
@@ -14,7 +15,7 @@
 // pushed again.
 import { parseArgs } from './lib/device.mjs';
 
-const REQUIRED = ['android-checks', 'android-device-tests'];
+const REQUIRED = ['android-checks', 'android-device-tests', 'android-oldest-server'];
 const argv = process.argv.slice(2);
 const commit = argv[0] && !argv[0].startsWith('--') ? argv.shift() : '';
 const args = parseArgs(argv);

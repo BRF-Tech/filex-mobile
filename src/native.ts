@@ -48,6 +48,75 @@ export interface FolderPin {
   hasKey: boolean;
 }
 
+/**
+ * The camera-roll backup of one account: new photos (and videos, when asked)
+ * go to one folder on its server, in the background. Off until turned on.
+ */
+export interface BackupSettings {
+  enabled: boolean;
+  /** The server folder, `Files://Camera/Pixel 8`. */
+  folder: string;
+  wifiOnly: boolean;
+  chargingOnly: boolean;
+  includeVideos: boolean;
+}
+
+export interface BackupState extends BackupSettings {
+  /** False where this build or phone cannot do it; the rest is then the defaults. */
+  supported: boolean;
+  /** When a pass last finished (ms since the epoch), null before the first. */
+  lastRun: number | null;
+  /** Photos found on the phone and not on the server yet. */
+  pending: number;
+  uploaded: number;
+  failed: number;
+  /** Whose state it is (the event says it too). */
+  accountId?: string;
+  /** Android 14 and iOS let a person allow only some photos: `some` backs up just those. */
+  access?: 'all' | 'some' | 'none';
+  /** `waiting`: for Wi-Fi, for the charger or for the photo permission. */
+  state: 'off' | 'idle' | 'running' | 'waiting' | 'error';
+}
+
+/** Background transfers and folder sync of every account on this phone. */
+export interface SyncOptions {
+  wifiOnly: boolean;
+}
+
+/** The uploads going on in the background, of every account together. */
+export interface UploadState {
+  active: boolean;
+  /** Of `total` files, in this run. */
+  done: number;
+  total: number;
+  failed: number;
+}
+
+/** Notifications of one account while the app is closed. */
+export interface PushState {
+  supported: boolean;
+  enabled: boolean;
+  /**
+   * Why it is not on, when it is not: `server` (its filex does not offer it),
+   * `no-distributor` (Android: no UnifiedPush app installed), `permission`
+   * (notifications are off for the app), `failed` (the registration did not
+   * go through). Null when nothing is wrong.
+   */
+  reason: 'server' | 'no-distributor' | 'permission' | 'failed' | null;
+  /** Android: the UnifiedPush app that carries them. Null on iOS (APNs). */
+  distributor: string | null;
+}
+
+/**
+ * `id`: the server's notification, where the push did not say the path (Web
+ * Push carries none): GET /api/notifications has it (src/notification.ts).
+ */
+export interface OpenedNotification {
+  accountId: string;
+  path: string;
+  id?: number;
+}
+
 export interface FilexNativePlugin {
   /**
    * The sign-in page in the system browser. iOS: ASWebAuthenticationSession
@@ -127,6 +196,35 @@ export interface FilexNativePlugin {
   lockAccount(options: { account: string }): Promise<void>;
   /** Android 13 and later ask the person once; `granted` says whether notifications will show. */
   notificationPermission(): Promise<{ granted: boolean }>;
+  /**
+   * Shared files (their cached paths) to the folder on screen, going on with
+   * the app closed; the native side owns the copies from then on. `path` as
+   * the explorer says it. Rejects with nothing taken: `encrypted` (only the
+   * page can write there), `place` (no folder to upload to), `forbidden`,
+   * `refused`, `unreachable`, `locked`.
+   */
+  uploadInBackground(options: { accountId: string; path: string; files: string[] }): Promise<{ started: number }>;
+  /** The system's file picker, then the same (0: nothing was picked). */
+  pickUploads(options: { accountId: string; path: string }): Promise<{ started: number }>;
+  cancelUploads(): Promise<void>;
+  addListener(event: 'uploadState', fn: (state: UploadState) => void): Promise<PluginListenerHandle>;
+  getBackup(options: { accountId: string }): Promise<BackupState>;
+  /**
+   * Asks for the photo permission when it turns the backup on. Rejects with
+   * code `permission` (not allowed; nothing changed), `locked`, `encrypted`
+   * (the folder is end-to-end encrypted), `forbidden`, `refused` or `unreachable`.
+   */
+  setBackup(options: { accountId: string } & BackupSettings): Promise<BackupState>;
+  /** A pass now, over any network and without the charger: the person asked. */
+  backupNow(options: { accountId: string }): Promise<{ started: boolean }>;
+  addListener(event: 'backupState', fn: (state: BackupState) => void): Promise<PluginListenerHandle>;
+  getSyncOptions(): Promise<SyncOptions>;
+  setSyncOptions(options: SyncOptions): Promise<SyncOptions>;
+  getPush(options: { accountId: string }): Promise<PushState>;
+  /** Registers this phone with the account's server, or takes it off there. */
+  setPush(options: { accountId: string; enabled: boolean }): Promise<PushState>;
+  /** A notification was tapped (kept until a listener is there). `path` is empty when it names no file. */
+  addListener(event: 'notificationOpened', fn: (opened: OpenedNotification) => void): Promise<PluginListenerHandle>;
   /** The system save dialog (src/save.ts); no `targetId` when the person cancelled. */
   pickSaveTarget(options: { name: string }): Promise<{ targetId?: string }>;
   targetWrite(options: { targetId: string; data: string }): Promise<void>;

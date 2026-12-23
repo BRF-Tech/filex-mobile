@@ -30,6 +30,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
+import sh.brf.filex.backup.BackupCenter
+import sh.brf.filex.push.PushCenter
+import sh.brf.filex.transfer.BackgroundOptions
+import sh.brf.filex.transfer.UploadCenter
 
 /**
  * Folders kept on this phone, synced both ways in the background (the engine
@@ -59,7 +63,7 @@ class FolderSync private constructor(context: Context) {
             .writeTimeout(120, TimeUnit.SECONDS)
             .build()
     }
-    private val credentials by lazy { FolderCredentials(http, userAgent) }
+    internal val credentials by lazy { FolderCredentials(http, userAgent) }
     private val registry = PrefsStore(this.context, REGISTRY)
 
     // --- accounts -------------------------------------------------------
@@ -71,8 +75,11 @@ class FolderSync private constructor(context: Context) {
 
     fun server(id: AccountId): String? = registry.get("s.${id.value}")
 
+    /** Every account with something of its own here, as the page names it. */
+    fun accountKeys(): List<String> = registry.keys().filter { it.startsWith("a.") }.mapNotNull { registry.get(it) }
+
     /** The page's account in the engine's database, made on first use from `/api/auth/me`. */
-    private suspend fun ensureAccount(account: String, server: String, token: String): AccountId {
+    internal suspend fun ensureAccount(account: String, server: String, token: String): AccountId {
         val known = accountId(account)
         if (known != null && database.accountDao().get(known) != null) return known
         val me = try {
@@ -197,8 +204,18 @@ class FolderSync private constructor(context: Context) {
         for (pin in folderPins(id)) {
             if (pinId != null && pin.id != pinId) continue
             pins.markQueued(id, pin.id)
-            FolderSchedule.enqueue(context, id, pin.id, RunMode.MANUAL, replaceWhenIdle = true)
+            // The person asked for it now: over any network.
+            FolderSchedule.enqueue(context, id, pin.id, RunMode.MANUAL, replaceWhenIdle = true, anyNetwork = true)
         }
+    }
+
+    /** Folder sync, the uploads and the camera backup of every account, on a network that is not metered, or on any. */
+    fun setWifiOnly(on: Boolean) = runBlocking {
+        if (BackgroundOptions.wifiOnly(context) == on) return@runBlocking
+        BackgroundOptions.setWifiOnly(context, on)
+        FolderSchedule.networkChanged(context, database.pinDao().observeAll().first().filter { it.offlineEnabled && it.kind == PinKind.DIR })
+        UploadCenter.get(context).networkChanged()
+        BackupCenter.get(context).networkChanged()
     }
 
     /** Lets a folder go; `pending` when changes made here are not on the server yet and [discard] is false. */
@@ -263,6 +280,10 @@ class FolderSync private constructor(context: Context) {
 
     /** Sign-out: every folder key revoked where the server can, the copies and the account's rows gone. */
     fun forget(account: String, token: String?): JSObject = runBlocking {
+        // The camera backup and the uploads stop first: their keys are among the account's below.
+        BackupCenter.get(context).forget(account)
+        UploadCenter.get(context).forget(account)
+        PushCenter.get(context).forget(account, token)
         val id = accountId(account) ?: return@runBlocking JSObject().put("revoked", 0).put("left", 0)
         val server = server(id)
         var revoked = 0
