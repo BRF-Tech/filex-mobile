@@ -26,6 +26,7 @@ ios/App/App/config.xml
 ios/DerivedData/
 ios/App/Pods/
 ios/App/build/
+/build/ios/
 xcuserdata/
 
 # The explorer, copied from node_modules/@brftech/filex by scripts/copy-explorer.mjs

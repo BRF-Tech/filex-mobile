@@ -12,7 +12,7 @@ final class ShareInbox {
 
     static func root() throws -> URL {
         let fm = FileManager.default
-        guard let group = fm.containerURL(forSecurityApplicationGroupIdentifier: "group.sh.brf.filex") else {
+        guard let group = fm.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.id) else {
             throw CocoaError(.fileNoSuchFile)
         }
         let root = group.appendingPathComponent("Library/Caches/Incoming", isDirectory: true)
