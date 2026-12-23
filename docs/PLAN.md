@@ -104,15 +104,15 @@ into this repository. What is platform-specific:
 
 | | Android | iOS |
 |---|---|---|
-| Share to filex | `ACTION_SEND` / `SEND_MULTIPLE` intent filter (**in the PoC**) | Share Extension target + App Group |
-| Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only (**written, not compiled**) |
+| Share to filex | `ACTION_SEND` / `SEND_MULTIPLE` intent filter (**in the PoC**) | Share Extension target + App Group (`ios/App/Share`) |
+| Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only |
 | Sign-in browser | Custom Tab opened from the app's own activity (`FilexNativePlugin.openAuth`; the PoC used `@capacitor/browser`, whose 9.0.2 starts its own activity before setting the listener that activity reads, and on an Android 16 emulator opened nothing) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
-| Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+) |
+| Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+; `ios/App/Files`): one place in the Files app for each folder kept on the phone |
 | Camera-roll backup | WorkManager over MediaStore: when a photo is added, and every six hours | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
-| Uploads in the background | user-initiated data transfer job (API 34+) | background `URLSession` |
+| Uploads in the background | user-initiated data transfer job (API 34+) | `BGContinuedProcessingTask` (iOS 26+); on an older iOS while the app runs, and what is left at its next start |
 | Unlock | BiometricPrompt gating the Keystore key | Face ID / Touch ID gating the Keychain item |
 | Push | UnifiedPush (no Firebase) | APNs through a relay run by BRF Tech, encrypted end to end (below) |
-| Downloads, "open in" | `DownloadManager`, `ACTION_VIEW` | share sheet / `UIDocumentInteractionController` |
+| Downloads, "open in" | `DownloadManager`, `ACTION_VIEW` | the system's save dialog, share sheet, `UIDocumentInteractionController` |
 
 ### Privacy rule
 
@@ -332,6 +332,44 @@ In 1.0 on both platforms (decided).
   needs the server door in shared code point 5), `BGContinuedProcessingTask`
   for "Back up now", and the honest fallback Immich documents: backup is most
   reliable while the app is open.
+- The iOS backup has a key of its own that reaches the backup folder only and
+  cannot delete. A file name the folder already has belongs to the same photo
+  when the size (and the digest, where the server gives one) agrees; any other
+  photo gets a number. An edited photo goes as the original and, beside it,
+  `IMG_E1234`, as the phone names it; a Live Photo's film goes when videos do.
+
+### What iOS does differently
+
+- **A new place starts turned off.** iOS adds a File Provider place to the
+  Files app switched off, and only the person can switch it on there. Until
+  then nothing of the folder is fetched, so the app says it right after a
+  folder is kept, and again on "Sync now", with a button that opens Files.
+- **Open: a deletion in the Files app.** The code behind it is tested against
+  a live server, but the way through the Files app is not proven: in the
+  simulator iOS once turned the place on by itself, showed it as "Syncing
+  with filex Paused", and a deletion there never reached the extension; the
+  file came back. The screen test records this step as an expected failure
+  instead of requiring it. To be settled on a real iPhone or with a signed
+  build before the first release.
+- **Kept folders and the lock.** iOS cannot take a folder out of the Files app
+  for a while without deleting its copies (`isHidden` and `disconnect` are
+  macOS only). Keeping a folder of a locked account therefore says first that
+  anyone who can unlock the phone can open it there; the lock covers the app.
+- **"Kept" is as strong as iOS allows.** The "keep downloaded" policy is macOS
+  only too. The app reads every file of the folder once, which downloads it,
+  and does so again after a change; when the phone runs out of room iOS may
+  still remove copies, and the next pass brings them back.
+- **Deletions are not held.** Android's two-way sync holds a pass that would
+  delete a lot. In the Files app each deletion is the person's own act on one
+  item, and goes to the server's trash.
+- **Notifications** need the person's permission only when they turn them on
+  for an account. The Notification Service extension opens them with a key
+  that never leaves the phone (P-256 in the Keychain, this device only).
+- **The PhotoKit extension's `BackgroundUploadURLBase`.** Apple wants one fixed
+  address in `Info.plist`, which a self-hosted app does not have. It is used to
+  see whether there is a network, not as the destination: each upload names the
+  person's own server. The value is `https://www.apple.com`, so that the check,
+  too, reaches nobody but the phone's own maker.
 
 ## 4. Phases and dates
 
@@ -367,7 +405,7 @@ store work can start the day the D-U-N-S number arrives:
 | Open beta | Phase 1's content as signed APKs on GitHub Releases (Obtainium); this repository made public after a gitleaks run and an internal-name scan, GitHub Actions turned on | phase 1; both scans clean | about **2027-01-13** |
 | 2. Android native features | Camera-roll backup (WorkManager), uploads that continue in the background (user-initiated data transfer jobs), DocumentsProvider, UnifiedPush; the explorer moved to the filex release carrying §3 points 1-4; each piece ships in the next beta when it is ready | filex: §3 points 1-4 and the UnifiedPush half of 6 | 2027-01-04 → **2027-01-29** |
 | 3. Android 1.0 preparation | F-Droid metadata and its merge request, with the explorer buildable from source (§8); the review server live (§5); English store listing and screenshots, looked at; the privacy policy page on docs.filex.sh | the open beta | 2027-02-01 → **2027-02-12** |
-| 4. iOS | Compile and fix on GitHub Actions `macos-26`; extension targets added by script (Share, File Provider, Notification Service, PhotoKit upload); `ASWebAuthenticationSession`; Keychain + Face ID; backup; the APNs relay and end-to-end encrypted push | the open beta (public repository); filex: §3 point 5 and the relay half of 6; the relay service running | 2027-02-15 → **2027-03-26** |
+| 4. iOS (**built ahead of its date, 2026-12-23**: compiled, archived without a signature and tested in the simulator on GitHub Actions; what needs the Apple account is listed in §7) | Compile and fix on GitHub Actions `macos-26`; extension targets added by script (Share, File Provider, Notification Service, PhotoKit upload); `ASWebAuthenticationSession`; Keychain + Face ID; backup; the APNs relay and end-to-end encrypted push | the open beta (public repository); filex: §3 point 5 and the relay half of 6; the relay service running | 2027-02-15 → **2027-03-26** |
 
 ### Distribution track
 
@@ -516,14 +554,16 @@ app sends nothing to BRF Tech, and the push relay discards what it forwards.
 Nextcloud and Immich both show "Data Not Collected" [S30].
 
 **Privacy manifest** (`PrivacyInfo.xcprivacy`, required since 2024-05-01 for
-"required reason" APIs [S31]): declare UserDefaults (`CA92.1`, used by
-Capacitor's preferences) and the file timestamp and disk space reasons the
-backup and the File Provider touch (exact codes to be checked against Apple's
-list) [S32].
+"required reason" APIs [S31][S32]): the app and every extension carry the same
+one. UserDefaults `CA92.1` (the app's own settings); file timestamps `C617.1`
+(files in the app's and the App Group's own folders) and `3B52.1` (files the
+person picked or shared). Nothing asks for disk space or boot time. No data
+types, no tracking.
 
 **Export compliance** [S33][S34]. filex's interface encrypts in JavaScript
 (end-to-end folders: AES / AES-SIV), an industry-standard algorithm not
-provided by the OS. Apple's table puts that in the middle row: no CCATS, but a
+provided by the OS. The native part uses only Apple's CryptoKit, to open
+notifications (RFC 8291: ECDH P-256, HKDF-SHA-256, AES-128-GCM). Apple's table puts that in the middle row: no CCATS, but a
 **French encryption declaration** if the app is offered in France. US annual
 self-classification reports for mass-market items were dropped in 2021 [S35]
 (whether filex's code counts as mass market or as published open source is a
@@ -543,27 +583,65 @@ submission).
 ## 7. iOS build environment
 
 iOS apps are built, signed and uploaded only on macOS with Xcode. What can be
-done without it, and was done here: `npx cap add ios` (Capacitor 9 with Swift
-Package Manager) generates the Xcode project on Linux; the Swift code is
-written; nothing is compiled, signed, run in a simulator or uploaded.
+done without it: `npx cap add ios` (Capacitor 9 with Swift Package Manager)
+generates the Xcode project on Linux, and so does the script that describes
+its targets.
 
-**Decided (2026-12-09): no Mac of our own and no rented Mac.** iOS work starts
-with phase 4, after the Android open beta has made this repository public,
-and runs on GitHub Actions `macos-26` runners, free for public
-repositories [S41][S43]:
+**Decided (2026-12-09): no Mac of our own and no rented Mac.** iOS work runs on
+GitHub Actions, free for public repositories [S41][S43] (`ios.yml`), and the
+same script builds on any MacBook:
 
-- Extension targets (Share, File Provider, Notification Service, PhotoKit
-  upload) are added by a script in this repository rather than in Xcode's
-  target editor - the `xcodeproj` Ruby library that CocoaPods and fastlane use
-  edits `project.pbxproj` without Xcode (that it runs on Linux is to be
-  confirmed in phase 4) - so each change is a reviewable diff.
-- CI compiles, runs the unit tests and a simulator run (XCUITest, with
-  screenshots kept as artifacts) on every push; fastlane uploads to TestFlight
-  headless with an App Store Connect API key (key id, issuer id, `.p8` in the
-  vault and as an Actions secret) [S54].
+- `scripts/ios/build.sh` is the only way it is built: it says what the Mac
+  lacks, builds for the simulator, runs the unit and screen tests against a
+  filex server of its own (screenshots kept), and makes a device archive
+  without a signature. It installs nothing, writes only under `build/ios` and
+  `node_modules` of the checkout, deletes the simulator it made, and
+  `clean --yes` removes the rest.
+- `scripts/ios/project.rb` describes the Xcode project (targets, extensions,
+  settings, versions from `package.json`) with the `xcodeproj` Ruby library.
+  It runs on Linux and Windows too, always writes the same file, and CI fails
+  when the committed project is not what it describes, or when a method of
+  `src/native.ts` has no Swift half.
+- Two runners: `macos-26` (Xcode 26.6) runs the tests; `xcode-27` (Xcode 27.1)
+  makes the device archive. Capacitor 9 asks for Xcode 27, and the iOS 27
+  protocol of the PhotoKit extension is compiled only there.
 - Real iPhones test through TestFlight internal testing.
 - If something can only be solved interactively in Xcode, a Mac rented by
   the day is the fallback, and the owner is asked first.
+
+**On a borrowed MacBook**: the source and the build only. No certificate, key,
+provisioning profile or password is copied to it, and nobody signs in to an
+Apple account on it for filex. It needs macOS 26.2 or later with Xcode 26.4-26.6
+(Apple silicon, or one of the last Intel models macOS 26 still runs on), or
+macOS 26.6 with Xcode 27 (Apple silicon only); an iOS simulator in that Xcode;
+Node 22 or later; and 25 GB free besides Xcode. No Homebrew, no CocoaPods.
+
+**Signing, once the Apple account exists** (nothing of it is set up yet). It
+happens on GitHub Actions only:
+
+1. In the developer portal: the App ID `sh.brf.filex` with App Groups and Push
+   Notifications, the ids `sh.brf.filex.Share`, `.Files`, `.Notify` and
+   `.PhotoBackup` with App Groups, and the group `group.sh.brf.filex`.
+   (`-allowProvisioningUpdates` creates what is missing.)
+2. An App Store Connect API key (role App Manager) goes to the vault and to
+   three secrets of a protected GitHub **environment** `app-store` (required
+   reviewer: the owner; allowed branches: `main` and release tags):
+   `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID`; the team id is a variable.
+3. A separate workflow, started by hand only (`workflow_dispatch`), writes the
+   key to a file in the runner's temporary folder, runs `scripts/ios/build.sh
+   ipa` (Xcode's cloud signing: no certificate file exists anywhere), uploads
+   the `.ipa` with `xcrun altool --upload-app` and the same key, and removes
+   the file in an `always()` step. `ios.yml` keeps running without secrets.
+4. The APNs key is a different `.p8` and goes to the push relay only, never
+   to this repository.
+
+**Not measured until then**: a push through Apple's real gateway, and iOS
+starting the extension for it (`simctl push` shows the relay's line without
+it; the tests run the extension's code themselves); the App Group
+and the shared Keychain items under a real signature (the simulator enforces
+neither); the PhotoKit upload extension, which only a device runs, with a
+server that has the resumable-upload door; Face ID on a device; background
+refresh and `BGContinuedProcessingTask` as a real iPhone schedules them.
 
 The options that were compared:
 
@@ -736,8 +814,8 @@ optional; F-Droid follows in phase 3.**
    assumed (§4).
 4. **Name**: "filex" on the home screen; the store title is set at listing
    time, after checking which names are free.
-5. **iOS build path**: GitHub Actions `macos-26` once the repository is
-   public, starting with the Android beta; no Mac bought or rented (§7).
+5. **iOS build path**: GitHub Actions (`macos-26`, `xcode-27`); no Mac bought
+   or rented; a borrowed MacBook may build, never sign (§7).
 6. **iOS push**: in 1.0, through an APNs relay run by BRF Tech that keeps
    nothing and cannot read the messages (§3).
 7. **Which explorer**: isolated server site first, bundled backup.
