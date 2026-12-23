@@ -1,0 +1,258 @@
+import Capacitor
+import Photos
+import UIKit
+
+/// The backup while the app runs: after it opens, and for "Back up now",
+/// where iOS 26 keeps it going behind a progress line of its own. The rest of
+/// the time iOS 26.1 and later uploads through PhotoBackup/, the PhotoKit extension.
+actor BackupRunner {
+    static let shared = BackupRunner()
+    static let changed = Notification.Name("filex.backup")
+
+    private var running: [String: Task<Bool, Never>] = [:]
+
+    nonisolated func startAutomatic() {
+        Task {
+            guard let accounts = try? BackupBook.shelf().read().accounts else { return }
+            for entry in accounts where entry.enabled {
+                await Self.switchExtension()
+                if entry.chargingOnly, !(await Self.charging()) { await self.settle(entry.account, "waiting"); continue }
+                _ = await self.start(entry.account, asked: false, progress: nil)
+            }
+        }
+    }
+
+    @MainActor static func charging() -> Bool {
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        // The simulator has no battery.
+        return UIDevice.current.batteryState != .unplugged
+    }
+
+    func isRunning(_ account: String) -> Bool { running[account] != nil }
+
+    /// A pass; one at a time for an account. `asked`: over any network.
+    @discardableResult
+    func start(_ account: String, asked: Bool, progress: Progress?) -> Task<Bool, Never>? {
+        if let task = running[account] { return task }
+        guard let entry = try? BackupBook.shelf().read()[account], entry.enabled else { return nil }
+        let task = Task { await self.pass(entry, asked: asked, progress: progress) }
+        running[account] = task
+        Self.tell(account)
+        return task
+    }
+
+    func stop(_ account: String) async {
+        guard let task = running[account] else { return }
+        task.cancel()
+        _ = await task.value
+    }
+
+    private func settle(_ account: String, _ state: String, ran: Bool = false) {
+        try? BackupBook.shelf().change {
+            $0.edit(account) {
+                $0.state = state
+                if ran { $0.lastRun = Int64(Date().timeIntervalSince1970 * 1000) }
+            }
+        }
+        Self.tell(account)
+    }
+
+    private nonisolated static func tell(_ account: String) {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: account) }
+    }
+
+    private func pass(_ entry: BackupAccount, asked: Bool, progress: Progress?) async -> Bool {
+        defer { running[entry.account] = nil }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited, let token = SharedKeychain.load(entry.keyName) else {
+            settle(entry.account, status == .authorized || status == .limited ? "error" : "waiting")
+            return false
+        }
+        let client = ServerClient(server: entry.server, token: String(decoding: token, as: UTF8.self), wifiOnly: !asked && (entry.wifiOnly || KeptFolders.wifiOnly))
+        // Leaving the app gives the file being sent a little time to finish.
+        let time = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "filex backup") }
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(time) } }
+        do {
+            let ledger = try BackupLedger()
+            let missing = try BackupPhotos.missing(entry, ledger)
+            progress?.totalUnitCount = Int64(max(missing.count, 1))
+            guard !missing.isEmpty else { settle(entry.account, "idle", ran: true); return true }
+            var there = try await client.list(entry.folder)
+            if let resumable = await client.takesSystemUploads(), resumable != entry.resumable {
+                try BackupBook.shelf().change { $0.edit(entry.account) { $0.resumable = resumable } }
+                await Self.switchExtension()
+            }
+            var failed = 0
+            for asset in missing {
+                try Task.checkCancellation()
+                do {
+                    try await send(asset, entry, client, ledger, &there)
+                } catch let error as ServerError where [.unreachable, .refused, .full, .missing].contains(error) {
+                    throw error
+                } catch let error as CancellationError { throw error } catch { failed += 1 }
+                progress?.completedUnitCount += 1
+                Self.tell(entry.account)
+            }
+            settle(entry.account, failed == 0 ? "idle" : "error", ran: true)
+            return failed == 0
+        } catch {
+            let waits = error is CancellationError || error as? ServerError == .unreachable
+            settle(entry.account, waits ? "waiting" : "error")
+            return false
+        }
+    }
+
+    private func send(_ asset: PHAsset, _ entry: BackupAccount, _ client: ServerClient, _ ledger: BackupLedger, _ there: inout [ServerFile]) async throws {
+        let id = asset.localIdentifier, modified = BackupPhotos.modified(asset)
+        let done = Set(try ledger.parts(entry.account, asset: id, modified: modified).filter { $0.state == .done }.map(\.part))
+        for part in BackupPhotos.parts(of: asset, includeVideos: entry.includeVideos) where !done.contains(part.kind) {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            do {
+                let options = PHAssetResourceRequestOptions()
+                options.isNetworkAccessAllowed = true
+                try await PHAssetResourceManager.default().writeData(for: part.resource, toFile: file, options: options)
+                // The extension may have sent this very photo: then it is found, not sent again.
+                let landed = try await client.send(file, as: part.name, into: entry.folder, there: &there, trustSize: true)
+                try ledger.set(entry.account, asset: id, part: part.kind, modified: modified, remote: ServerPath.join(entry.folder, landed), state: .done)
+            } catch {
+                if !(error is CancellationError), error as? ServerError != .unreachable {
+                    try? ledger.set(entry.account, asset: id, part: part.kind, modified: modified, remote: "", state: .failed)
+                }
+                throw error
+            }
+        }
+        try BackupPhotos.close(asset, entry, ledger)
+    }
+
+    // --- "Back up now" --------------------------------------------------
+
+    func now(_ account: String) async -> Bool {
+        if running[account] != nil { return true }
+        guard (try? BackupBook.shelf().read()[account])?.enabled == true, BackupPhotos.access != "none" else { return false }
+        try? BackupLedger().retry(account)
+        if KeepGoing.start(title: AppGroup.say("Camera backup", "Kamera yedeği"),
+                           subtitle: AppGroup.say("Sending photos to your filex", "Fotoğraflar filex'ine gönderiliyor"),
+                           work: { await self.start(account, asked: true, progress: $0)?.value ?? false },
+                           stop: { await self.stop(account) }) { return true }
+        return start(account, asked: true, progress: nil) != nil
+    }
+
+    // --- the PhotoKit extension -----------------------------------------
+
+    /// On while an account backs up to a server that takes the system's
+    /// uploads and the app may see the whole library; off otherwise.
+    static func switchExtension() async {
+        guard #available(iOS 26.1, *) else { return }
+        let accounts = (try? BackupBook.shelf().read().accounts) ?? []
+        let library = PHPhotoLibrary.shared()
+        let want = accounts.contains { $0.enabled && $0.resumable } && PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
+        guard want != library.uploadJobExtensionEnabled else { return }
+        do { try library.setUploadJobExtensionEnabled(want) } catch { NSLog("filex: photo upload extension: %@", String(describing: error)) }
+    }
+
+    /// Its key ends on the server; what was backed up is remembered, for turning it on again.
+    func turnOff(_ account: String, token: String?) async -> ServerClient.Revocation? {
+        await stop(account)
+        guard let shelf = try? BackupBook.shelf(), let entry = shelf.read()[account], entry.enabled else { return nil }
+        let outcome = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: token)
+        try? shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
+        await Self.switchExtension()
+        Self.tell(account)
+        return outcome
+    }
+
+    func forget(_ account: String, token: String?) async -> ServerClient.Revocation? {
+        let outcome = await turnOff(account, token: token)
+        guard let shelf = try? BackupBook.shelf() else { return outcome }
+        try? shelf.change { $0.drop(account) }
+        try? BackupLedger().forget(account)
+        return outcome
+    }
+}
+
+extension FilexNativePlugin {
+    func watchBackup() {
+        NotificationCenter.default.addObserver(forName: BackupRunner.changed, object: nil, queue: nil) { [weak self] note in
+            guard let self, let account = note.object as? String, self.hasListeners("backupState") else { return }
+            Task { if let state = try? await self.backupState(account) { self.notifyListeners("backupState", data: state) } }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
+            BackupRunner.shared.startAutomatic()
+        }
+    }
+
+    private func backupState(_ account: String) async throws -> [String: Any] {
+        let known = try BackupBook.shelf().read()[account]
+        let folder = known == nil ? await suggestedFolder(account) : ""
+        let entry = known ?? BackupAccount(account: account, server: "", folder: folder, enabled: false)
+        let ledger = try BackupLedger()
+        let counts = try ledger.counts(account)
+        let access = BackupPhotos.access
+        let running = await BackupRunner.shared.isRunning(account)
+        return ["accountId": account, "supported": true, "enabled": entry.enabled, "folder": entry.folder, "wifiOnly": entry.wifiOnly,
+                "chargingOnly": entry.chargingOnly, "includeVideos": entry.includeVideos, "lastRun": entry.lastRun ?? NSNull(),
+                "pending": entry.enabled && access != "none" ? try BackupPhotos.missing(entry, ledger).count : 0,
+                "uploaded": counts.uploaded, "failed": counts.failed, "access": access,
+                "state": !entry.enabled ? "off" : running ? "running" : access == "none" ? "waiting" : entry.state]
+    }
+
+    /// `Files://Camera/iPhone`: on the first storage the account sees.
+    private func suggestedFolder(_ account: String) async -> String {
+        guard let session, session.account == account,
+              let storage = try? await ServerClient(server: session.server, token: session.token).storages().first else { return "" }
+        return storage + "://Camera/" + PhoneNames.clean(await MainActor.run { UIDevice.current.name }, fallback: "iPhone")
+    }
+
+    @objc func getBackup(_ call: CAPPluginCall) {
+        answer(call) { [self] in try await backupState(call.getString("accountId") ?? "") }
+    }
+
+    @objc func backupNow(_ call: CAPPluginCall) {
+        answer(call) { ["started": await BackupRunner.shared.now(call.getString("accountId") ?? "")] }
+    }
+
+    @objc func setBackup(_ call: CAPPluginCall) {
+        answer(call) { [self] in
+            let account = call.getString("accountId") ?? ""
+            let session = try session(call, "accountId")
+            guard call.getBool("enabled") == true else {
+                _ = await BackupRunner.shared.turnOff(account, token: session.token)
+                return try await backupState(account)
+            }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard status == .authorized || status == .limited else { throw ServerError.because("permission") }
+            guard let folder = ServerPath.clean(call.getString("folder") ?? ""), !folder.hasSuffix("://") else { throw CocoaError(.fileNoSuchFile) }
+            let shelf = try BackupBook.shelf()
+            let client = ServerClient(server: session.server, token: session.token)
+            var entry = shelf.read()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
+            await BackupRunner.shared.stop(account)
+            if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
+                try await client.makeFolders(folder)
+                let place = try await client.look(folder)
+                if place.encrypted { throw ServerError.because("encrypted") }
+                if place.readOnly { throw ServerError.forbidden }
+                let device = await MainActor.run { Self.deviceName }
+                let key = try await client.mint(label: KeyLabel.make("backup", device: device, folder: folder), verbs: "read,write", folder: folder)
+                if !entry.folder.isEmpty {
+                    _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: session.token)
+                    // Another folder has none of the photos yet.
+                    try BackupLedger().forget(account)
+                }
+                try SharedKeychain.save(Data(key.token.utf8), as: entry.keyName)
+                entry.keyId = key.id
+                entry.folder = folder
+            }
+            entry.wifiOnly = call.getBool("wifiOnly") ?? entry.wifiOnly
+            entry.chargingOnly = call.getBool("chargingOnly") ?? entry.chargingOnly
+            entry.includeVideos = call.getBool("includeVideos") ?? entry.includeVideos
+            entry.enabled = true
+            entry.state = "idle"
+            entry.resumable = await client.takesSystemUploads() ?? false
+            try shelf.change { $0.put(entry) }
+            BackupRunner.shared.startAutomatic()
+            return try await backupState(account)
+        }
+    }
+
+}
