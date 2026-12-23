@@ -220,8 +220,9 @@ async function toConnect() {
   await keyboardDown();
 }
 
-async function menu(itemId) {
-  tap(await until('the menu button', byId('menu-button'), 10));
+/** `wait`: 40 for an app that was just started; its first screen read alone can take over 8 s. */
+async function menu(itemId, wait = 10) {
+  tap(await until('the menu button', byId('menu-button'), wait));
   tap(await until('the menu', (all) => { const n = byId(itemId)(all); return shown(n) && n; }, 10));
 }
 
@@ -786,11 +787,11 @@ if (wants('upgrade')) {
   if (args['without-backup-apk']) {
     await step('NO_BACKUP', async () => {
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
-      await menu('menu-settings');
+      await menu('menu-settings', 40);
       await inPage((page) => spot(dev, page, '#set-backup-on'));
       install(args['without-backup-apk'], '-r');
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
-      await menu('menu-settings');
+      await menu('menu-settings', 40);
       const title = await inPage(async (page) => {
         await spot(dev, page, '#set-wifi');
         const [backup, words] = await page.evaluate("[document.getElementById('set-backup-on').getClientRects().length, document.getElementById('settings-title').textContent]");
