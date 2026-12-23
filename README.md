@@ -292,6 +292,7 @@ accepts only commits that passed both:
 | 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |
 | The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
 | A PDF opened from the list goes to another app on the phone (the explorer cannot draw one in Android's WebView), the pdf.js in the app draws a page, and the page and its workers ask nothing of any address but the server's | `PDF` step |
+| A 3D model packed with Draco and a Lottie animation, opened from the list, ask nothing of any address but the server's | `PREVIEWS` step |
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
 | The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |

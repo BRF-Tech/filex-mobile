@@ -53,6 +53,8 @@
 //                  (the explorer's preview cannot draw one in a WebView), the
 //                  app's own pdf.js draws its page, and until then nothing is
 //                  asked of any address but the server's
+//   PREVIEWS       a 3D model packed with Draco and a Lottie animation opened
+//                  from the list: again no address but the server's
 //   PUSH           notifications turned on in the settings of the release build,
 //                  the app's process killed, a message encrypted for the phone
 //                  sent through the stand-in UnifiedPush app: the notification
@@ -79,6 +81,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makePdf } from './ci/make-pdf.mjs';
+import { makeDracoModel, makeLottie } from './ci/make-previews.mjs';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
@@ -292,6 +295,32 @@ async function inPage(work) {
   } finally {
     page.close();
   }
+}
+
+/** The page loaded again with its requests counted from here, and `name` in the new list (not the old one still on the screen). */
+async function reloaded(page, name) {
+  page.requests.length = 0;
+  await page.send('Page.enable');
+  await page.evaluate('window.beforeReload = true');
+  await page.send('Page.reload');
+  for (const t0 = Date.now(); !(await page.evaluate(`!window.beforeReload && Boolean(document.querySelector('[data-fe-path="Files://${name}"]'))`).catch(() => false)); await sleep(500)) {
+    if (Date.now() - t0 > 60_000) throw new Error(`${name} is not in the list after the reload`);
+  }
+  await sleep(3000);
+}
+
+/** A tap on a file of the list: on its name, left of the row's middle and above it. */
+async function openRow(page, name) {
+  const row = await spot(dev, page, `[data-fe-path="Files://${name}"]`);
+  tap({ ...row, x: row.x - (row.w >> 2), y: row.y - (row.h >> 2) });
+}
+
+/** Fails when the page or a worker of it asked any address but the app's own and the server's. */
+function onlyTheServer(page) {
+  const own = new Set([new URL(address).origin, 'https://localhost']);
+  const others = [...new Set(page.requests.filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).origin).filter((o) => !own.has(o)))];
+  if (others.length) throw new Error(`requests went to ${others.join(', ')}`);
+  if (!page.requests.some((u) => u.startsWith(new URL(address).origin))) throw new Error('no request was seen at all');
 }
 
 /** Connect's saved account of `email` (not its sign-out button). */
@@ -596,18 +625,8 @@ if (wants('upgrade')) {
     await until('the menu button', byId('menu-button'), 40);
     const page = await webview(ADB, args.serial, pid());
     try {
-      page.requests.length = 0;
-      await page.send('Page.enable');
-      await page.evaluate('window.beforeReload = true');
-      await page.send('Page.reload');
-      // The new page's list, not the old one's still on the screen; the steps before have put files above the PDF.
-      for (const t0 = Date.now(); !(await page.evaluate(`!window.beforeReload && Boolean(document.querySelector('[data-fe-path="Files://page.pdf"]'))`).catch(() => false)); await sleep(500)) {
-        if (Date.now() - t0 > 60_000) throw new Error('page.pdf is not in the list after the reload');
-      }
-      await sleep(3000);
-      const row = await spot(dev, page, '[data-fe-path="Files://page.pdf"]');
-// Its name, left of the middle and above it.
-      tap({ ...row, x: row.x - (row.w >> 2), y: row.y - (row.h >> 2) });
+      await reloaded(page, 'page.pdf');
+      await openRow(page, 'page.pdf');
       // The explorer's own words that this WebView draws no PDF, with a way to another app.
       const other = await spot(dev, page, '.fe-preview__fallback a[target="_blank"]', 30);
       // The app's pdf.js, as an app's own page (signing) loads it: lib/pdfjsLoader names the CDN when nobody named a worker.
@@ -627,10 +646,7 @@ if (wants('upgrade')) {
         for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 150) n++;
         return n / (data.length / 4);
       })()`);
-      const own = new Set([new URL(address).origin, 'https://localhost']);
-      const others = [...new Set(page.requests.filter((u) => /^(https?|wss?):/.test(u)).map((u) => new URL(u).origin).filter((o) => !own.has(o)))];
-      if (others.length) throw new Error(`requests went to ${others.join(', ')}`);
-      if (!page.requests.some((u) => u.startsWith(new URL(address).origin))) throw new Error('no request was seen at all');
+      onlyTheServer(page);
       if (!page.requests.some((u) => /\/pdf\.worker\.min\.mjs$/.test(u))) throw new Error('the worker was not seen');
       // The square is 40,000 of the page's 484,704 points.
       if (!(part > 0.07 && part < 0.12)) throw new Error(`the page was not drawn (dark part: ${part})`);
@@ -644,6 +660,47 @@ if (wants('upgrade')) {
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
       await until('the menu button', byId('menu-button'), 40);
       return `requests=${page.requests.length} others=0 dark=${part.toFixed(3)} opened_in=another_app`;
+    } finally {
+      page.close();
+    }
+  }, { needs: ['UPGRADE'] });
+
+  await step('PREVIEWS', async () => {
+    const stamp = `${Date.now()}`;
+    const model = `dt-${stamp}.glb`;
+    const lottie = `dt-${stamp}.json`;
+    const cookie = await api.login(args['admin-email'], adminPassword);
+    for (const [name, bytes] of [[model, makeDracoModel()], [lottie, makeLottie(`lottie ${stamp}`)]]) {
+      const form = new FormData();
+      form.append('path', 'Files://');
+      form.append('file[]', new Blob([bytes]), name);
+      const res = await fetch(`${args['host-server'].replace(/\/$/, '')}/api/files/manager?action=upload&path=${encodeURIComponent('Files://')}`, { method: 'POST', headers: { Cookie: cookie }, body: form });
+      if (!res.ok) throw new Error(`${name} to the server: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    }
+    await until('the menu button', byId('menu-button'), 40);
+    const page = await webview(ADB, args.serial, pid());
+    try {
+      await reloaded(page, model);
+      const shown = [];
+      for (const [name, there] of [
+        // Drawn, or the explorer's own words that it cannot be shown here.
+        [model, "document.querySelector('.filex-viewer-3d model-viewer') ? 'drawn' : document.querySelector('.filex-viewer-3d .filex-viewer-fallback p') && !document.querySelector('.filex-viewer-3d .filex-viewer-fallback__icon--spin') ? 'not_shown_here' : ''"],
+        [lottie, `[...document.querySelectorAll('.fe-preview')].some((el) => el.textContent.includes('lottie ${stamp}')) ? 'text' : document.querySelector('.fe-preview canvas, .fe-preview svg.lottie') ? 'drawn' : ''`],
+      ]) {
+        await openRow(page, name);
+        let how = '';
+        for (const t0 = Date.now(); !(how = await page.evaluate(there)); await sleep(500)) {
+          if (Date.now() - t0 > 40_000) throw new Error(`no preview of ${name}`);
+        }
+        // What the preview asks for once it is there.
+        await sleep(5000);
+        onlyTheServer(page);
+        if (!page.requests.some((u) => u.startsWith(new URL(address).origin) && u.includes(encodeURIComponent(name)))) throw new Error(`${name} was not asked of the server`);
+        shown.push(how);
+        await page.evaluate("document.querySelector('filex-explorer').closeTopLayer()");
+        await sleep(1000);
+      }
+      return `requests=${page.requests.length} others=0 draco_model=${shown[0]} lottie=${shown[1]}`;
     } finally {
       page.close();
     }
