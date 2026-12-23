@@ -78,6 +78,9 @@ class BackupTest {
 
     private fun Person.awaitPhoto(folder: RemotePath, name: String, bytes: ByteArray, seconds: Int = 240) {
         eventually("$name in $folder", seconds, step = 2000) { if (name in names(folder)) true else null }
+        // The server lists a large file once it has all of it, a moment before it is in its
+        // place: read then, it ends early. The phone waits for that before it calls it sent.
+        eventually("$name sent, as the phone sees it", 60) { if (state(this).getInt("pending") == 0) true else null }
         assertArrayEquals("$name is the photo's own bytes", bytes, read(folder.child(name)))
     }
 
