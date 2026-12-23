@@ -14,7 +14,6 @@
  * `suggestedName`, the handle's `createWritable` and `remove`, the stream's
  * `write`, `close` and `abort`.
  */
-import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative } from './native';
 
 /** Each write crosses the bridge as base64 in pieces of at most this many bytes. */
@@ -99,7 +98,7 @@ export function baseName(path: string): string {
 
 /** Android only, with the native bridge; a browser keeps its own. */
 export function installSavePicker(): void {
-  if (!hasNative() || Capacitor.getPlatform() !== 'android') return;
+  if (!hasNative()) return;
   Object.defineProperty(window, 'showSaveFilePicker', {
     configurable: true,
     writable: true,

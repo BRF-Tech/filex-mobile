@@ -5,8 +5,8 @@ import { FilexNative, hasNative, type FolderPin } from './native';
 import { s } from './strings';
 
 export const supportsPins = () => hasNative() && Capacitor.isNativePlatform();
-/** Kept folders have their native half on Android only so far (android/…/sync). */
-export const supportsFolders = () => supportsPins() && Capacitor.getPlatform() === 'android';
+/** Kept folders: android/…/sync, ios/App/Files. */
+export const supportsFolders = supportsPins;
 
 interface FileSelection { path: string; basename: string; type: string }
 
@@ -67,6 +67,8 @@ export function folderError(err: unknown): string {
   if (code === 'forbidden') return s.folderForbidden;
   if (code === 'unreachable') return s.folderUnreachable;
   if (code === 'refused') return s.signedOut;
+  // iOS asks before a locked account's folder goes to the Files app; "no" is not a failure.
+  if (code === 'cancelled') return '';
   return s.folderFailed;
 }
 
