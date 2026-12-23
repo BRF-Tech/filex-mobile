@@ -684,7 +684,7 @@ if (wants('upgrade')) {
       const shown = [];
       for (const [name, there] of [
         // Drawn, or the explorer's own words that it cannot be shown here.
-        [model, "document.querySelector('.filex-viewer-3d model-viewer') ? 'drawn' : document.querySelector('.filex-viewer-3d .filex-viewer-fallback p') && !document.querySelector('.filex-viewer-3d .filex-viewer-fallback__icon--spin') ? 'not_shown_here' : ''"],
+        [model, "document.querySelector('.filex-viewer-3d model-viewer') ? 'drawn' : document.querySelector('.filex-viewer-3d .filex-viewer-fallback p') && !document.querySelector('.filex-viewer-3d .filex-viewer-fallback__icon--spin') ? `says ${JSON.stringify(document.querySelector('.filex-viewer-3d .filex-viewer-fallback p').textContent.trim())}` : ''"],
         [lottie, `[...document.querySelectorAll('.fe-preview')].some((el) => el.textContent.includes('lottie ${stamp}')) ? 'text' : document.querySelector('.fe-preview canvas, .fe-preview svg.lottie') ? 'drawn' : ''`],
       ]) {
         await openRow(page, name);
