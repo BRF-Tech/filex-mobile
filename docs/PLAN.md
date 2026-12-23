@@ -303,7 +303,8 @@ own weekly release rounds.
      Basis decoders and names a Lottie loader on `cdn.jsdelivr.net`. The
      package 0.73.2 leaves model-viewer out, so the app says a model cannot be
      shown and asks nobody. A package that brings it has to bring the
-     decoders too: `tests/explorer-addresses.test.mjs` stops on a new CDN
+     decoders too, and to load the model with the host's key: 0.73.2 hands
+     model-viewer the bare address, which a bearer host's server refuses: `tests/explorer-addresses.test.mjs` stops on a new CDN
      address in the package, the `PREVIEWS` device test on a request to one.
    - A PDF in the preview, which Android's WebView does not draw: pdf.js there.
    - `fill` and the `theme-change` event (`{ mode, dark }`) in place of the

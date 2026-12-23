@@ -695,7 +695,8 @@ if (wants('upgrade')) {
         // What the preview asks for once it is there.
         await sleep(5000);
         onlyTheServer(page);
-        if (!page.requests.some((u) => u.startsWith(new URL(address).origin) && u.includes(encodeURIComponent(name)))) throw new Error(`${name} was not asked of the server`);
+        // Without a viewer for it, the file itself is not asked for either.
+        if (!how.startsWith('says') && !page.requests.some((u) => u.startsWith(new URL(address).origin) && u.includes(name))) throw new Error(`${name} was not asked of the server`);
         shown.push(how);
         await page.evaluate("document.querySelector('filex-explorer').closeTopLayer()");
         await sleep(1000);
