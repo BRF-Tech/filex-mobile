@@ -1,0 +1,279 @@
+import BackgroundTasks
+import Capacitor
+import Network
+import UIKit
+
+/// Work the person started that goes on when the app is left: iOS 26 shows
+/// its progress and its Stop itself. False on an older iOS, or when the
+/// system has no room now; then the work runs in the app.
+enum KeepGoing {
+    static func start(title: String, subtitle: String, work: @escaping (Progress) async -> Bool, stop: @escaping () async -> Void) -> Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        let id = "sh.brf.filex.work." + UUID().uuidString
+        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: nil) { task in
+            guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+            Task { task.setTaskCompleted(success: await work(task.progress)) }
+            task.expirationHandler = { Task { await stop() } }
+        }
+        guard registered else { return false }
+        let request = BGContinuedProcessingTaskRequest(identifier: id, title: title, subtitle: subtitle)
+        // Refused rather than queued: a queued one would seem to do nothing.
+        request.strategy = .fail
+        do { try BGTaskScheduler.shared.submit(request) } catch { return false }
+        return true
+    }
+}
+
+/// Uploads the person started. The copies and the list are kept in the app's
+/// own folder, so what is left goes on at the next start; each folder's
+/// uploads have a key of their own, held to it, without the right to delete.
+struct UploadQueue: Codable {
+    struct Row: Codable, Equatable {
+        var id: String
+        var account: String
+        var server: String
+        var folder: String
+        var name: String
+        var key: String
+        var keyId: Int64?
+    }
+    var rows: [Row] = []
+}
+
+actor UploadRunner {
+    static let shared = UploadRunner()
+    static let changed = Notification.Name("filex.uploads")
+    private var running: Task<Bool, Never>?
+
+    private static func outbox() throws -> URL {
+        let home = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var box = home.appendingPathComponent("outbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true,
+                                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try box.setResourceValues(values)
+        return box
+    }
+    private static func shelf() throws -> Shelf<UploadQueue> { try Shelf("uploads", empty: UploadQueue()) }
+
+    /// Takes the files over. Throws with nothing taken when they could not go there.
+    func take(_ files: [URL], _ session: FilexNativePlugin.Session, to shown: String, device: String) async throws -> Int {
+        let client = ServerClient(server: session.server, token: session.token)
+        let folder = try await client.place(shown)
+        let there: ServerClient.Folder
+        do { there = try await client.look(folder) } catch ServerError.missing { throw ServerError.because("place") }
+        if there.encrypted { throw ServerError.because("encrypted") }
+        if there.readOnly { throw ServerError.forbidden }
+        guard !files.isEmpty else { return 0 }
+        let shelf = try Self.shelf()
+        var key = shelf.read().rows.first { $0.account == session.account && $0.folder == folder }.map { ($0.key, $0.keyId) }
+        if key == nil || SharedKeychain.load(key?.0 ?? "") == nil {
+            let made = try await client.mint(label: KeyLabel.make("upload", device: device, folder: folder), verbs: "read,write", folder: folder, days: 30)
+            let name = "upload." + UUID().uuidString
+            try SharedKeychain.save(Data(made.token.utf8), as: name)
+            key = (name, made.id)
+        }
+        guard let key else { throw ServerError.failed(0) }
+        let box = try Self.outbox()
+        var rows: [UploadQueue.Row] = []
+        for file in files {
+            let row = UploadQueue.Row(id: UUID().uuidString, account: session.account, server: session.server, folder: folder,
+                                      name: PhoneNames.clean(file.lastPathComponent, fallback: "file"), key: key.0, keyId: key.1)
+            try FileManager.default.moveItem(at: file, to: box.appendingPathComponent(row.id))
+            rows.append(row)
+        }
+        try shelf.change { $0.rows += rows }
+        go(asked: true)
+        return rows.count
+    }
+
+    private let network = NWPathMonitor()
+    /// What waited for the network, or for Wi-Fi, goes on when it is back.
+    nonisolated func watchNetwork() {
+        network.pathUpdateHandler = { path in if path.status == .satisfied { self.resume() } }
+        network.start(queue: .global(qos: .utility))
+    }
+
+    nonisolated func resume() { Task { await self.go(asked: false) } }
+
+    private func go(asked: Bool) {
+        guard running == nil, let left = try? Self.shelf().read().rows, !left.isEmpty else { return }
+        if asked, KeepGoing.start(
+            title: AppGroup.say("Uploading to filex", "filex'e yükleniyor"), subtitle: left.count == 1 ? left[0].name : ServerPath.name(left[0].folder),
+            work: { await self.drainOnce($0).value }, stop: { await self.pause() }) { return }
+        _ = drainOnce(nil)
+    }
+
+    @discardableResult
+    private func drainOnce(_ progress: Progress?) -> Task<Bool, Never> {
+        if let running { return running }
+        let task = Task { await self.drain(progress) }
+        running = task
+        return task
+    }
+
+    private func pause() async {
+        running?.cancel()
+        _ = await running?.value
+    }
+
+    private static func tell(_ done: Int, _ total: Int, _ failed: Int, active: Bool) {
+        let state: [String: Any] = ["active": active, "done": done, "total": total, "failed": failed]
+        NotificationCenter.default.post(name: changed, object: nil, userInfo: state as [AnyHashable: Any])
+    }
+
+    /// Sends what is left, oldest first. What waits for the network stays in the list.
+    private func drain(_ progress: Progress?) async -> Bool {
+        defer { running = nil }
+        let time = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "filex uploads") }
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(time) } }
+        guard let shelf = try? Self.shelf(), let box = try? Self.outbox() else { return false }
+        var done = 0, failed = 0, later = Set<String>(), listings: [String: [ServerFile]] = [:]
+        while !Task.isCancelled {
+            let left = shelf.read().rows.filter { !later.contains($0.id) }
+            guard let row = left.first else { break }
+            progress?.totalUnitCount = Int64(done + failed + left.count)
+            progress?.completedUnitCount = Int64(done + failed)
+            Self.tell(done, done + failed + left.count, failed, active: true)
+            let file = box.appendingPathComponent(row.id)
+            do {
+                guard let key = SharedKeychain.load(row.key) else { throw ServerError.refused }
+                let client = ServerClient(server: row.server, token: String(decoding: key, as: UTF8.self), wifiOnly: KeptFolders.wifiOnly)
+                var there: [ServerFile]
+                if let known = listings[row.key] { there = known } else { there = try await client.list(row.folder) }
+                _ = try await client.send(file, as: row.name, into: row.folder, there: &there, trustSize: false)
+                listings[row.key] = there
+                done += 1
+                drop(row, shelf, file)
+            } catch {
+                var waits = Task.isCancelled || error is CancellationError || error as? ServerError == .unreachable
+                if case .failed(let status)? = error as? ServerError, status == 429 || status >= 500 { waits = true }
+                if waits { later.insert(row.id) } else { failed += 1; drop(row, shelf, file) }
+            }
+        }
+        await endKeys(token: nil)
+        let left = shelf.read().rows.count
+        progress?.completedUnitCount = progress?.totalUnitCount ?? 0
+        Self.tell(done, done + failed + left, failed, active: false)
+        return failed == 0 && left == 0
+    }
+
+    private func drop(_ row: UploadQueue.Row, _ shelf: Shelf<UploadQueue>, _ file: URL) {
+        try? FileManager.default.removeItem(at: file)
+        try? shelf.change { queue in
+            queue.rows.removeAll { $0.id == row.id }
+            if !queue.rows.contains(where: { $0.key == row.key }) { spent.append(row) }
+        }
+    }
+
+    /// Rows whose key no file needs any more.
+    private var spent: [UploadQueue.Row] = []
+
+    @discardableResult
+    private func endKeys(token: String?) async -> [ServerClient.Revocation] {
+        let rows = spent
+        spent = []
+        var outcomes: [ServerClient.Revocation] = []
+        for row in rows {
+            outcomes.append(await FolderDomains.revoke(server: row.server, key: row.key, keyId: row.keyId, accountToken: token))
+        }
+        return outcomes
+    }
+
+    /// The person's Cancel, or a sign-out: what has not gone up is forgotten.
+    @discardableResult
+    func forget(_ account: String?, token: String?) async -> [ServerClient.Revocation] {
+        guard let shelf = try? Self.shelf(), let box = try? Self.outbox() else { return [] }
+        let mine = shelf.read().rows.filter { account == nil || $0.account == account }
+        guard !mine.isEmpty else { return [] }
+        await pause()
+        for row in shelf.read().rows where account == nil || row.account == account { drop(row, shelf, box.appendingPathComponent(row.id)) }
+        let outcomes = await endKeys(token: token)
+        Self.tell(0, 0, 0, active: false)
+        go(asked: false)
+        return outcomes
+    }
+}
+
+extension ServerClient {
+    /// The folder as the file view names it: `Files://Docs`; with several
+    /// storages also `Files/Docs`; with one, `Docs` alone. Refuses a place
+    /// that holds no files of its own (the list of storages, the trash).
+    func place(_ shown: String) async throws -> String {
+        let raw = shown.trimmingCharacters(in: .whitespaces)
+        let path = raw.contains("://") ? raw : Self.place(raw, storages: try await storages())
+        let virtual: Set<String> = [".trash", ".recent", ".starred", ".shared", ".home"]
+        guard let path, let clean = ServerPath.clean(path), !clean.split(separator: "/").contains(where: { virtual.contains(String($0)) }) else {
+            throw ServerError.because("place")
+        }
+        return clean
+    }
+
+    static func place(_ raw: String, storages: [String]) -> String? {
+        let clean = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if storages.count == 1 { return storages[0] + "://" + clean }
+        let parts = clean.split(separator: "/", maxSplits: 1).map(String.init)
+        guard let storage = parts.first, storages.contains(storage) else { return nil }
+        return storage + "://" + (parts.count > 1 ? parts[1] : "")
+    }
+}
+
+/// The system's file picker for "Upload in the background".
+final class UploadPicker: NSObject, UIDocumentPickerDelegate {
+    static let shared = UploadPicker()
+    private var answer: (([URL]) -> Void)?
+
+    @MainActor func pick(over host: UIViewController?) async -> [URL] {
+        guard let host, host.presentedViewController == nil, answer == nil else { return [] }
+        return await withCheckedContinuation { continuation in
+            answer = { continuation.resume(returning: $0) }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+            picker.allowsMultipleSelection = true
+            picker.delegate = self
+            host.present(picker, animated: true)
+        }
+    }
+
+    private func finish(_ urls: [URL]) {
+        let done = answer
+        answer = nil
+        done?(urls)
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(urls) }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish([]) }
+}
+
+extension FilexNativePlugin {
+    func watchUploads() {
+        UploadRunner.shared.watchNetwork()
+        NotificationCenter.default.addObserver(forName: UploadRunner.changed, object: nil, queue: nil) { [weak self] note in
+            guard let state = note.userInfo as? [String: Any] else { return }
+            self?.notifyListeners("uploadState", data: state)
+        }
+    }
+
+    @objc func uploadInBackground(_ call: CAPPluginCall) {
+        answer(call) { [self] in
+            let session = try session(call, "accountId")
+            let files = SharedFiles.shared.urls(call.getArray("files", String.self) ?? [])
+            let device = await MainActor.run { Self.deviceName }
+            return ["started": try await UploadRunner.shared.take(files, session, to: call.getString("path") ?? "", device: device)]
+        }
+    }
+
+    @objc func pickUploads(_ call: CAPPluginCall) {
+        answer(call) { [self] in
+            let session = try session(call, "accountId")
+            let device = await MainActor.run { Self.deviceName }
+            // Asked first: nobody picks files for a folder that takes none.
+            _ = try await UploadRunner.shared.take([], session, to: call.getString("path") ?? "", device: device)
+            let files = await UploadPicker.shared.pick(over: bridge?.viewController)
+            return ["started": files.isEmpty ? 0 : try await UploadRunner.shared.take(files, session, to: call.getString("path") ?? "", device: device)]
+        }
+    }
+
+    @objc func cancelUploads(_ call: CAPPluginCall) {
+        answer(call) { await UploadRunner.shared.forget(nil, token: nil); return [:] }
+    }
+}

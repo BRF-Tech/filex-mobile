@@ -76,6 +76,11 @@ final class SharedFiles {
         }
     }
 
+    /// The files of `paths` this class handed out; anything else is left out.
+    func urls(_ paths: [String]) -> [URL] {
+        queue.sync { active.values.filter { paths.contains($0.path) } }
+    }
+
     func release(_ call: CAPPluginCall) {
         let paths = Set(call.getArray("paths", String.self) ?? [])
         queue.async { [self] in

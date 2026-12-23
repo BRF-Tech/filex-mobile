@@ -1,0 +1,110 @@
+import FileProvider
+import Foundation
+import UIKit
+
+/// Fetches every file of the kept folders, so that they open without a
+/// connection. iOS has no "keep downloaded" for a provider (macOS does): the
+/// app reads each file through the Files app's own coordination, which has the
+/// extension download it. iOS may still remove copies when the phone runs out
+/// of room, and drops one that changed on the server; the next pass brings it back.
+actor FolderFiller {
+    static let shared = FolderFiller()
+    private var running: [Int: Task<Bool, Never>] = [:]
+
+    func isFilling(_ pinId: Int) -> Bool { running[pinId] != nil }
+
+    nonisolated func fillAll() async {
+        guard let folders = try? KeptFolders.shelf().read().folders else { return }
+        for folder in folders { _ = await fill(folder, nil).value }
+    }
+
+    @discardableResult
+    func fill(_ folder: KeptFolder, _ progress: Progress?) -> Task<Bool, Never> {
+        if let task = running[folder.pinId] { return task }
+        let task = Task { await self.pass(folder, progress) }
+        running[folder.pinId] = task
+        return task
+    }
+
+    func stop(_ pinId: Int) async {
+        running[pinId]?.cancel()
+        _ = await running[pinId]?.value
+    }
+
+    private func pass(_ folder: KeptFolder, _ progress: Progress?) async -> Bool {
+        defer { running[folder.pinId] = nil }
+        let time = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "filex folder") }
+        defer { Task { @MainActor in UIApplication.shared.endBackgroundTask(time) } }
+        let root: URL
+        do {
+            guard let manager = FolderDomains.manager(folder) else { return false }
+            root = try await manager.getUserVisibleURL(for: .rootContainer)
+        } catch { AppGroup.log.error("folder: no place in the Files app: \((error as NSError).domain, privacy: .public) \((error as NSError).code)"); return false }
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        var folders = [root], complete = true
+        while let next = folders.popLast(), !Task.isCancelled {
+            guard let entries = await Self.read(next, { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.isDirectoryKey]) }) else {
+                complete = false
+                continue
+            }
+            var files: [URL] = []
+            for entry in entries where entry.lastPathComponent != ".Trash" { // The system's own.
+                if (try? entry.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { folders.append(entry) } else { files.append(entry) }
+            }
+            progress?.totalUnitCount += Int64(files.count)
+            for file in files where !Task.isCancelled {
+                if !Self.isHere(file), await Self.read(file, { _ in true }) == nil { complete = false }
+                progress?.completedUnitCount += 1
+            }
+        }
+        return complete && !Task.isCancelled
+    }
+
+    static func isHere(_ file: URL) -> Bool {
+        var file = file
+        file.removeAllCachedResourceValues()
+        let state = (try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus
+        return state == .current
+    }
+
+    /// Reads with coordination, off the shared threads: it blocks until the copy is here.
+    private static func read<T>(_ url: URL, _ work: @escaping (URL) throws -> T) async -> T? {
+        try? await fetch(url, work).get()
+    }
+
+    /// Whether iOS turns down the folder's first page without asking its
+    /// extension: that is how a place the person has not turned on answers.
+    static func isRefused(_ folder: KeptFolder) async -> Bool {
+        do {
+            guard let manager = FolderDomains.manager(folder) else { return false }
+            let root = try await manager.getUserVisibleURL(for: .rootContainer)
+            let scoped = root.startAccessingSecurityScopedResource()
+            defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+            // One that is on may take its time; that is no refusal.
+            let look = Task { try await fetch(root) { _ in }.get() }
+            let limit = Task { try await Task.sleep(nanoseconds: 6_000_000_000); look.cancel() }
+            defer { limit.cancel() }
+            try await look.value
+            return false
+        } catch let error as NSError {
+            return error.domain == NSFileProviderErrorDomain && error.code == -2011 // .domainDisabled
+                || error.domain == NSCocoaErrorDomain && error.code == NSXPCConnectionInvalid
+        }
+    }
+
+    private static func fetch<T>(_ url: URL, _ work: @escaping (URL) throws -> T) async -> Result<T, Error> {
+        nonisolated(unsafe) let coordinator = NSFileCoordinator()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { answer in
+                DispatchQueue.global(qos: .utility).async {
+                    var result: Result<T, Error> = .failure(CocoaError(.fileReadUnknown))
+                    var failure: NSError?
+                    coordinator.coordinate(readingItemAt: url, options: [], error: &failure) { place in result = Result { try work(place) } }
+                    if let failure { result = .failure(failure); AppGroup.log.error("folder: not read: \(failure.domain, privacy: .public) \(failure.code)") }
+                    answer.resume(returning: result)
+                }
+            }
+        } onCancel: { coordinator.cancel() }
+    }
+}

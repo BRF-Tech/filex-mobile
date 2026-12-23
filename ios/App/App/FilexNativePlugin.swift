@@ -11,11 +11,29 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     public let jsName = "FilexNative"
     public let pluginMethods: [CAPPluginMethod] = [
         "openAuth", "closeAuth", "authenticate", "openExplorer", "takeShared", "releaseShared",
-        "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle"
+        "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle",
+        "takeLiveNotice", "biometricStatus", "deviceLabel", "shareFile", "saveFromServer",
+        "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
+        "keepFolder", "folderPins", "syncFolders", "releaseFolder", "resumeFolder", "settleFolder", "forgetFolders", "lockAccount",
+        "uploadInBackground", "pickUploads", "cancelUploads",
+        "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
+        "notificationPermission", "getPush", "setPush"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let keychain = DispatchQueue(label: "sh.brf.filex.keychain", qos: .userInitiated)
-    private let downloads = Downloads()
+    let downloads = Downloads()
+    let saves = SaveTargets()
+    /// The account the page has open: its key is held only while it is.
+    struct Session { let account: String; let server: String; let token: String }
+    private let sessionLock = NSLock()
+    private var open: Session?
+    var session: Session? {
+        get { sessionLock.lock(); defer { sessionLock.unlock() }; return open }
+        set {
+            sessionLock.lock(); open = newValue; sessionLock.unlock()
+            if newValue != nil { opened() }
+        }
+    }
     private var browser: ASWebAuthenticationSession?
     private var attempt: UUID?
     private var anchor: UIWindow?
@@ -24,6 +42,27 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         for name in [SharedFiles.arrived, UIApplication.didBecomeActiveNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(checkShares), name: name, object: nil)
         }
+        Self.cleanAfterReinstall()
+        watchPush()
+        watchBackup()
+        watchUploads()
+    }
+
+    /// The Keychain outlives a deleted app, its files do not: keys nothing on
+    /// this phone points at any more go on the first start of a new install.
+    private static func cleanAfterReinstall() {
+        let mark = "filex.installed"
+        guard !UserDefaults.standard.bool(forKey: mark) else { return }
+        SharedKeychain.deleteAll()
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "sh.brf.filex.token"] as CFDictionary)
+        UserDefaults.standard.set(true, forKey: mark)
+    }
+
+    /// The page has an account open: what waited for its key goes on.
+    private func opened() {
+        renewPush()
+        BackupRunner.shared.startAutomatic()
+        UploadRunner.shared.resume()
     }
 
     @objc private func checkShares() { notifyListeners("shared", data: [:]) }
@@ -35,6 +74,9 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     @objc func openFile(_ call: CAPPluginCall) { downloads.present(call, from: self) }
     // The status bar follows the page's colour scheme by itself here; Android needs to be told.
     @objc func setBarStyle(_ call: CAPPluginCall) { call.resolve() }
+    // Only Android's shared renderer takes the page with it; here the live site's process ends alone.
+    @objc func takeLiveNotice(_ call: CAPPluginCall) { call.resolve(["stopped": false]) }
+    @objc func shareFile(_ call: CAPPluginCall) { downloads.present(call, from: self) }
 
     // No remote script gets the Capacitor bridge or a long-lived account token.
     @objc func openExplorer(_ call: CAPPluginCall) {
@@ -94,17 +136,47 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         }
     }
 
-    @objc func authenticate(_ call: CAPPluginCall) {
+    /// Face ID, Touch ID or the phone's passcode, as Android's lock takes either.
+    private func unlock(_ reason: String, _ done: @escaping (LAContext?, LAError.Code?) -> Void) {
         let context = LAContext()
-        context.localizedFallbackTitle = ""
-        let reason = call.getString("reason") ?? "Unlock filex"
-        guard !reason.isEmpty, context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
-            call.resolve(["verified": false]); return
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            done(nil, error.map { LAError.Code(rawValue: $0.code) ?? .invalidContext }); return
         }
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, _ in
-            call.resolve(["verified": success])
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, error in
+            done(success ? context : nil, success ? nil : (error as? LAError)?.code ?? .authenticationFailed)
         }
     }
+
+    @objc func authenticate(_ call: CAPPluginCall) {
+        let reason = call.getString("reason") ?? ""
+        unlock(reason.isEmpty ? AppGroup.say("Unlock filex", "filex kilidini aç") : reason) { context, _ in
+            call.resolve(["verified": context != nil])
+        }
+    }
+
+    @objc func biometricStatus(_ call: CAPPluginCall) {
+        var error: NSError?
+        let available = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        call.resolve(["status": available ? "available" : error?.code == LAError.passcodeNotSet.rawValue ? "none-enrolled" : "unavailable"])
+    }
+
+    @objc func deviceLabel(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { call.resolve(["label": "filex iOS - " + Self.deviceName]) }
+    }
+
+    /// "iPhone (iPhone17,1)": the system no longer gives an app the name the person chose.
+    static var deviceName: String {
+        var info = utsname()
+        uname(&info)
+        let model = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let name = UIDevice.current.name
+        return model.isEmpty || name.contains(model) ? name : "\(name) (\(model))"
+    }
+
+    private static func lockMark(_ account: String) -> String { "filex.locked." + account }
+    /// Whether the account is behind the lock.
+    static func isLocked(_ account: String) -> Bool { UserDefaults.standard.bool(forKey: lockMark(account)) }
 
     private func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -124,54 +196,72 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
             call.reject("Invalid account"); return
         }
         let biometric = call.getBool("biometric") == true
-        keychain.async { [self] in
+        let store: (LAContext?) -> Void = { [self] context in
             var attributes: [String: Any] = [kSecValueData as String: bytes]
             let protection = biometric ? kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            if biometric && !LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) {
-                call.reject("Biometrics unavailable", "AUTH_FAILED"); return
-            }
-            guard let acl = SecAccessControlCreateWithFlags(nil, protection, biometric ? .biometryCurrentSet : [], nil) else {
+            guard let acl = SecAccessControlCreateWithFlags(nil, protection, biometric ? .userPresence : [], nil) else {
                 call.reject("Cannot protect token"); return
             }
             attributes[kSecAttrAccessControl as String] = acl
-            let key = query(account)
+            var key = query(account)
+            if let context { key[kSecUseAuthenticationContext as String] = context }
             var status = SecItemAdd(key.merging(attributes) { _, value in value } as CFDictionary, nil)
             if status == errSecDuplicateItem {
                 // Never delete a working credential before a replacement succeeds.
                 status = SecItemUpdate(key as CFDictionary, attributes as CFDictionary)
             }
             guard status == errSecSuccess else { call.reject("Keychain unavailable (\(status))"); return }
+            UserDefaults.standard.set(biometric, forKey: Self.lockMark(account))
             downloads.activate(account, server, token)
+            session = Session(account: account, server: server, token: token)
             call.resolve()
         }
+        guard biometric else { keychain.async { store(nil) }; return }
+        // The lock is tried before anything depends on it, as on Android.
+        unlock(AppGroup.say("Lock this account", "Bu hesabı kilitle")) { [self] context, code in
+            guard let context else {
+                call.reject("lock not set", code == .passcodeNotSet ? "none-enrolled" : Self.turnedAway(code) ? "cancelled" : "unavailable"); return
+            }
+            keychain.async { store(context) }
+        }
+    }
+
+    private static func turnedAway(_ code: LAError.Code?) -> Bool {
+        [.userCancel, .systemCancel, .appCancel, .userFallback, .authenticationFailed].contains(code)
     }
 
     @objc func loadToken(_ call: CAPPluginCall) {
         guard let account = call.getString("account"), !account.isEmpty else { call.reject("Account required"); return }
-        keychain.async { [self] in
-            downloads.deactivate()
+        let read: (LAContext?) -> Void = { [self] context in
             var key = query(account)
             key[kSecReturnData as String] = true
-            let context = LAContext()
-            context.localizedReason = "Unlock filex"
-            context.localizedFallbackTitle = ""
-            key[kSecUseAuthenticationContext as String] = context
+            if let context { key[kSecUseAuthenticationContext as String] = context }
             var result: CFTypeRef?
             let status = SecItemCopyMatching(key as CFDictionary, &result)
-            if status == errSecItemNotFound { call.resolve(["token": NSNull()]); return }
+            if status == errSecItemNotFound {
+                // Turning the phone's passcode off takes every locked key with it.
+                if Self.isLocked(account) { call.reject("lock changed", "invalidated") } else { call.resolve(["token": NSNull()]) }
+                return
+            }
             // The same codes as Android: `cancelled` when the person turned the
             // prompt away (nothing changed), `unavailable` when the system refused.
             if status == errSecUserCanceled { call.reject("lock not opened", "cancelled"); return }
             guard status == errSecSuccess, let bytes = result as? Data else {
                 call.reject("", "unavailable"); return
             }
-            if let value = try? JSONDecoder().decode(Credential.self, from: bytes) {
-                downloads.activate(account, value.server, value.token)
-                call.resolve(["token": value.token])
-            } else if let legacy = String(data: bytes, encoding: .utf8) {
-                // PoC credentials lack a native server binding. Re-pair before pinning.
-                call.resolve(["token": legacy])
-            } else { call.reject("Unreadable credential") }
+            guard let value = try? JSONDecoder().decode(Credential.self, from: bytes) else { call.reject("Unreadable credential"); return }
+            downloads.activate(account, value.server, value.token)
+            session = Session(account: account, server: value.server, token: value.token)
+            call.resolve(["token": value.token])
+        }
+        keychain.async { [self] in
+            downloads.deactivate()
+            session = nil
+            guard Self.isLocked(account) else { read(nil); return }
+            unlock(AppGroup.say("Unlock filex", "filex kilidini aç")) { [self] context, code in
+                if context != nil || code == .passcodeNotSet { keychain.async { read(context) }; return }
+                if Self.turnedAway(code) { call.reject("lock not opened", "cancelled") } else { call.reject("", "unavailable") }
+            }
         }
     }
 
@@ -180,6 +270,8 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         keychain.async { [self] in
             let status = SecItemDelete(query(account) as CFDictionary)
             downloads.clear(account)
+            UserDefaults.standard.removeObject(forKey: Self.lockMark(account))
+            if session?.account == account { session = nil }
             guard status == errSecSuccess || status == errSecItemNotFound else {
                 call.reject("Keychain unavailable (\(status))"); return
             }
