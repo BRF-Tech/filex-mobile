@@ -684,10 +684,10 @@ optional; F-Droid follows in phase 3.**
   found the commit on `main` with all three passed; the iOS build on macOS
   CI; and the screenshot check the filex release process already demands
   (English store screenshots, looked at before they are uploaded). The
-  first check and the device tests are required on `main` by branch protection, administrators
-  included. Nobody is asked to test on a phone: what a phone shows is
-  measured by the device tests, and a behaviour they cannot reach gets the
-  nearest measurement there, not a manual step.
+  first check and the device tests are required on `main` by branch
+  protection, administrators included. Nobody is asked to test on a phone:
+  what a phone shows is measured by the device tests, and a behaviour they
+  cannot reach gets the nearest measurement there, not a manual step.
 
 ## 10. Updates and rollback
 
