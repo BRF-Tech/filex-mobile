@@ -1,6 +1,6 @@
-# The iOS app's gate, on GitHub's macOS runners. No secret is used and nothing
-# is signed with an identity: a signed .ipa needs the Apple account
-# (docs/PLAN.md §7).
+# The iOS app's gate, on GitHub's macOS runners: the same script a MacBook
+# runs (scripts/ios/build.sh). No secret is used and nothing is signed with an
+# identity: a signed .ipa needs the Apple account (docs/PLAN.md §7).
 name: ios
 
 on:
@@ -17,14 +17,37 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  probe:
-    name: probe (${{ matrix.runner }})
+  # Xcode 26, whose simulators work on these runners: unit and screen tests.
+  test:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, xcode-27]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The Xcode project and the bridge match their description
+        run: scripts/ios/build.sh project --check
+      - name: Simulator build and tests
+        run: scripts/ios/build.sh test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-tests
+          path: |
+            build/ios/screenshots/
+            build/ios/logs/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Xcode 27, which Capacitor 9 asks for and the store will want: the device
+  # build, with the iOS 27 half of the photo extension.
+  archive:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,17 +56,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: npm
-      - name: What the runner has
-        run: |
-          sw_vers; xcodebuild -version; ls /Applications | grep -i xcode; ruby -v; gem list xcodeproj; df -h /; sysctl -n hw.ncpu hw.memsize
-          xcrun simctl list runtimes; which docker go || true; go version || true
-      - run: npm ci
-      - run: npm run build
-      - run: npx cap sync ios
-      - name: Simulator build
-        run: |
-          set -o pipefail
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=YES ARCHS=arm64 build 2>&1 | grep -vE '^\s+(cd|export|builtin-|/Applications)' | tail -400
+      - name: Unsigned device archive
+        run: scripts/ios/build.sh archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-archive
+          path: |
+            build/ios/logs/
+            build/ios/filex.xcarchive/
+          if-no-files-found: ignore
+          retention-days: 14
