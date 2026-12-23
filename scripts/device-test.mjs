@@ -176,11 +176,17 @@ async function step(name, fn, { always = false, needs = [] } = {}) {
   }
 }
 
-/** Android's lock screen, brought up as the power button does it. */
+/**
+ * Android's lock screen, brought up as the power button does it. Seconds after
+ * a boot the lock screen's own process can still be starting and miss that the
+ * phone went to sleep; nothing locks then until the button is pressed again.
+ */
 async function raiseLockScreen() {
-  sh('input', 'keyevent', 'KEYCODE_SLEEP');
-  for (const t0 = Date.now(); !lockScreen(); await sleep(500)) {
-    if (Date.now() - t0 > 20_000) throw new Error('the lock screen did not come up');
+  for (const t0 = Date.now(); !lockScreen();) {
+    if (Date.now() - t0 > 30_000) throw new Error('the lock screen did not come up');
+    sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+    sh('input', 'keyevent', 'KEYCODE_SLEEP');
+    for (const pressed = Date.now(); !lockScreen() && Date.now() - pressed < 6000;) await sleep(500);
   }
   sh('input', 'keyevent', 'KEYCODE_WAKEUP');
   await sleep(1000);
