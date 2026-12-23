@@ -179,7 +179,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
 | `scripts/device-test.mjs` | The device tests on an emulator with a throwaway server: the upgrade from the previous release, kept folders, the Files app, the lock, notifications (below) |
-| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with both checks passed |
+| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with its three checks passed |
 | `scripts/ci/` | The CI runner's part: the SDK, the APKs the device tests install, the throwaway server |
 | `.github/workflows/android.yml` | `android-checks`, `android-device-tests`, `android-oldest-server` and `android-screens`, on every push and pull request |
 | `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |
@@ -307,7 +307,7 @@ accepts only commits that passed both:
 Two more jobs run beside them:
 
 - **`android-oldest-server`**: the same tests against filex 0.54.0, the oldest
-  server the app accepts.
+  server the app accepts. A release needs it too.
 - **`android-screens`**: pictures of the app's own screens, light in English
   and dark in Turkish, kept as an artifact for two weeks. It is there to be
   looked at, not a gate.
@@ -331,8 +331,8 @@ node scripts/device-test.mjs --serial emulator-5554 \
 
 **The release gate.** Releases are signed on our build machine, never on
 CI, and only from a commit that `scripts/release-gate.mjs` passes: it is on
-`main`, and its latest `android-checks` and `android-device-tests` runs on
-GitHub concluded `success`. `scripts/build-android-container.sh --signing`
+`main`, and its latest `android-checks`, `android-device-tests` and
+`android-oldest-server` runs on GitHub concluded `success`. `scripts/build-android-container.sh --signing`
 runs it first and builds nothing when it fails; there is no override. A copy
 made with `git archive` carries its commit in `scripts/source-commit`.
 

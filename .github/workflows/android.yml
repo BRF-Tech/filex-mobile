@@ -1,6 +1,7 @@
-# The Android app's gates. Both checks are required on main (branch
-# protection), and a signed release is refused unless both passed on its
-# commit (scripts/release-gate.mjs, run by scripts/build-android-container.sh).
+# The Android app's gates. The first two are required on main (branch
+# protection), and a signed release is refused unless the first three passed on
+# its commit (scripts/release-gate.mjs, run by
+# scripts/build-android-container.sh).
 #
 #   android-checks        Node tests, typecheck, web build, JVM unit tests,
 #                         lint, the debug, device-test and release builds
@@ -9,7 +10,6 @@
 #   android-device-tests  an emulator and a throwaway filex server: the upgrade
 #                         from the previous release, the folder sync, the Files
 #                         app, the lock, notifications (scripts/device-test.mjs)
-#
 #   android-oldest-server the same tests against filex 0.54.0, the oldest server
 #                         the app accepts
 #   android-screens       pictures of the app's own screens, light and dark, as an

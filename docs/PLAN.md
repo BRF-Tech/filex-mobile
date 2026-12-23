@@ -78,7 +78,8 @@ during an upload, the app being killed while the browser is open (the pending
 attempt is kept for 10 minutes for that case), the Turkish strings, dark mode,
 a server older than 0.66. Since 2026-12-23 the emulator run of every push
 measures all of them but the first two (README, "Checks, device tests and the
-release gate").
+release gate"); the Turkish strings and dark mode are in its pictures, which
+somebody has to look at.
 
 Emulator note for the build machine: a 4 GB container limit OOM-killed the
 emulator with 2.5 GB of guest memory (software rendering adds about 1.5 GB);
@@ -670,19 +671,20 @@ optional; F-Droid follows in phase 3.**
   12 months, whichever is longer), so a store app keeps working with servers
   that update slowly. The floor moves only with that window. Every push
   runs the device tests against 0.54.0 too (`android-oldest-server`).
-- **Gates** for an app release: the two GitHub Actions checks on its commit,
+- **Gates** for an app release: the three GitHub Actions checks on its commit,
   `android-checks` (typecheck, Node tests, build, Android lint and unit
-  tests, the debug, device-test and release builds) and
+  tests, the debug, device-test and release builds),
+  `android-oldest-server` (the device tests against 0.54.0) and
   `android-device-tests` (the device tests on an emulator against a
   throwaway server: the upgrade from the previous release with its accounts
   and lock, kept folders, the Files app, two-way sync, the deletion hold,
   folder keys, the lock, notifications; README → "Checks, device tests and
   the release gate"); the same build again on our Linux build machine under
   its heavy-work lock, which signs only after `scripts/release-gate.mjs`
-  found the commit on `main` with both checks passed; the iOS build on macOS
+  found the commit on `main` with all three passed; the iOS build on macOS
   CI; and the screenshot check the filex release process already demands
-  (English store screenshots, looked at before they are uploaded). Both
-  checks are required on `main` by branch protection, administrators
+  (English store screenshots, looked at before they are uploaded). The
+  first check and the device tests are required on `main` by branch protection, administrators
   included. Nobody is asked to test on a phone: what a phone shows is
   measured by the device tests, and a behaviour they cannot reach gets the
   nearest measurement there, not a manual step.

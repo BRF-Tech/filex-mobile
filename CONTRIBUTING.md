@@ -46,8 +46,9 @@ device shows it.
 A release is one commit on `main` that changes `package.json`'s version, and
 its tag `v<version>`. It is signed on our build machine, never on CI, and the
 signing build first runs `scripts/release-gate.mjs`: the commit must be on
-`main`, and its latest `android-checks` and `android-device-tests` runs must
-have passed. When they did not, nothing is built or signed, and there is no
+`main`, and its latest `android-checks`, `android-device-tests` and
+`android-oldest-server` (the same tests against the oldest server the app
+accepts) runs must have passed. When they did not, nothing is built or signed, and there is no
 override: the fix is another commit.
 
 ## License
