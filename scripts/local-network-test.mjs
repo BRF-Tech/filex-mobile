@@ -25,8 +25,8 @@
 // over for the two example names. Each step prints NAME=pass|fail, the last
 // line RESULT=pass|fail; pictures go to DIR.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shown, signInWithTestBrowser, sleep,
 } from './lib/device.mjs';
@@ -48,6 +48,7 @@ const home = `http://${HOME}:${at.port || 80}`;
 const adminPassword = readFileSync(args['admin-password-file'], 'utf8').trim();
 const api = serverApi(args['host-server']);
 const person = { email: `ln-${randomBytes(4).toString('hex')}@example.org`, password: randomBytes(18).toString('hex') };
+args.out = resolve(args.out);
 mkdirSync(args.out, { recursive: true });
 
 const dev = device(args.serial, ADB);
@@ -58,7 +59,17 @@ if (sdk < 37) {
   process.exit(2);
 }
 
-const picture = (name) => writeFileSync(join(args.out, `${name}.png`), dev.screenshot());
+/** The emulator takes the picture itself: `screencap` ends with the same assertion as in settle(). */
+function picture(name) {
+  const into = join(args.out, 'shot');
+  rmSync(into, { recursive: true, force: true });
+  mkdirSync(into);
+  const said = adb('emu', 'screenrecord', 'screenshot', into);
+  const [file] = readdirSync(into);
+  if (file) renameSync(join(into, file), join(args.out, `${name}.png`));
+  else console.log(`PICTURE=none ${name}: ${(said.out + said.err).trim()}`);
+  rmSync(into, { recursive: true, force: true });
+}
 const visible = (id) => (nodes) => { const n = byId(id)(nodes); return shown(n) && n; };
 const start = () => sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
 const granted = () => new RegExp(`${PERMISSION}: granted=true`).test(sh('dumpsys', 'package', APP));
@@ -153,6 +164,24 @@ async function settle() {
   throw new Error('the emulator does not stay up');
 }
 
+/** WIFI or MOBILE: the network the phone uses now. */
+const transport = () => {
+  const text = sh('dumpsys', 'connectivity');
+  const id = (text.match(/Active default network: (\d+)/) || [])[1];
+  return (text.match(new RegExp(`network\\{${id}\\}[^\\n]*?ni\\{(\\w+)`)) || [])[1] ?? `network ${id}`;
+};
+async function toWifi() {
+  sh('svc', 'wifi', 'enable');
+  sh('cmd', 'wifi', 'connect-network', 'AndroidWifi', 'open');
+  await sleep(5000);
+  sh('svc', 'data', 'disable');
+  for (const end = Date.now() + 60000; transport() !== 'WIFI';) {
+    if (Date.now() > end) throw new Error(`no Wi-Fi: ${transport()}`);
+    await sleep(2000);
+  }
+  await sleep(3000);
+}
+
 async function prepare() {
   await settle();
   sh('svc', 'power', 'stayon', 'true');
@@ -183,9 +212,15 @@ if (await step('PREPARE', prepare)) {
   await step('PLATFORM', async () => {
     await until('Connect', visible('server'), 60);
     if (granted()) throw new Error('the permission is there from the start');
-    const answer = await request();
-    if (answer === 'answered') throw new Error('the server answered without the permission');
-    return `the page's request: ${answer}`;
+    // On both kinds of network: the emulator starts on mobile data, with the same private address.
+    const answers = [];
+    for (const wifi of [false, true]) {
+      if (wifi) await toWifi();
+      const answer = await request();
+      answers.push(`${transport()}: ${answer}`);
+      if (answer === 'answered') throw new Error(`the server answered without the permission (${answers.join(', ')})`);
+    }
+    return `the page's request, ${answers.join(', ')}`;
   });
   await step('INTERNET', async () => {
     await connect(`https://${AWAY}`);

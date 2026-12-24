@@ -84,7 +84,11 @@ object LocalNetwork {
         return runCatching { task.get(LOOKUP_SECONDS, TimeUnit.SECONDS) }.getOrDefault(emptyList())
     }
 
-    /** Whether a connection to [address] stays on a Wi-Fi or wired network, which is what Android guards: not a VPN, not mobile data. */
+    /**
+     * Whether Android guards the way to [address]. A VPN's is free. Mobile
+     * data is not, for a private address (measured on Android 17), but the
+     * addresses its own link names are the operator's, not a neighbour's.
+     */
     @RequiresApi(37)
     private fun staysLocal(address: InetAddress, capabilities: NetworkCapabilities?, link: LinkProperties?): Boolean {
         val routes = link?.routes.orEmpty().filter { it.matches(address) }
@@ -93,9 +97,10 @@ object LocalNetwork {
             // An address the VPN leaves alone goes out on the network under it.
             return (route == null || route.type != RouteInfo.RTN_UNICAST) && isPrivate(address)
         }
+        if (isPrivate(address)) return true
         if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true) return false
         // An address without a router in between is a neighbour, also when it is a public one (IPv6).
-        return isPrivate(address) || (!address.isLoopbackAddress && routes.any { !it.hasGateway() && !it.isDefaultRoute })
+        return !address.isLoopbackAddress && routes.any { !it.hasGateway() && !it.isDefaultRoute }
     }
 
     /** The ranges that lead to a local network: private, link-local, carrier-grade NAT, unique local. This phone itself is none. */
