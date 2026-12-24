@@ -784,7 +784,8 @@ body:has(#workspace:not([hidden])) {
   overflow-wrap: anywhere;
 }
 /* A kept folder: its row, then what it waits for the person to decide. */
-.pin.folder {
+.pin.folder,
+.pin.save {
   display: block;
   padding: 0;
 }
@@ -800,8 +801,16 @@ body:has(#workspace:not([hidden])) {
   gap: 12px;
   padding: 12px;
 }
-.lines > .save-state {
+.pin-save > svg {
+  flex-shrink: 0;
+  color: var(--fe-text-muted);
+}
+/* Whole names and sentences: a save is recognised by them. */
+.pin-save .lines > span {
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+.save-state {
   color: var(--fe-text);
   font-size: var(--fe-text-sm);
 }
