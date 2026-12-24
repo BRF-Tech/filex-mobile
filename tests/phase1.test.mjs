@@ -169,8 +169,8 @@ test('the suggested name is a file name and nothing more', () => {
 });
 
 test('every sentence exists in both languages and Turkish keeps its letters', () => {
-  const en = load('strings', {}, { navigator: { language: 'en-GB' } }).s;
-  const tr = load('strings', {}, { navigator: { language: 'tr-TR' } }).s;
+  const en = load('strings', { './own-texts': load('own-texts') }, { navigator: { language: 'en-GB' } }).s;
+  const tr = load('strings', { './own-texts': load('own-texts') }, { navigator: { language: 'tr-TR' } }).s;
   assert.deepEqual(Object.keys(tr).sort(), Object.keys(en).sort());
   for (const [key, value] of Object.entries(tr)) {
     if (typeof value !== 'string') continue;

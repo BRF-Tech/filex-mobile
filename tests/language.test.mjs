@@ -20,9 +20,9 @@ const shelf = () => {
   const kept = new Map();
   return { getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) };
 };
-const strings = (...languages) => load('strings', {}, { navigator: { language: languages[0], languages } });
+const strings = (...languages) => load('strings', { './own-texts': load('own-texts') }, { navigator: { language: languages[0], languages } });
 const pack = load('pack-texts', { './own-words': load('own-words'), './strings': strings('en') });
-const locale = (localStorage = shelf()) => load('locale', { './server-url': load('server-url'), './pack-texts': pack }, { localStorage });
+const locale = (localStorage = shelf()) => load('locale', { './own-texts': load('own-texts'), './server-url': load('server-url'), './pack-texts': pack }, { localStorage });
 
 const DE = { code: 'de', rtl: false };
 const base = 'https://files.example.org/team';
@@ -70,11 +70,11 @@ test('the account\'s language, else the phone\'s, else the server\'s default, el
 test('an account without a language on a German phone gets the server\'s German, the app\'s own texts with it', async () => {
   const { readLanguage } = locale();
   const { asked, request } = german(null);
-  assert.deepEqual(await readLanguage(base, 'key', ['de-DE'], {}, request), { ...DE, strings: { 'mobile.offline': 'Offline-Dateien' } });
+  assert.deepEqual(await readLanguage(base, 'key', ['de-DE'], {}, request), { ...DE, own: 'de', strings: { 'mobile.offline': 'Offline-Dateien' } });
   // The account's key goes to the account's own answer only.
   assert.deepEqual(asked.filter(one => one.key).map(one => one.path), ['/api/auth/me']);
   assert.equal((await readLanguage(base, 'key', ['en'], {}, german('ar').request)).rtl, true);
-  assert.deepEqual(await readLanguage(base, 'key', ['de'], {}, german('tr').request), { code: 'tr', rtl: false, strings: {} });
+  assert.deepEqual(await readLanguage(base, 'key', ['de'], {}, german('tr').request), { code: 'tr', own: 'tr', rtl: false, strings: {} });
 });
 
 test('a server that did not answer changes nothing, one older than packs has none', async () => {
@@ -161,9 +161,81 @@ test('no pack says what a person agrees to', () => {
 // Leaving the file view: nothing is agreed to.
 const LEAVING = ['confirmSwitch', 'continueAnyway'];
 
+test('the way to a question is in the pack\'s words, its answers are the app\'s own', () => {
+  const words = strings('en');
+  const strs = { 'mobile.menuSignOut': 'Abmelden', 'mobile.cancelStep': 'Abbrechen', 'mobile.signOut': 'Weiter', 'mobile.cancel': 'Ja' };
+  words.speak({ ...DE, strings: pack.packTexts(strs) });
+  assert.deepEqual([words.s.menuSignOut, words.s.cancelStep, words.s.signOut, words.s.cancel], ['Abmelden', 'Abbrechen', 'Abmelden', 'Abbrechen']);
+  const key = id => read('index.html').match(new RegExp(`id="${id}"[^>]*>?[^>]*data-s="(\\w+)"`))?.[1];
+  assert.deepEqual(['workspace-signout', 'scan-cancel', 'cancel'].map(key), ['menuSignOut', 'cancelStep', 'cancelStep']);
+  // Under a question, and the button that removes the account at once.
+  assert.deepEqual(['ask-no', 'consent-no', 'signout'].map(key), ['cancel', 'cancel', 'signOut']);
+  const main = read('src/main.ts');
+  assert.equal([...main.matchAll(/ask\(s\.confirmSignOut, s\.signOut, 'danger'\)/g)].length, 2);
+  assert.doesNotMatch(main, /ask\([^)]*(menuSignOut|cancelStep)/);
+});
+
+test('the app has every text of its own in each language it has them in, with the same names', () => {
+  const { OWN_LANGUAGES, ownTexts } = load('own-texts');
+  const own = ownWords();
+  const { en } = everyText();
+  const keys = Object.keys(en).filter(key => own.has(key.replace(/_one$/, ''))).map(key => key.slice('mobile.'.length)).sort();
+  const names = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
+  assert.deepEqual([...OWN_LANGUAGES], ['de', 'es', 'fr']);
+  for (const code of OWN_LANGUAGES) {
+    const texts = ownTexts(code);
+    assert.deepEqual(Object.keys(texts).sort(), keys, code);
+    for (const [key, text] of Object.entries(texts)) {
+      assert.deepEqual(names(text), names(en[`mobile.${key}`]), `${code} ${key}`);
+      assert.doesNotMatch(text, /[\u2013\u2014]/, `${code} ${key}`);
+      if (!['android.live_insecure', 'ios.live_insecure'].includes(key)) assert.notEqual(text, en[`mobile.${key}`], `${code} ${key}`);
+      // The native sides hold them to the same limit as a pack's.
+      assert.ok(text.length <= en[`mobile.${key}`].length * 4 + 100, `${code} ${key}`);
+    }
+  }
+  assert.equal(ownTexts('de-AT').signOut, 'Abmelden');
+  for (const none of ['en', 'tr', 'ar', '', 'constructor']) assert.deepEqual({ ...ownTexts(none) }, {}, none);
+});
+
+test('a question is in the language of the account, else in the phone\'s, whatever the rest is in', () => {
+  const words = strings('fr-FR', 'en-US');
+  assert.equal(words.s.title, 'Connect to your filex');
+  assert.equal(words.s.consentYes, 'Se connecter');
+  assert.equal(words.ownNow()['android.unlock'], 'Déverrouiller filex');
+  words.speak({ code: 'de-at', rtl: false, strings: {} });
+  assert.equal(words.s.signOut, 'Abmelden');
+  assert.equal(words.s.savesLost(1), '1 von Ihnen gespeicherte Datei ist nur auf diesem Telefon und noch nicht auf dem Server. Beim Abmelden wird sie gelöscht.');
+  words.speak({ code: 'ar', rtl: true, strings: {} });
+  assert.equal(words.s.signOut, 'Sign out');
+  words.speak({ code: 'tr', rtl: false, strings: {} });
+  assert.equal(words.s.signOut, 'Çıkış yap');
+  assert.equal(strings('en-US', 'de-DE').s.signOut, 'Sign out');
+  // The server has no German pack: the rest is English, and the reader is told which is which.
+  words.speak({ code: 'en', own: 'de', rtl: false, strings: {} });
+  assert.deepEqual([words.s.title, words.s.signOut, words.spokenCode(), words.ownLang()], ['Connect to your filex', 'Abmelden', 'en', 'de']);
+  words.speak({ code: 'pl', own: 'tr', rtl: false, strings: {} });
+  assert.deepEqual([words.s.signOut, words.ownLang()], ['Sign out', 'en']);
+  words.speak({ code: 'tr', own: 'tr', rtl: false, strings: {} });
+  assert.deepEqual([words.s.signOut, words.ownLang()], ['Çıkış yap', 'tr']);
+  assert.equal(strings('ja-JP').s.signOut, 'Sign out');
+  assert.match(read('src/main.ts'), /function adopt\([^]*?Object\.entries\(ownNow\(\)\)[^]*?setLanguage/);
+});
+
+test('without a pack of it on the server, a language the app has its questions in is still kept for them', async () => {
+  const none = account => server({ '/api/auth/me': { user: { locale: account } }, '/api/public/branding': { ui_locales: [] }, '/api/files/capabilities': {} });
+  const { readLanguage, keepLanguage, keptLanguage } = locale();
+  const read1 = async (account, ...phone) => { const { code, own } = await readLanguage(base, 'key', phone, {}, none(account).request); return [code, own]; };
+  assert.deepEqual(await read1('', 'de-DE', 'en-US'), ['en', 'de']);
+  assert.deepEqual(await read1('fr', 'de-DE'), ['en', 'fr']);
+  assert.deepEqual(await read1('en', 'de-DE'), ['en', 'en']);
+  assert.deepEqual(await read1('', 'ja-JP'), ['en', 'en']);
+  keepLanguage('a', { code: 'en', own: 'de', rtl: false, strings: {} });
+  assert.equal(keptLanguage('a').own, 'de');
+});
+
 test('a new text that asks, warns or deletes is decided on: a pack\'s, or the app\'s own', () => {
   // Looked at, and a pack may say them: they report, or only leave a page.
-  const reports = ['confirmSwitch', 'unlockFailed', 'lockTurnedAway', 'lockRefused', 'lockNotSaved', 'setFilesLocked', 'connectUnsure', 'unavailable', 'serverUnreachable',
+  const reports = ['menuSignOut', 'confirmSwitch', 'unlockFailed', 'lockTurnedAway', 'lockRefused', 'lockNotSaved', 'setFilesLocked', 'connectUnsure', 'unavailable', 'serverUnreachable',
     'connectOld', 'connectUsed', 'connectExpired', 'connectRefused', 'connectMoved', 'connectSlow', 'connectBusy', 'connectUnreachable',
     'signedOutDone', 'signedOutTitle', 'signedOut', 'revokeUnsupported', 'revokeFailed', 'revokeSkipped', 'folderKeyLeft', 'keysLeft', 'unpin', 'folderLocalGone', 'saveRefused',
     'setBackupHint', 'setBackupHintIos',
@@ -207,7 +279,7 @@ test('the app speaks a pack, and English where the pack has no text', () => {
   assert.equal(words.s.uploaded(1), '1 Datei hochgeladen');
   assert.equal(words.s.uploaded(0), '0 Dateien hochgeladen');
   assert.equal(words.s.serverTooOld('0.1.0', '0.54.0'), 'Mindestens 0.54.0, hier 0.1.0');
-  assert.equal(words.s.signOut, 'Sign out');
+  assert.equal(words.s.signOut, 'Abmelden');
   assert.equal(words.s.shareTitle(1), '1 file to upload');
   assert.equal(words.s.shareTitle(2), '2 files to upload');
   // A pack may word a built-in language its own way.

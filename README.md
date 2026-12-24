@@ -87,9 +87,10 @@ dark theme.</sub>
   else the server's default. English and Turkish are built in; any other comes
   from the language pack your administrator installed, for the file view, the
   app's own screens and its notifications alike, and stays when you are
-  offline. What a pack has not translated is shown in English, and so is what
-  you agree to (connecting, signing out, deleting, the lock, a connection without
-  encryption): a server never words those. The few names
+  offline. What a pack has not translated is shown in English. What you agree
+  to (connecting, signing out, deleting, the lock, a connection without
+  encryption) a server never words: the app has it in English, Turkish, German,
+  Spanish and French, and in English for any other language. The few names
   Android itself shows, like the one in the share sheet, follow the phone.
 
 ## Install
@@ -211,7 +212,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/language-test.mjs` | The app's language on an emulator, with language packs on the server: the account's, the phone's, the server's default, without a network, on the lock and right to left |
 | `scripts/i18n-source.mjs` | Every text of the app a language pack can translate, for filex's catalogue |
 | `src/strings.ts`, `src/locale.ts` | The app's own texts in English and Turkish, and which language it speaks |
-| `src/pack-texts.ts`, `src/own-words.ts` | What the app takes from a server's language pack, and the texts it never takes |
+| `src/pack-texts.ts`, `src/own-words.ts`, `src/own-texts.ts` | What the app takes from a server's language pack, the texts it never takes, and those in German, Spanish and French |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
 | `android/app/src/main/java/sh/brf/filex/sync/` | Kept folders: each folder's own server key, the background sync (WorkManager), the Files app provider, the deletion hold, notifications |
 | `android/app/src/main/java/sh/brf/filex/transfer/` | Uploads a person starts, going on with the app closed: a user-initiated data transfer job on Android 14 and later with an ordinary job behind it, WorkManager below |

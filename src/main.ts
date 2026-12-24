@@ -29,7 +29,8 @@ import { storagePath } from './folder-path';
 import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
-import { phoneLanguages, s, speak, spokenCode, type Language } from './strings';
+import { OWN_WORDS } from './own-words';
+import { ownLang, ownNow, phoneLanguages, s, speak, spokenCode, type Language } from './strings';
 import { adoptExplorerTheme, followSystemTheme, syncBars } from './theme';
 import './style.css';
 
@@ -105,6 +106,7 @@ function insecureMark(): HTMLElement {
   const mark = document.createElement('span');
   mark.className = 'insecure';
   mark.textContent = s.insecure;
+  mark.lang = ownLang();
   return mark;
 }
 
@@ -137,9 +139,11 @@ function closeMenu(): void {
  * answers no.
  */
 let answer: ((yes: boolean) => void) | null = null;
-function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary'): Promise<boolean> {
+/** `lang`: of the text and its yes; the app's own words, unless it is a pack's. */
+function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary', lang = ownLang()): Promise<boolean> {
   answer?.(false);
   $('#ask-text').textContent = text;
+  $('#ask-text').lang = $('#ask-yes').lang = lang;
   $('#ask-yes').textContent = yes;
   $('#ask-yes').className = tone;
   $('#ask').hidden = false;
@@ -336,6 +340,7 @@ function fillStrings(): void {
   document.querySelectorAll<HTMLElement>('[data-s]').forEach((el) => {
     const v = (s as unknown as Record<string, unknown>)[el.dataset.s as string];
     if (typeof v === 'string') el.textContent = v;
+    if (OWN_WORDS.has(el.dataset.s as string)) el.lang = ownLang();
   });
   $<HTMLInputElement>('#server').placeholder = s.serverPlaceholder;
   $('#biometric-choice').hidden = !hasNative();
@@ -349,6 +354,8 @@ function fillStrings(): void {
   $('#offline-close').setAttribute('aria-label', s.close);
   placeIcons();
   document.documentElement.lang = spokenCode();
+  // Every word there is the app's own.
+  $('#consent').lang = ownLang();
 }
 
 /** The app speaks this language from now on, its notifications too; null is the phone's own language. */
@@ -360,9 +367,9 @@ function adopt(language: Language | null): void {
   sayShareAgain();
   if (!hasNative()) return;
   if (current) void settings.name();
-  const own = `mobile.${Capacitor.getPlatform()}.`;
-  const strings = Object.fromEntries(Object.entries(language?.strings ?? {})
-    .filter(([key]) => key.startsWith(own)).map(([key, text]) => [key.slice(own.length), text]));
+  const side = `${Capacitor.getPlatform()}.`;
+  const all = [...Object.entries(language?.strings ?? {}).map(([key, text]) => [key.slice('mobile.'.length), text]), ...Object.entries(ownNow())];
+  const strings = Object.fromEntries(all.filter(([key]) => key.startsWith(side)).map(([key, text]) => [key.slice(side.length), text]));
   void FilexNative.setLanguage({ code: language?.code ?? '', strings }).catch(() => undefined);
 }
 
@@ -586,7 +593,7 @@ async function followNotification(): Promise<void> {
     return;
   }
   if (current) {
-    if (!(await ask(s.confirmSwitch, s.continueAnyway))) {
+    if (!(await ask(s.confirmSwitch, s.continueAnyway, 'primary', spokenCode()))) {
       tapped = null;
       return;
     }
@@ -880,7 +887,7 @@ function renderAccounts(): void {
     if (label.insecure) lines.append(insecureMark());
     open.append(avatar, lines);
     open.onclick = () => void openSaved(account);
-    const out = iconButton('signOut', `${s.signOut}: ${account.email}`);
+    const out = iconButton('signOut', `${s.menuSignOut}: ${account.email}`);
     out.onclick = () => void signOutSaved(account);
     row.append(open, out);
     list.append(row);
@@ -1016,7 +1023,7 @@ function wire(): void {
   });
   $('#switch-account').addEventListener('click', async () => {
     closeMenu();
-    if (!(await ask(s.confirmSwitch, s.continueAnyway))) return;
+    if (!(await ask(s.confirmSwitch, s.continueAnyway, 'primary', spokenCode()))) return;
     closeWorkspace();
     note('');
     sayError('connect', null);
