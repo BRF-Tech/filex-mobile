@@ -49,7 +49,7 @@ export interface FolderPin {
 }
 
 /**
- * The camera-roll backup of one account: new photos (and videos, when asked)
+ * The camera-roll backup of one account: its photos, old and new (and videos, when asked),
  * go to one folder on its server, in the background. Off until turned on.
  */
 export interface BackupSettings {

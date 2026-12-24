@@ -11,13 +11,20 @@ new Function('exports', ts.transpileModule(read('src/folder-path.ts'), {
 }).outputText)(exports);
 const { storagePath } = exports;
 
-test('the explorer\'s own form becomes the server\'s', () => {
-  assert.equal(storagePath('Files', ['Files']), 'Files://');
-  assert.equal(storagePath('Files/Photos', ['Files']), 'Files://Photos');
+test('with several storages the first part of the path is the storage', () => {
+  assert.equal(storagePath('Files', ['Files', 'Work']), 'Files://');
+  assert.equal(storagePath('/Files/Photos/', ['Files', 'Work']), 'Files://Photos');
   assert.equal(storagePath('Work/Trips/2026', ['Files', 'Work']), 'Work://Trips/2026');
 });
 
-test('a path that has its storage is left alone, one without gets the only storage', () => {
+test('with one storage the path never has it, also in a folder of the same name', () => {
+  assert.equal(storagePath('', ['Files']), 'Files://');
+  assert.equal(storagePath('Files', ['Files']), 'Files://Files');
+  assert.equal(storagePath('Files/2026', ['Files']), 'Files://Files/2026');
+  assert.match(read('src/main.ts'), /multiStorageRoot: storages\.length > 1/);
+});
+
+test('a path that has its storage is left alone', () => {
   assert.equal(storagePath('Files://Photos/2026', ['Files']), 'Files://Photos/2026');
   assert.equal(storagePath('Photos/2026', ['Files']), 'Files://Photos/2026');
 });

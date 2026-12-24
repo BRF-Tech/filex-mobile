@@ -59,9 +59,11 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   let busy = false;
   let wired = false;
 
-  /** The screen and its menu entry are not named after a backup this build does not have. */
+  /** Nothing on the screen or its menu entry speaks of a backup this build does not have. */
   function title(): void {
-    const words = backup && !backup.supported ? s.settingsNoBackup : s.settings;
+    const without = !!backup && !backup.supported;
+    const words = without ? s.settingsNoBackup : s.settings;
+    $('set-wifi-hint').textContent = without ? s.setWifiHintNoBackup : s.setWifiHint;
     $('settings-title').textContent = words;
     $('menu-settings').querySelector('[data-s]')!.textContent = words;
   }

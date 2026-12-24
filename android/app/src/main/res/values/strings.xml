@@ -39,6 +39,9 @@
     <!-- The camera backup's and the background uploads' notifications (transfer/BackgroundNotifier). -->
     <string name="transfer_channel_progress">Uploads and camera backup</string>
     <string name="transfer_channel_problems">Upload and backup problems</string>
+    <!-- The same two in the build without the camera backup. -->
+    <string name="upload_channel_progress">Uploads</string>
+    <string name="upload_channel_problems">Upload problems</string>
     <string name="backup_progress_title">Backing up your camera roll</string>
     <string name="backup_problem_title">Camera backup needs you</string>
     <string name="backup_key_text">The server no longer accepts the backup’s key. Open filex and turn the backup on again.</string>

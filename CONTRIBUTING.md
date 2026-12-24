@@ -48,7 +48,8 @@ its tag `v<version>`. It is signed on our build machine, never on CI, and the
 signing build first runs `scripts/release-gate.mjs`: the commit must be on
 `main`, and its latest `android-checks`, `android-device-tests` and
 `android-oldest-server` (the same tests against the oldest server the app
-accepts) runs must have passed. When they did not, nothing is built or signed, and there is no
+accepts) runs must have passed, and the privacy page the app and the stores
+name (https://docs.filex.sh/MOBILE-PRIVACY) must answer. When they do not, nothing is built or signed, and there is no
 override: the fix is another commit.
 
 ## License

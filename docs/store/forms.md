@@ -39,7 +39,7 @@ The same app, package name and signature (decided 2026-12-23):
 | Where | GitHub Releases, F-Droid; Play first | Play, only if Google refuses the photo and video declaration |
 | Built with | `gradlew bundleRelease` | the same with `-PcameraBackup=false` |
 | Version code | even | the full one's plus 1 |
-| Photo and video permissions, `ACCESS_MEDIA_LOCATION` | yes | none in the merged manifest. `scripts/build-android.sh` builds both and checks both APKs and both bundles on every push (`PHOTO_PERMISSIONS=yes`, `=no`) |
+| Photo and video permissions, `ACCESS_MEDIA_LOCATION` | yes | none in the merged manifest. `scripts/build-android.sh` builds both and checks both APKs and both bundles on every push (`PERMISSIONS=full`, `=without`, each against its whole list of permissions) |
 | Declaration | the one below | none |
 | Listing | `fastlane/metadata/android` | `node scripts/store/check.mjs --without-camera-backup OUT` makes it: no "BACK UP YOUR PHOTOS", no camera backup screenshot |
 | Data safety | **No**; fallback as below | **No**; Photos and videos leaves the fallback list |
@@ -97,7 +97,7 @@ these:
 | The server is the one the person types | `src/signin.ts`, `src/main.ts`; no address of ours is in either |
 | Keys are in the Android Keystore | `android/app/src/main/java/sh/brf/filex/` (the vault and the sync key), [PRIVACY.md](../../PRIVACY.md) |
 | Signing out revokes the key | `src/main.ts`, tested on an emulator (`scripts/device-test.mjs`) |
-| Native libraries fit 16 KB memory pages, which Play asks of every upload | `PAGE_SIZE_EXIT=0` in the same script |
+| Native libraries fit 16 KB memory pages, which Play asks of every upload | `PAGE_SIZE_EXIT=0` in the same script: each library's own segments, in the APKs and the bundles, and its place in the APKs |
 | No foreground service | `android/app/src/main/AndroidManifest.xml` removes `FOREGROUND_SERVICE` and WorkManager's service |
 | Uploads run as a user-initiated job | `RUN_USER_INITIATED_JOBS` and `UploadJob` in the same manifest |
 
@@ -140,13 +140,14 @@ One answer for both:
 
 > filex backs up the camera roll to the user's own file server. Automatic
 > backup is a core feature: the user turns it on, picks a folder on the server
-> and can limit it to Wi-Fi and charging. From then on new photos are copied in
-> the background, without the user opening the app.
+> and can limit it to Wi-Fi and charging. From then on the photos already in the
+> camera folder and every new one are copied in the background, without the user
+> opening the app.
 
 `READ_MEDIA_IMAGES`:
 
-> Reads the photos in the camera folder (DCIM) to find new ones and copy them to
-> the user's server. The Android photo picker cannot do this: it returns only
+> Reads the photos in the camera folder (DCIM), those already there and new ones
+> as they are taken, and copies them to the user's server. The Android photo picker cannot do this: it returns only
 > what the user picks at that moment, needs the user on the screen every time,
 > and does not tell the app about photos taken later. The permission is asked
 > for only when the user turns the backup on, never at install or first start.
