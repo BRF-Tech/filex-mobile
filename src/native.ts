@@ -220,7 +220,7 @@ export interface FilexNativePlugin {
   resumeFolder(options: { account: string; serverUrl: string; token: string; pinId: number }): Promise<void>;
   /** The answer to a held pass: upload the files only here, delete on the server what was deleted here, or bring it back. */
   settleFolder(options: { account: string; pinId: number; action: 'upload' | 'delete' | 'restore' }): Promise<void>;
-  /** Signing out: every folder key revoked where the server can (`left` could not be), the copies deleted. */
+  /** Signing out: every key made for this phone revoked where the server can (`left` could not be), the copies deleted. */
   forgetFolders(options: { account: string; token?: string }): Promise<{ revoked: number; left: number }>;
   /** The page locked the account: its kept folders leave the Files app until it is unlocked. */
   lockAccount(options: { account: string }): Promise<void>;

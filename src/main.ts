@@ -235,7 +235,7 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
   const said = {
     revoked: s.signedOutDone, unsupported: s.revokeUnsupported, failed: s.revokeFailed, skipped: s.revokeSkipped,
   }[outcome];
-  note(folders.left > 0 ? `${said} ${s.folderKeysLeft}` : said);
+  note(folders.left > 0 ? `${said} ${s.keysLeft}` : said);
 }
 
 /**

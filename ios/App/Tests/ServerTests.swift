@@ -791,6 +791,52 @@ final class UploadListTests: XCTestCase {
         XCTAssertNil(PushKeys.load(account))
     }
 
+    /// A list whose file is not here: sent when its key is, and lost when it came from another phone's copy.
+    func testARowWithoutItsFile() async throws {
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home)
+        for isSent in [true, false] {
+            let row = UploadQueue.Row(id: UUID().uuidString, account: "a", server: "http://127.0.0.1:9", folder: folder, name: "one.txt", key: "upload." + UUID().uuidString)
+            if isSent { try SharedKeychain.save(Data("none".utf8), as: row.key) }
+            try shelf.change { $0.rows = [row] }
+            let went = await UploadRunner(in: home).drainOnce(nil).value
+            XCTAssertEqual(went, isSent)
+            let left = try shelf.written().rows
+            XCTAssertEqual(left, [])
+            XCTAssertNil(SharedKeychain.load(row.key))
+        }
+    }
+
+    /// The app's own book out of reach for the time of `work`.
+    private func without(_ book: String, _ work: () async throws -> Void) async throws {
+        let file = try AppGroup.folder().appendingPathComponent(book + ".json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        try await work()
+    }
+
+    func testABackupIsNotOffWhileItsBookIsOutOfReach() async throws {
+        let account = Self.server + "|" + UUID().uuidString
+        let key = try await client.mint(label: "ios tests backup", verbs: "read,write", folder: folder)
+        let entry = BackupAccount(account: account, server: Self.server, folder: folder, keyId: key.id)
+        try SharedKeychain.save(Data(key.token.utf8), as: entry.keyName)
+        try BackupBook.shelf().change { $0.put(entry) }
+        try await without("backup") {
+            do {
+                _ = try await BackupRunner.shared.turnOff(account, token: Self.token)
+                XCTFail("it says that it is off")
+            } catch { XCTAssertFalse(error is ServerError, "\(error)") }
+            XCTAssertNotNil(SharedKeychain.load(entry.keyName))
+            // Signing out ends the key all the same, and says that something is left.
+            let outcome = await BackupRunner.shared.forget(account, token: nil)
+            XCTAssertEqual(outcome, .failed)
+        }
+        XCTAssertNil(SharedKeychain.load(entry.keyName))
+        let old = ServerClient(server: Self.server, token: key.token)
+        let status = try await old.status(old.request("GET", "/api/auth/me"))
+        XCTAssertEqual(status, 401)
+        try BackupBook.shelf().change { $0.drop(account) }
+    }
+
     func testAFileIsNotTakenWhileTheListIsOutOfReach() async throws {
         try Data("{\"rows\":[]}".utf8).write(to: list)
         try lock(true)

@@ -153,19 +153,26 @@ actor BackupRunner {
     }
 
     /// Its key ends on the server; what was backed up is remembered, for turning it on again.
-    func turnOff(_ account: String, token: String?) async -> ServerClient.Revocation? {
+    /// Throws when its entry could not be read or written: it is not off then.
+    func turnOff(_ account: String, token: String?) async throws -> ServerClient.Revocation? {
         await stop(account)
-        guard let shelf = try? BackupBook.shelf(), let book = try? shelf.current() else { return .failed }
-        guard let entry = book[account], entry.enabled else { return nil }
+        let shelf = try BackupBook.shelf()
+        guard let entry = try shelf.current()[account], entry.enabled else { return nil }
         let outcome = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: token)
-        try? shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
+        try shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
         await Self.switchExtension()
         Self.tell(account)
         return outcome
     }
 
     func forget(_ account: String, token: String?) async -> ServerClient.Revocation? {
-        let outcome = await turnOff(account, token: token)
+        var outcome: ServerClient.Revocation?
+        do { outcome = try await turnOff(account, token: token) } catch {
+            // The key's name and the server follow from the account: it ends without the book.
+            let entry = BackupAccount(account: account, server: BackupAccount.server(of: account), folder: "")
+            _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: nil, accountToken: token)
+            outcome = .failed
+        }
         try? BackupLedger().forget(account)
         do { try BackupBook.shelf().change { $0.drop(account) } } catch { return .failed }
         return outcome
@@ -184,7 +191,7 @@ extension FilexNativePlugin {
     }
 
     private func backupState(_ account: String) async throws -> [String: Any] {
-        let known = try BackupBook.shelf().read()[account]
+        let known = try BackupBook.shelf().current()[account]
         let folder = known == nil ? await suggestedFolder(account) : ""
         let entry = known ?? BackupAccount(account: account, server: "", folder: folder, enabled: false)
         let ledger = try BackupLedger()
@@ -219,7 +226,7 @@ extension FilexNativePlugin {
             let session = try session(call, "accountId")
             let since = SignOuts.shared.count(account)
             guard call.getBool("enabled") == true else {
-                _ = await BackupRunner.shared.turnOff(account, token: session.token)
+                _ = try await BackupRunner.shared.turnOff(account, token: session.token)
                 return try await backupState(account)
             }
             let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)

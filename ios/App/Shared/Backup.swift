@@ -18,6 +18,8 @@ struct BackupAccount: Codable, Equatable {
     /// The server takes the draft the system's own uploader speaks.
     var resumable = false
 
+    /// The server in the account's name, `server|email`.
+    static func server(of account: String) -> String { account.range(of: "|", options: .backwards).map { String(account[..<$0.lowerBound]) } ?? "" }
     var keyName: String { "backup." + PushKeys.name(account).dropFirst("push.".count) }
 }
 

@@ -172,12 +172,15 @@ actor UploadRunner {
             progress?.completedUnitCount = Int64(done + failed)
             Self.tell(done, done + failed + left.count, failed, active: true)
             let file = box.appendingPathComponent(row.id)
-            // Each row has a file until it was sent or let go: only the list could not be written then.
-            if !FileManager.default.fileExists(atPath: file.path) {
-                if !drop(row, shelf, file) { later.insert(row.id) }
-                continue
-            }
             do {
+                // Each row has a file until it was sent or let go: only the list could not be written then. Its key
+                // is still here, as it ends with the last row. ⚠ Without the key too, the list came to a new phone
+                // in a copy of the old one, and the file did not: it was never sent.
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    if try SharedKeychain.find(row.key) == nil { failed += 1 }
+                    if !drop(row, shelf, file) { later.insert(row.id) }
+                    continue
+                }
                 guard let key = try SharedKeychain.find(row.key) else { throw ServerError.refused }
                 let client = ServerClient(server: row.server, token: String(decoding: key, as: UTF8.self), wifiOnly: KeptFolders.wifiOnly)
                 var there: [ServerFile]

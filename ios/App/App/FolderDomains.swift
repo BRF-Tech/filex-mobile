@@ -396,7 +396,7 @@ extension FilexNativePlugin {
 
     /// ⚠ Not for an account behind the lock: iOS has no way to hide a place for a while.
     private func filesApp(_ account: String) throws -> [String: Any] {
-        ["supported": !Self.isLocked(account), "enabled": try KeptFolders.shelf().read().places.contains { $0.account == account }]
+        ["supported": !Self.isLocked(account), "enabled": try KeptFolders.shelf().current().places.contains { $0.account == account }]
     }
 
     @objc func getFilesApp(_ call: CAPPluginCall) {
@@ -409,7 +409,7 @@ extension FilexNativePlugin {
             let since = SignOuts.shared.count(session.account)
             let shelf = try KeptFolders.shelf()
             if call.getBool("enabled") != true {
-                for place in shelf.read().places where place.account == session.account { _ = try await FolderDomains.remove(place, accountToken: session.token) }
+                for place in try shelf.current().places where place.account == session.account { _ = try await FolderDomains.remove(place, accountToken: session.token) }
                 return try filesApp(session.account)
             }
             if Self.isLocked(session.account) { throw ServerError.because("locked") }
