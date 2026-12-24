@@ -52,7 +52,7 @@ args.out = resolve(args.out);
 mkdirSync(args.out, { recursive: true });
 
 const dev = device(args.serial, ADB);
-const { adb, sh, screen, tap, fill, until, keyboardDown, focus } = dev;
+const { adb, sh, screen, tap, fill, until, keyboardDown, focus, lower, upper } = dev;
 const sdk = Number(sh('getprop', 'ro.build.version.sdk').trim());
 if (sdk < 37) {
   console.error(`Android API ${sdk}: the permission exists from 37`);
@@ -104,10 +104,10 @@ const request = () => inPage((page) => page.evaluate(
 
 /** Types the address on Connect and presses "Add the account to this phone". */
 async function connect(server) {
-  fill(await until('the address field', visible('server'), 30), server);
+  fill(await until('the address field', visible('server'), 30, upper), server);
   await sleep(400);
   await keyboardDown();
-  tap(await until('Add the account', visible('pair'), 10));
+  tap(await until('Add the account', visible('pair'), 20, lower));
 }
 const connectError = (seconds) => until('the reason on Connect', (nodes) => {
   if (visible('ask')(nodes) || visible('ask-yes')(nodes)) throw new Error('the app asked');

@@ -120,7 +120,7 @@ mkdirSync(args.out, { recursive: true });
 
 const ADB = args.adb || process.env.ADB || 'adb';
 const dev = device(args.serial, ADB, { pin });
-const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus, lockScreen, unlockScreen } = dev;
+const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus, lockScreen, unlockScreen, lower, upper } = dev;
 const api = serverApi(args['host-server']);
 const address = args.server.replace(/\/$/, '');
 const secs = (t0) => Math.round((Date.now() - t0) / 1000);
@@ -225,15 +225,6 @@ async function enterPin() {
   sh('input', 'keyevent', '66');
   await sleep(1500);
 }
-
-/** With a few accounts saved the address is below the edge of the screen. */
-const scrollConnect = (from, to) => async (nodes) => {
-  if (!['accounts', 'scan-open', 'server', 'consent-email'].some((id) => shown(byId(id)(nodes)))) return;
-  const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
-  sh('input', 'swipe', ...[width / 2, height * from, width / 2, height * to, 400].map((n) => String(Math.round(n))));
-};
-const lower = scrollConnect(0.8, 0.35);
-const upper = scrollConnect(0.35, 0.8);
 
 async function toConnect() {
   await until('Connect', connectShown, 30, lower);
