@@ -567,6 +567,11 @@ body:has(#workspace:not([hidden])) {
   font-size: var(--fe-text-sm);
   color: var(--fe-text-muted);
 }
+/* An address reads from the left in every language, its colon and slashes with it. */
+[dir='rtl'] :is(#appbar-email, #appbar-server) {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
 #appbar-server .insecure {
   margin-inline-end: 6px;
 }
@@ -584,6 +589,10 @@ body:has(#workspace:not([hidden])) {
   border: 1px solid var(--fe-border);
   border-radius: var(--fe-radius-lg);
   box-shadow: var(--fe-shadow);
+}
+[dir='rtl'] #app-menu:not([hidden]) {
+  right: auto;
+  left: calc(env(safe-area-inset-left) + 8px);
 }
 #app-menu button {
   justify-content: flex-start;

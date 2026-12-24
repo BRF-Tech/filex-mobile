@@ -22,9 +22,34 @@ enum AppGroup {
         return url
     }
 
-    /// The page's language: Turkish or English, as src/strings.ts picks it.
-    static var turkish: Bool { Locale.preferredLanguages.first?.lowercased().hasPrefix("tr") == true }
-    static func say(_ english: String, _ inTurkish: String) -> String { turkish ? inTurkish : english }
+    static func say(_ key: String, _ english: String, _ turkish: String, _ values: [String: String] = [:]) -> String {
+        Words.kept.say(key, english, turkish, values)
+    }
+}
+
+/// The native side's own words, in the language the app speaks (src/locale.ts).
+/// The page hands it over and the app group keeps it, so the extensions say the
+/// same with the app closed. English and Turkish stand beside each call; any
+/// other language comes from the server's language pack, under the call's key
+/// after "mobile.ios.", and what a pack lacks is said in English. Without a
+/// language the phone's counts; so it does for the names iOS itself reads
+/// from InfoPlist.strings.
+struct Words: Codable, Equatable {
+    /// "de"; empty is the phone's own.
+    var code = ""
+    var strings: [String: String] = [:]
+
+    static var kept: Words { (try? shelf().read()) ?? Words() }
+    static func keep(_ words: Words) throws { try shelf().change { $0 = words } }
+    private static func shelf() throws -> Shelf<Words> { try Shelf("language", empty: Words()) }
+
+    func say(_ key: String, _ english: String, _ turkish: String, _ values: [String: String] = [:],
+             phone: String = Locale.preferredLanguages.first ?? "en") -> String {
+        let inTurkish = (code.isEmpty ? phone : code).lowercased().hasPrefix("tr")
+        let pack = strings[key] ?? ""
+        let text = pack.isEmpty ? (inTurkish ? turkish : english) : pack
+        return values.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
+    }
 }
 
 /// A small JSON file two processes may change. Every change is read, made and

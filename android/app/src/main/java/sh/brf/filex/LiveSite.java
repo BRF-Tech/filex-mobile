@@ -144,7 +144,7 @@ final class LiveSite {
         note.setMaxLines(2);
         note.setEllipsize(TextUtils.TruncateAt.END);
         boolean insecure = "http".equals(entry.getScheme());
-        note.setText(insecure ? host.getString(R.string.live_insecure) : "");
+        note.setText(insecure ? Words.text(host, R.string.live_insecure) : "");
         note.setTextColor(host.getColor(R.color.fx_warning_ink));
         note.setVisibility(insecure ? View.VISIBLE : View.GONE);
         lines.addView(note);
@@ -161,8 +161,8 @@ final class LiveSite {
         ImageButton button = new ImageButton(host);
         button.setImageResource(drawable);
         button.setImageTintList(ColorStateList.valueOf(host.getColor(R.color.fx_text_muted)));
-        button.setContentDescription(host.getString(label));
-        button.setTooltipText(host.getString(label));
+        button.setContentDescription(Words.text(host, label));
+        button.setTooltipText(Words.text(host, label));
         TypedValue ripple = new TypedValue();
         host.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
         button.setBackgroundResource(ripple.resourceId);
@@ -234,7 +234,7 @@ final class LiveSite {
     private void failed() {
         if (!loaded) dispose();
         else {
-            note.setText(R.string.live_error);
+            note.setText(Words.text(host, R.string.live_error));
             note.setTextColor(host.getColor(R.color.fx_danger));
             note.setVisibility(View.VISIBLE);
         }
@@ -249,9 +249,9 @@ final class LiveSite {
 
     /** A question before the page goes: the answer names what happens ("Close"), the other keeps the page. */
     private void confirm(int message, int yes, Runnable action) {
-        AlertDialog question = new AlertDialog.Builder(host).setMessage(message)
-            .setNegativeButton(R.string.live_stay, null)
-            .setPositiveButton(yes, (d, which) -> { if (!finished) action.run(); }).show();
+        AlertDialog question = new AlertDialog.Builder(host).setMessage(Words.text(host, message))
+            .setNegativeButton(Words.text(host, R.string.live_stay), null)
+            .setPositiveButton(Words.text(host, yes), (d, which) -> { if (!finished) action.run(); }).show();
         // Written as the app writes its buttons ("Kapat"), not in capitals.
         for (int which : new int[]{ AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE }) {
             android.widget.Button button = question.getButton(which);

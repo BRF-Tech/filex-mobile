@@ -12,6 +12,7 @@ import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type SharedFile } from './native';
 import { s } from './strings';
 
+let find: FindExplorer | null = null;
 let pending: SharedFile[] = [];
 let skipped = 0;
 let uploading = false;
@@ -29,6 +30,7 @@ let say: (text: string, linger?: boolean) => void = () => undefined;
 
 export async function initShare(explorer: FindExplorer, notify?: (text: string, linger?: boolean) => void, inBackground?: Background): Promise<void> {
   if (!hasNative()) return;
+  find = explorer;
   if (inBackground) background = inBackground;
   if (notify) say = notify;
   const collect = async () => {
@@ -51,6 +53,11 @@ function offer(files: SharedFile[], nSkipped: number, explorer: FindExplorer): v
   pending = pending.concat(files);
   skipped += nSkipped;
   render(explorer);
+}
+
+/** The bar again, after the app's language changed. */
+export function sayShareAgain(): void {
+  if (find && !bar().hidden) render(find);
 }
 
 function render(explorer: FindExplorer): void {

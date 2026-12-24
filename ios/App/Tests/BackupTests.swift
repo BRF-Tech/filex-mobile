@@ -10,6 +10,18 @@ final class BackupTests: XCTestCase {
     }
     override func tearDown() { try? FileManager.default.removeItem(at: home) }
 
+    func testTheAppsWordsFollowTheChosenLanguage() {
+        func say(_ words: Words, phone: String) -> String {
+            words.say("keep_title", "Keeping {folder}", "{folder} indiriliyor", ["folder": "Docs"], phone: phone)
+        }
+        XCTAssertEqual(say(Words(), phone: "tr-TR"), "Docs indiriliyor")
+        XCTAssertEqual(say(Words(), phone: "de-DE"), "Keeping Docs")
+        XCTAssertEqual(say(Words(code: "tr"), phone: "en-US"), "Docs indiriliyor")
+        let german = Words(code: "de", strings: ["keep_title": "{folder} wird geladen"])
+        XCTAssertEqual(say(german, phone: "tr-TR"), "Docs wird geladen")
+        XCTAssertEqual(german.say("later", "Later", "Sonra", phone: "tr-TR"), "Later")
+    }
+
     func testAnotherPhotoNeverTakesAUsedName() {
         func place(_ names: [(String, Int64)], hash: String? = nil, trust: Bool = true) -> FreeName.Place {
             var files = names.map { ServerFile(path: "Files://" + $0.0, name: $0.0, isFolder: false, size: $0.1) }

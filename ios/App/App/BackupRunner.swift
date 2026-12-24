@@ -131,8 +131,8 @@ actor BackupRunner {
         if running[account] != nil { return true }
         guard (try? BackupBook.shelf().read()[account])?.enabled == true, BackupPhotos.access != "none" else { return false }
         try? BackupLedger().retry(account)
-        if KeepGoing.start(title: AppGroup.say("Camera backup", "Kamera yedeği"),
-                           subtitle: AppGroup.say("Sending photos to your filex", "Fotoğraflar filex'ine gönderiliyor"),
+        if KeepGoing.start(title: AppGroup.say("backup_title", "Camera backup", "Kamera yedeği"),
+                           subtitle: AppGroup.say("backup_text", "Sending photos to your filex", "Fotoğraflar filex'ine gönderiliyor"),
                            work: { await self.start(account, asked: true, progress: $0)?.value ?? false },
                            stop: { await self.stop(account) }) { return true }
         return start(account, asked: true, progress: nil) != nil

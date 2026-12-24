@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { keyOf, type Account } from './account';
 import { icon, iconButton, type IconName } from './icons';
 import { FilexNative, hasNative, type FolderPin } from './native';
-import { s } from './strings';
+import { s, spokenCode } from './strings';
 
 export const supportsPins = () => hasNative() && Capacitor.isNativePlatform();
 /** Kept folders: android/…/sync, ios/App/Files. */
@@ -195,7 +195,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
     title.textContent = folder.name;
     const where = document.createElement('span');
     where.className = 'pin-where';
-    where.textContent = folderLine(folder, Date.now(), navigator.language);
+    where.textContent = folderLine(folder, Date.now(), spokenCode());
     lines.append(title, where);
     name.append(icon('folder'), lines);
     name.title = s.folderSyncNow;

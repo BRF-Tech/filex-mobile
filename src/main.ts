@@ -1,16 +1,17 @@
 /** Connect to the isolated site first. Pairing and the local explorer are the backup path. */
 import { openLive } from './live';
 import { App } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type OpenedNotification, type UploadState } from './native';
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
 import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
-import { explorerLocale, readAccountLocale } from './locale';
+import { keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
 import { baseName, installSavePicker } from './save';
-import { initShare } from './share';
+import { initShare, sayShareAgain } from './share';
 import {
   beginSignIn,
   closeBrowser,
@@ -25,7 +26,7 @@ import { storagePath } from './folder-path';
 import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
-import { s } from './strings';
+import { phoneLanguages, s, speak, spokenCode, type Language } from './strings';
 import { adoptExplorerTheme, followSystemTheme, syncBars } from './theme';
 import './style.css';
 
@@ -218,6 +219,8 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
     : { revoked: 0, left: 0 };
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
+  // Nobody's language any more: the phone's.
+  if (!listAccounts().length) adopt(null);
   if (current && current.account.serverUrl === account.serverUrl && current.account.email === account.email) closeWorkspace();
   sayError('connect', null);
   show('connect');
@@ -334,7 +337,57 @@ function fillStrings(): void {
   $('#menu-button').setAttribute('aria-label', s.menu);
   $('#offline-close').setAttribute('aria-label', s.close);
   placeIcons();
-  document.documentElement.lang = navigator.language.toLowerCase().startsWith('tr') ? 'tr' : 'en';
+  document.documentElement.lang = spokenCode();
+}
+
+/**
+ * The app speaks this language from now on, its notifications too, and still
+ * does at the next start; null is the phone's own language.
+ */
+function adopt(language: Language | null): void {
+  speak(language);
+  keepLanguage(language);
+  document.documentElement.dir = language?.rtl ? 'rtl' : 'ltr';
+  fillStrings();
+  setAppBar(current?.account ?? null);
+  sayShareAgain();
+  if (!hasNative()) return;
+  if (current) void settings.name();
+  const own = `mobile.${Capacitor.getPlatform()}.`;
+  const strings = Object.fromEntries(Object.entries(language?.strings ?? {})
+    .filter(([key]) => key.startsWith(own)).map(([key, text]) => [key.slice(own.length), text]));
+  void FilexNative.setLanguage({ code: language?.code ?? '', strings }).catch(() => undefined);
+}
+
+/** Where the explorer keeps a language picked in its own menu: for every account on this phone, above the account's own. */
+const PICKED = 'filex.embed.locale';
+let forgetting = false;
+
+/**
+ * The language of an account that is being opened. The explorer writes a pick
+ * to the account as well, so the account's own language is the newer word: a
+ * pick that says otherwise (another account's, or one changed elsewhere since)
+ * is dropped, and counts only for an account that holds no language.
+ */
+async function openLanguage(account: Account, token: string): Promise<void> {
+  const before = localStorage.getItem(PICKED) ?? '';
+  const language = await readLanguage(account.serverUrl, token, phoneLanguages(), { before });
+  if (!language) return;
+  adopt(language);
+  if (before && before !== language.code) {
+    localStorage.removeItem(PICKED);
+    forgetting = true;
+    window.dispatchEvent(new CustomEvent('filex:embed-locale', { detail: '' }));
+    forgetting = false;
+  }
+}
+
+/** A language was picked in the file view's menu: the app around it follows. */
+async function followPick(code: string): Promise<void> {
+  if (forgetting || !current) return;
+  const { account, token } = current;
+  const language = await readLanguage(account.serverUrl, token, phoneLanguages(), { now: code });
+  if (language && current?.account === account) adopt(language);
 }
 
 // Only the bundled module may execute in the Capacitor bridge context.
@@ -403,7 +456,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     sayError('connect', new Error(`${account.serverUrl}: HTTP ${storages.status}`));
     return;
   }
-  const [mod, accountLocale] = await Promise.all([loadExplorer(), readAccountLocale(account.serverUrl, token)]);
+  const [mod] = await Promise.all([loadExplorer(), openLanguage(account, token)]);
   // Server-side language packs, with a limit, as the desktop app does.
   await mod.loadLocales?.({ base: account.serverUrl, timeoutMs: 10000 }).catch(() => undefined);
   const slot = $('#fx');
@@ -423,7 +476,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     trashVisible: true,
     theme: 'auto',
     // Through config, not the locale attribute: the config wins over it.
-    locale: explorerLocale(accountLocale, navigator.language),
+    locale: spokenCode(),
     // The explorer asks the host first for both, and never for a file in an
     // encrypted folder, which it alone can decrypt. Share sends the file with
     // Android's share sheet (the link stays the explorer's own choice).
@@ -730,6 +783,7 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
 }
 
 function wire(): void {
+  window.addEventListener('filex:embed-locale', (ev) => void followPick(String((ev as CustomEvent).detail ?? '')));
   $('#menu-button').addEventListener('click', () => ($('#app-menu').hidden ? openMenu() : closeMenu()));
   // Escape closes the menu or the sheet and goes no further, so the file
   // view keeps its selection.
@@ -1000,7 +1054,7 @@ function uploadNews(state: UploadState): void {
 }
 
 async function boot(): Promise<void> {
-  fillStrings();
+  adopt(listAccounts().length ? keptLanguage() : null);
   followSystemTheme();
   show('loading');
   installSavePicker();

@@ -7,7 +7,7 @@
  */
 import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type BackupState, type PushState, type SyncOptions } from './native';
-import { s } from './strings';
+import { s, spokenCode } from './strings';
 
 interface Host {
   /** The open account's key (src/account.ts keyOf). */
@@ -53,7 +53,7 @@ export function refusalWords(code: unknown): string {
 export function mountSettings(host: Host): { open: () => Promise<void>; close: () => void; name: () => Promise<void> } {
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const box = (id: string) => $<HTMLInputElement>(id);
-  const when = (ms: number) => new Date(ms).toLocaleString(navigator.language, { dateStyle: 'medium', timeStyle: 'short' });
+  const when = (ms: number) => new Date(ms).toLocaleString(spokenCode(), { dateStyle: 'medium', timeStyle: 'short' });
   let backup: BackupState | null = null;
   let push: PushState | null = null;
   let sync: SyncOptions | null = null;

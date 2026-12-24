@@ -235,6 +235,8 @@ export interface FilexNativePlugin {
   /** Registers this phone with the account's server, or takes it off there. */
   setPush(options: { accountId: string; enabled: boolean }): Promise<PushState>;
   /** A notification was tapped (kept until a listener is there). `path` is empty when it names no file. */
+  /** The language of the native side's own words (notifications, their channels, prompts): '' is the phone's. The texts are the pack's for this platform. */
+  setLanguage(options: { code: string; strings: Record<string, string> }): Promise<void>;
   addListener(event: 'notificationOpened', fn: (opened: OpenedNotification) => void): Promise<PluginListenerHandle>;
   /** The system save dialog (src/save.ts); no `targetId` when the person cancelled. */
   pickSaveTarget(options: { name: string }): Promise<{ targetId?: string }>;
