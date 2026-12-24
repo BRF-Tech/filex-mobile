@@ -34,11 +34,11 @@ const ADB = args.adb || process.env.ADB || 'adb';
 const PIN = '1111';
 const password = readFileSync(join(args['server-dir'], 'admin-password'), 'utf8').trim();
 
-/** What the store takes: 9:16 upright, 16:9 on its side, 1080 px at least. */
+/** What the store takes: 9:16 upright, 16:9 on its side, 1080 px at least. The emulator's screen is cut at 1920 px. */
 const FORMATS = {
   phone: { dir: 'phoneScreenshots', size: '1080x1920', density: '420' },
   seven: { dir: 'sevenInchScreenshots', size: '1080x1920', density: '280' },
-  ten: { dir: 'tenInchScreenshots', size: '2560x1440', density: '320' },
+  ten: { dir: 'tenInchScreenshots', size: '1920x1080', density: '240' },
 };
 const LANGS = {
   en: {
@@ -275,7 +275,7 @@ async function set(lang, format, api) {
   await inPage(async (page) => {
     await open(page, `${L.storage}://${L.photos}`);
     await holds(page, 'the pictures\' folder', `Boolean(document.querySelector('[data-fe-path="${L.storage}://${L.photos}/${L.picture}"]'))`);
-    await page.evaluate("document.querySelector('[data-testid=\"view-gallery\"]').click()");
+    await page.evaluate("document.querySelector('[data-testid=\"view-" + (format === 'seven' ? 'grid' : 'gallery') + "\"]').click()");
   });
   await sleep(1500);
   await shot('02_photos');
@@ -304,6 +304,7 @@ async function set(lang, format, api) {
     const uri = `content://media/external/images/media/${id}`;
     sh('am', 'start', '-a', 'android.intent.action.SEND', '-d', uri, '-t', 'image/jpeg', '--eu', 'android.intent.extra.STREAM', uri, '--grant-read-uri-permission', '-n', `${APP}/.MainActivity`);
     await until('the share bar', (nodes) => shown(byId('share-upload')(nodes)), 30);
+    await inPage((page) => page.evaluate(`(() => { for (let el = document.querySelector('[data-fe-path="${L.storage}://${L.photos}"]'); el; el = el.parentElement) el.scrollTop = 0; })()`));
     await shot('05_share');
     await inPage((page) => page.evaluate("document.getElementById('share-dismiss').click()"));
   }

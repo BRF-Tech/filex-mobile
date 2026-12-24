@@ -313,7 +313,7 @@ A phone has all eight, a tablet 01 to 04 and 08.
 | Play wants ([source](https://support.google.com/googleplay/android-developer/answer/9866151)) | We have |
 | --- | --- |
 | phone: 2 to 8, no alpha, 320 to 3840 px a side; at least 4 of 1080 px to be recommended | 1080 x 1920 |
-| 7 and 10 inch tablet: at least 4 each, 1080 to 7680 px, 16:9 or 9:16 | 1080 x 1920 and 2560 x 1440 |
+| 7 and 10 inch tablet: at least 4 each, 1080 to 7680 px, 16:9 or 9:16 | 1080 x 1920 and 1920 x 1080 |
 | icon 512 x 512 PNG with alpha, up to 1024 KB; feature graphic 1024 x 500 without alpha | `scripts/store/graphics.py` |
 
 ### App Store *(when released)*
