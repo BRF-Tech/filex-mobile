@@ -22,7 +22,7 @@ const shelf = () => {
 };
 const strings = (...languages) => load('strings', { './own-texts': load('own-texts') }, { navigator: { language: languages[0], languages } });
 const pack = load('pack-texts', { './own-words': load('own-words'), './strings': strings('en') });
-const locale = (localStorage = shelf()) => load('locale', { './server-url': load('server-url'), './pack-texts': pack }, { localStorage });
+const locale = (localStorage = shelf()) => load('locale', { './own-texts': load('own-texts'), './server-url': load('server-url'), './pack-texts': pack }, { localStorage });
 
 const DE = { code: 'de', rtl: false };
 const base = 'https://files.example.org/team';
@@ -70,11 +70,11 @@ test('the account\'s language, else the phone\'s, else the server\'s default, el
 test('an account without a language on a German phone gets the server\'s German, the app\'s own texts with it', async () => {
   const { readLanguage } = locale();
   const { asked, request } = german(null);
-  assert.deepEqual(await readLanguage(base, 'key', ['de-DE'], {}, request), { ...DE, strings: { 'mobile.offline': 'Offline-Dateien' } });
+  assert.deepEqual(await readLanguage(base, 'key', ['de-DE'], {}, request), { ...DE, own: 'de', strings: { 'mobile.offline': 'Offline-Dateien' } });
   // The account's key goes to the account's own answer only.
   assert.deepEqual(asked.filter(one => one.key).map(one => one.path), ['/api/auth/me']);
   assert.equal((await readLanguage(base, 'key', ['en'], {}, german('ar').request)).rtl, true);
-  assert.deepEqual(await readLanguage(base, 'key', ['de'], {}, german('tr').request), { code: 'tr', rtl: false, strings: {} });
+  assert.deepEqual(await readLanguage(base, 'key', ['de'], {}, german('tr').request), { code: 'tr', own: 'tr', rtl: false, strings: {} });
 });
 
 test('a server that did not answer changes nothing, one older than packs has none', async () => {
@@ -210,8 +210,27 @@ test('a question is in the language of the account, else in the phone\'s, whatev
   words.speak({ code: 'tr', rtl: false, strings: {} });
   assert.equal(words.s.signOut, 'Çıkış yap');
   assert.equal(strings('en-US', 'de-DE').s.signOut, 'Sign out');
+  // The server has no German pack: the rest is English, and the reader is told which is which.
+  words.speak({ code: 'en', own: 'de', rtl: false, strings: {} });
+  assert.deepEqual([words.s.title, words.s.signOut, words.spokenCode(), words.ownLang()], ['Connect to your filex', 'Abmelden', 'en', 'de']);
+  words.speak({ code: 'pl', own: 'tr', rtl: false, strings: {} });
+  assert.deepEqual([words.s.signOut, words.ownLang()], ['Sign out', 'en']);
+  words.speak({ code: 'tr', own: 'tr', rtl: false, strings: {} });
+  assert.deepEqual([words.s.signOut, words.ownLang()], ['Çıkış yap', 'tr']);
   assert.equal(strings('ja-JP').s.signOut, 'Sign out');
   assert.match(read('src/main.ts'), /function adopt\([^]*?Object\.entries\(ownNow\(\)\)[^]*?setLanguage/);
+});
+
+test('without a pack of it on the server, a language the app has its questions in is still kept for them', async () => {
+  const none = account => server({ '/api/auth/me': { user: { locale: account } }, '/api/public/branding': { ui_locales: [] }, '/api/files/capabilities': {} });
+  const { readLanguage, keepLanguage, keptLanguage } = locale();
+  const read1 = async (account, ...phone) => { const { code, own } = await readLanguage(base, 'key', phone, {}, none(account).request); return [code, own]; };
+  assert.deepEqual(await read1('', 'de-DE', 'en-US'), ['en', 'de']);
+  assert.deepEqual(await read1('fr', 'de-DE'), ['en', 'fr']);
+  assert.deepEqual(await read1('en', 'de-DE'), ['en', 'en']);
+  assert.deepEqual(await read1('', 'ja-JP'), ['en', 'en']);
+  keepLanguage('a', { code: 'en', own: 'de', rtl: false, strings: {} });
+  assert.equal(keptLanguage('a').own, 'de');
 });
 
 test('a new text that asks, warns or deletes is decided on: a pack\'s, or the app\'s own', () => {

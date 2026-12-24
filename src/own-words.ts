@@ -20,6 +20,8 @@ export const OWN_WORDS: ReadonlySet<string> = new Set([
   // Connecting with a code or a link.
   'consentTitle', 'consentBody', 'consentAccount', 'consentNoAccount', 'consentName', 'consentOther',
   'consentCheck', 'consentWaiting', 'consentInsecure', 'consentYes', 'connectFromLink', 'continueLink', 'biometric',
+  // The local network's.
+  'localNetworkWhy', 'localNetworkGoOn',
   // A connection without encryption.
   'insecure', 'insecureNote', 'android.live_insecure', 'ios.live_insecure',
   // Signing out, removing, deleting.

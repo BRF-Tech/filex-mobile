@@ -457,6 +457,8 @@ export interface Language {
   /** "de"; "" is the phone's own. */
   code: string;
   rtl: boolean;
+  /** The language of the app's own questions, where the server has no pack of the one wanted (src/own-texts.ts); `code` without it. */
+  own?: string;
   /** The pack's texts for the app (mobile.*). */
   strings: Record<string, string>;
 }
@@ -494,8 +496,19 @@ export function phoneLanguages(): readonly string[] {
  * reads what they agree to.
  */
 export function ownNow(): Readonly<Record<string, string>> {
+  return ownTexts(ownCode());
+}
+
+function ownCode(): string {
   const known = ['en', 'tr', ...OWN_LANGUAGES];
-  return ownTexts(language.code || (phoneLanguages().map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find((code) => known.includes(code)) ?? ''));
+  return language.own || language.code
+    || (phoneLanguages().map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find((code) => known.includes(code)) ?? '');
+}
+
+/** The language those are in, for a screen reader: it may be another one than the page's. */
+export function ownLang(): string {
+  if (Object.keys(ownNow()).length) return ownCode();
+  return spokenCode() in BUILT_IN ? spokenCode() : 'en';
 }
 
 function form(code: string, count: number): string {
