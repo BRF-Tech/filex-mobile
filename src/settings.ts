@@ -5,6 +5,7 @@
  * change goes to the native side at once, and the switches show what it
  * answered, never what was only asked for.
  */
+import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type BackupState, type PushState, type SyncOptions } from './native';
 import { s } from './strings';
 
@@ -64,6 +65,8 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     const without = !!backup && !backup.supported;
     const words = without ? s.settingsNoBackup : s.settings;
     $('set-wifi-hint').textContent = without ? s.setWifiHintNoBackup : s.setWifiHint;
+    // Android copies the camera folder, iOS the whole photo library (BackupPhotos.swift).
+    $('set-backup-hint').textContent = Capacitor.getPlatform() === 'ios' ? s.setBackupHintIos : s.setBackupHint;
     $('settings-title').textContent = words;
     $('menu-settings').querySelector('[data-s]')!.textContent = words;
   }

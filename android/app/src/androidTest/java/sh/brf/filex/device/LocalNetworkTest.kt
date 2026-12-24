@@ -11,6 +11,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume
 import org.junit.Before
@@ -21,8 +22,10 @@ import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.backup.BackupRun
 import sh.brf.filex.backup.BackupSettings
 import sh.brf.filex.sync.FolderSchedule
+import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.transfer.BackgroundStore
 import sh.brf.filex.transfer.UploadCenter
+import sh.brf.filex.transfer.UploadSchedule
 
 /**
  * The background work on Android 17 with the local network permission taken
@@ -71,13 +74,44 @@ class LocalNetworkTest {
         val at = told.single().postTime
         runBlocking { BackupRun(context).run(account) }
         assertEquals("told once", at, notifications().activeNotifications.single { it.tag == "local-network" }.postTime)
-        UploadCenter.get(context).forget(account)
-        BackupCenter.get(context).forget(account)
+        val waiting = "the notification"
+        fun posted() = notifications().activeNotifications.any { it.tag == "local-network" }
+        val looks = context.getSystemService(android.app.job.JobScheduler::class.java).forNamespace("filex.uploads")
+        assertNotNull("a look at other networks waits its turn", looks.getPendingJob(UploadSchedule.LOOK))
+        assertTrue("the uploads still wait", UploadCenter.get(context).resume())
+
+        // The server reached another way (a public address): nothing waits, without the app being opened.
+        assertFalse(LocalNetwork.stops(context, account, "https://203.0.113.7"))
+        eventually("$waiting is gone") { if (!posted()) true else null }
+        val fileServer = context.getSharedPreferences("filex.sync", android.content.Context.MODE_PRIVATE)
+        fileServer.edit().putString("s.$ID", "https://203.0.113.7").commit()
+        assertFalse("the uploads start", UploadCenter.get(context).resume())
+        fileServer.edit().putString("s.$ID", DeviceEnv.server).commit()
+        UploadSchedule.cancel(context)
+
+        // An account that leaves the phone takes the notification with it, but not while another one waits.
+        assertTrue(LocalNetwork.stops(context, account, DeviceEnv.server))
+        assertTrue(LocalNetwork.stops(context, "another", DeviceEnv.server))
+        eventually("$waiting is back") { if (posted()) true else null }
+        LocalNetwork.forget(context, "another")
+        assertTrue("one still waits", posted())
+        FolderSync.get(context).forget(account, null)
+        eventually("$waiting is gone with the account") { if (!posted()) true else null }
+
+        // Allowed again: what the page shows of a stopped backup is no longer the old reason.
+        registry(account)
+        context.getSharedPreferences("filex.backup", android.content.Context.MODE_PRIVATE).edit()
+            .putString("on|$account", "1").putString("folder|$account", folder.toString()).commit()
+        runBlocking { BackupRun(context).run(account) }
+        assertTrue(BackupCenter.get(context).state(account).getBoolean("localNetwork"))
 
         automation.grantRuntimePermission(context.packageName, LocalNetwork.PERMISSION)
         assertFalse(LocalNetwork.blocked(context, DeviceEnv.server))
         assertTrue("what stopped goes on", LocalNetwork.regained(context))
         assertFalse("once", LocalNetwork.regained(context))
+        BackupCenter.get(context).goOn()
+        assertFalse("the old reason is gone", BackupCenter.get(context).state(account).getBoolean("localNetwork"))
+        FolderSync.get(context).forget(account, null)
         eventually("the notification is gone") { if (notifications().activeNotifications.none { it.tag == "local-network" }) true else null }
 
         // And with it the same work reaches the server.
@@ -97,10 +131,14 @@ class LocalNetworkTest {
 
     /** The account's lines in FolderSync's registry, as ensureAccount writes them. */
     private fun registry(account: String) {
-        val id = "00000000-0000-4000-8000-000000000017"
+        val id = ID
         val digest = java.util.Base64.getUrlEncoder().withoutPadding()
             .encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray(Charsets.UTF_8)))
         context.getSharedPreferences("filex.sync", android.content.Context.MODE_PRIVATE).edit()
             .putString("id.$digest", id).putString("a.$id", account).putString("s.$id", DeviceEnv.server).commit()
+    }
+
+    private companion object {
+        const val ID = "00000000-0000-4000-8000-000000000017"
     }
 }

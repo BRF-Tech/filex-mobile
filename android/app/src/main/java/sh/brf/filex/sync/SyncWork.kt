@@ -172,7 +172,7 @@ class FolderRun(private val sync: FolderSync) {
         }
 
         // Android keeps the app from the server until the person allows it: trying again does not help.
-        if (LocalNetwork.stops(sync.context, server)) {
+        if (LocalNetwork.stops(sync.context, sync.accountKey(accountId) ?: accountId.value, server)) {
             sync.database.pinDao().updateStatus(accountId, pinId, PinStatus.ERROR, LocalNetwork.REASON)
             notifyFolderChanged(pin)
             return Outcome.DONE

@@ -316,7 +316,8 @@ Three more jobs run beside them:
   does not reach a server at home; it is asked after the app has said why, and
   never for an internet address; a refusal or a permission taken away says what
   to do and opens the settings; the camera backup and uploads stop, say so
-  once and go on when it is back.
+  once and go on when it is back, or when the server is reached from another
+  network.
 - **`android-oldest-server`**: the same tests against filex 0.54.0, the oldest
   server the app accepts. A release needs it too.
 - **`android-screens`**: pictures of the app's own screens, light in English

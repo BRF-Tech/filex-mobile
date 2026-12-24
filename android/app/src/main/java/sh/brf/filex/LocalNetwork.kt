@@ -9,6 +9,7 @@ import android.net.RouteInfo
 import android.os.Build
 import androidx.annotation.RequiresApi
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.URI
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -31,7 +32,8 @@ object LocalNetwork {
     const val REASON = "local-network"
     private const val TAG = "local-network"
     private const val PREFS = "filex.local-network"
-    private const val HELD = "held"
+    /** The accounts whose work waits for the permission. */
+    private const val HELD = "accounts"
     private const val LOOKUP_SECONDS = 10L
 
     fun allowed(context: Context): Boolean =
@@ -42,23 +44,35 @@ object LocalNetwork {
         if (Build.VERSION.SDK_INT < 37 || allowed(context)) return false
         val host = runCatching { URI(server).host }.getOrNull()?.trim('[', ']')?.trimEnd('.') ?: return false
         val manager = context.getSystemService(ConnectivityManager::class.java)
-        val network = manager.activeNetwork ?: return false
-        val capabilities = manager.getNetworkCapabilities(network)
-        val link = manager.getLinkProperties(network)
+        val network = manager.activeNetwork
+        // The phone's own hotspot is no active network, and the server can still be on it.
+        if (network == null && !hasLocalInterface()) return false
+        val capabilities = network?.let(manager::getNetworkCapabilities)
+        val link = network?.let(manager::getLinkProperties)
         val addresses = lookUp(host)
         // A .local name is found on the local network itself, which already takes the permission.
         if (addresses.isEmpty()) return host.endsWith(".local", ignoreCase = true)
         return addresses.any { staysLocal(it, capabilities, link) }
     }
 
-    /** For work in the background: [blocked], and then the person is told, once until it is allowed again. */
-    fun stops(context: Context, server: String): Boolean {
-        if (!blocked(context, server)) return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        synchronized(this) {
-            if (prefs.getBoolean(HELD, false)) return true
-            prefs.edit().putBoolean(HELD, true).commit()
+    private fun hasLocalInterface(): Boolean = runCatching {
+        NetworkInterface.getNetworkInterfaces().asSequence()
+            .any { it.isUp && !it.isLoopback && it.inetAddresses.asSequence().any { address -> address.isSiteLocalAddress } }
+    }.getOrDefault(false)
+
+    /**
+     * For work of [account] in the background: [blocked], and then the person
+     * is told, once until it is allowed again. An account whose server is
+     * reached another way meanwhile waits no longer.
+     */
+    fun stops(context: Context, account: String, server: String): Boolean {
+        if (!blocked(context, server)) {
+            // Allowed again is [regained]'s to find: it starts all that waits, not this account alone.
+            if (!allowed(context)) forget(context, account)
+            return false
         }
+        val before = change(context) { it + account }
+        if (before.isNotEmpty()) return true
         BackgroundNotifier(context).also { it.channels() }.outcome(
             TAG, context.getString(R.string.local_network_title), context.getString(R.string.local_network_text),
             R.string.local_network_title, needsPerson = true,
@@ -69,13 +83,25 @@ object LocalNetwork {
     /** True once after the permission came back to work that [stops] had stopped. */
     fun regained(context: Context): Boolean {
         if (!allowed(context)) return false
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        synchronized(this) {
-            if (!prefs.getBoolean(HELD, false)) return false
-            prefs.edit().remove(HELD).commit()
-        }
+        if (change(context) { emptySet() }.isEmpty()) return false
         BackgroundNotifier(context).outcomeGone(TAG)
         return true
+    }
+
+    /** Nothing of [account] waits any more, or it left the phone: with the last one the notification goes. */
+    fun forget(context: Context, account: String) {
+        val before = change(context) { it - account }
+        if (before == setOf(account)) BackgroundNotifier(context).outcomeGone(TAG)
+    }
+
+    /** The accounts that wait, changed; returns them as they were. */
+    @Synchronized
+    private fun change(context: Context, to: (Set<String>) -> Set<String>): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val before = prefs.getStringSet(HELD, null).orEmpty().toSet()
+        val after = to(before)
+        if (after != before) prefs.edit().putStringSet(HELD, after).commit()
+        return before
     }
 
     private fun lookUp(host: String): List<InetAddress> {

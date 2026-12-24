@@ -188,7 +188,7 @@ class BackupRun(private val context: Context) {
         }
         // Android keeps the app from the server until the person allows it: trying again does not help.
         val server = sync.accountId(account)?.let { sync.server(it) }
-        if (server != null && LocalNetwork.stops(context, server)) {
+        if (server != null && LocalNetwork.stops(context, account, server)) {
             center.finished(account, LocalNetwork.REASON, completed = false)
             return Outcome.DONE
         }

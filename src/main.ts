@@ -842,6 +842,8 @@ function wire(): void {
     }
     const away = leftAt ? Date.now() - leftAt : 0;
     leftAt = 0;
+    // Back from the phone's settings, say, with the local network allowed: the list says what holds now.
+    if (view === 'explorer' && !$('#offline-sheet').hidden) void current?.tools.showPins();
     if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock(current.account);
   });
 }

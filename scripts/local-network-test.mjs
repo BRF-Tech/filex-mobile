@@ -128,6 +128,15 @@ const transport = () => {
   const id = (text.match(/Active default network: (\d+)/) || [])[1];
   return (text.match(new RegExp(`network\\{${id}\\}[^\\n]*?ni\\{(\\w+)`)) || [])[1] ?? `network ${id}`;
 };
+async function toMobile() {
+  sh('svc', 'data', 'enable');
+  sh('svc', 'wifi', 'disable');
+  for (const end = Date.now() + 60000; transport() !== 'MOBILE';) {
+    if (Date.now() > end) throw new Error(`no mobile data: ${transport()}`);
+    await sleep(2000);
+  }
+  await sleep(3000);
+}
 async function toWifi() {
   sh('svc', 'wifi', 'enable');
   sh('cmd', 'wifi', 'connect-network', 'AndroidWifi', 'open');
@@ -169,10 +178,10 @@ if (await step('PREPARE', prepare)) {
   await step('PLATFORM', async () => {
     await until('Connect', visible('server'), 60);
     if (granted()) throw new Error('the permission is there from the start');
-    // On both kinds of network: the emulator starts on mobile data, with the same private address.
+    // On both kinds of network: the server has the same private address on each.
     const answers = [];
-    for (const wifi of [false, true]) {
-      if (wifi) await toWifi();
+    for (const to of [toMobile, toWifi]) {
+      await to();
       const answer = await request();
       answers.push(`${transport()}: ${answer}`);
       if (answer === 'answered') throw new Error(`the server answered without the permission (${answers.join(', ')})`);

@@ -39,15 +39,16 @@ server. Uninstalling the app deletes everything it kept.
 ## What leaves the phone
 
 - Requests to your filex server: signing in, listing, uploads and downloads.
-  Over https unless you chose plain http (the app then says "Connection not
-  encrypted").
+  Over https, except when you typed the address with `http://`, or typed an
+  address on your local network without `https://` and the server there does
+  not answer over https. The app then says "Connection not encrypted".
 - When you sign in through the browser, your phone's browser shows your
   server's own sign-in page; that page is your server's, not ours.
 - Kept folders sync with your server in the background, about once an hour
   and soon after a change.
 - The camera backup, only when you turn it on: the photos in the phone's
-  camera folder, those already there and every new one (and videos, if you
-  choose), go to the folder you picked on your server, as they are, with the
+  camera folder (on an iPhone, its photo library), those already there and
+  every new one (and videos, if you choose), go to the folder you picked on your server, as they are, with the
   place they were taken when the photo carries it.
 - Notifications while the app is closed, only when you turn them on. They come
   through a UnifiedPush app that you install and choose (ntfy or Sunup, for
@@ -67,7 +68,8 @@ server. Uninstalling the app deletes everything it kept.
   your server's, as it is in a browser: what it loads is up to that server.
   filex's own, 0.73.2 and older, takes the decoder for a compressed 3D model
   from `www.gstatic.com` when you look at such a model there. The account's
-  file view in the app does not: it carries that decoder itself.
+  file view in the app does not show 3D models and asks no other address about
+  one.
 
 **0.2.0-beta.1 and 0.2.0-beta.2 do not keep to this.** On a page that draws a
 PDF inside the app, as the one for signing does, they fetch a piece of pdf.js

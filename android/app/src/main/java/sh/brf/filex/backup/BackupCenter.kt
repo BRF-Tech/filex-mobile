@@ -68,6 +68,12 @@ class BackupCenter private constructor(private val context: Context) {
         }
     }
 
+    /** The local network is allowed again (LocalNetwork): what stopped for it starts, and no longer says so. */
+    fun goOn() {
+        for (account in accounts()) if (prefs.get("error|$account") == LocalNetwork.REASON) prefs.put(mapOf("error|$account" to null))
+        networkChanged()
+    }
+
     fun accounts(): List<String> = prefs.keys().filter { it.startsWith("on|") }.map { it.removePrefix("on|") }.filter { settings(it).enabled }
 
     /** The state the page shows; the folder is a suggestion until the backup is first turned on. */

@@ -28,9 +28,11 @@ advertising, no advertising ID, no tracking and no crash reporting service.
 ## What the app sends, and to whom
 
 - **To your filex server:** your sign-in, the folders you open, and the files
-  you upload, download or keep on the phone. The connection uses https unless
-  you chose plain http, and the app then says "Connection not encrypted". Ask
-  whoever runs the server how it keeps your data.
+  you upload, download or keep on the phone. The connection uses https, except
+  in two cases: you typed the address with `http://`, or you typed an address on
+  your local network without `https://` and the server there does not answer
+  over https. The app then says "Connection not encrypted". Ask whoever runs the
+  server how it keeps your data.
 - **To addresses a document or your server names:** pictures a Markdown file or
   a book takes from the web load only when you say so. Office files and diagrams
   open with the ONLYOFFICE or draw.io address your server's administrator set.
@@ -120,8 +122,10 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
 ## Uygulama neyi, kime gönderir
 
 - **filex sunucunuza:** oturum açma bilgileriniz, açtığınız klasörler ve
-  yüklediğiniz, indirdiğiniz ya da telefonda tuttuğunuz dosyalar. Siz http
-  seçmedikçe bağlantı https'dir; http'de uygulama "Bağlantı şifresiz" yazar.
+  yüklediğiniz, indirdiğiniz ya da telefonda tuttuğunuz dosyalar. Bağlantı
+  https'dir; iki durum dışında: adresi `http://` ile yazdıysanız ya da yerel
+  ağınızdaki bir adresi `https://` olmadan yazdıysanız ve oradaki sunucu https ile
+  yanıt vermiyorsa. O zaman uygulama "Bağlantı şifresiz" yazar.
   Verilerinizin nasıl saklandığını sunucuyu çalıştırana sorun.
 - **Bir belgenin ya da sunucunuzun gösterdiği adreslere:** Markdown dosyasının ya
   da kitabın web'den aldığı resimler yalnız siz isterseniz yüklenir. Office

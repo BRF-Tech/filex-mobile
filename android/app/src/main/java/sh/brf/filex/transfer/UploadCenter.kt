@@ -161,12 +161,17 @@ class UploadCenter private constructor(private val context: Context) {
     /** Whether a run is going on in this process. */
     val busy: Boolean get() = running.isLocked
 
-    /** Rows without a job (the phone restarted, the app was stopped): Android gets the job again. */
-    fun resume() {
+    /**
+     * Rows without a job (the phone restarted, the app was stopped): Android
+     * gets the job again. True when all that is left waits for the local
+     * network's permission (LocalNetwork).
+     */
+    fun resume(): Boolean {
         val left = store.uploads()
-        // Android keeps the app from these servers until the person allows it (LocalNetwork).
-        if (left.isNotEmpty() && left.map { it.account }.distinct().all { account -> serverOf(account)?.let { LocalNetwork.blocked(context, it) } == true }) return
-        if (left.isNotEmpty() && !running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
+        if (left.isEmpty()) return false
+        if (left.map { it.account }.distinct().all { account -> serverOf(account)?.let { LocalNetwork.blocked(context, it) } == true }) return true
+        if (!running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
+        return false
     }
 
     /** "Only on Wi-Fi" changed: a run going on stops, and what is left starts under the new rule. */
@@ -182,7 +187,8 @@ class UploadCenter private constructor(private val context: Context) {
      * false when some waits for the network or the server (Android runs it
      * again). Files for a server on a local network the app may not reach
      * (LocalNetwork) stay where they are and are not tried: [resume] takes
-     * them up once the person has allowed it. [show] gets the progress notification.
+     * them up once the person has allowed it, or once the server is reached
+     * from another network (UploadSchedule.lookAgain). [show] gets the progress notification.
      */
     suspend fun drain(show: (Notification) -> Unit): Boolean = running.withLock {
         val later = HashSet<Long>()
@@ -195,7 +201,7 @@ class UploadCenter private constructor(private val context: Context) {
             currentCoroutineContext().ensureActive()
             val left = store.uploads().filter { it.id !in later && held[it.account] != true }
             val row = left.firstOrNull() ?: break
-            if (held.getOrPut(row.account) { serverOf(row.account)?.let { LocalNetwork.stops(context, it) } ?: false }) continue
+            if (held.getOrPut(row.account) { serverOf(row.account)?.let { LocalNetwork.stops(context, row.account, it) } ?: false }) continue
             val total = done + failed + left.size
             val index = done + failed + 1
             val folder = RemotePath.parse(row.folder)
@@ -236,6 +242,7 @@ class UploadCenter private constructor(private val context: Context) {
             if (over) drop(row) else later.add(row.id)
         }
         if (done + failed > 0) sweepKeys(null, null)
+        if (held.containsValue(true)) UploadSchedule.lookAgain(context)
         val waiting = later.isNotEmpty()
         tell(done, done + failed + later.size, failed, active = waiting)
         if (failed > 0) {
