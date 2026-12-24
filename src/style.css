@@ -315,6 +315,9 @@ body:has(#workspace:not([hidden])) {
   height: 100%;
   object-fit: cover;
 }
+#consent .notice {
+  margin-top: var(--fe-gap-sm);
+}
 .check-number:not(:empty) {
   margin: var(--fe-gap-sm) 0;
   font-size: 40px;

@@ -226,7 +226,7 @@ async function enterPin() {
 
 /** With a few accounts saved the address is below the edge of the screen. */
 const scrollConnect = (from, to) => async (nodes) => {
-  if (!['accounts', 'scan-open', 'server'].some((id) => shown(byId(id)(nodes)))) return;
+  if (!['accounts', 'scan-open', 'server', 'consent-email'].some((id) => shown(byId(id)(nodes)))) return;
   const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
   sh('input', 'swipe', ...[width / 2, height * from, width / 2, height * to, 400].map((n) => String(Math.round(n))));
 };
@@ -883,7 +883,7 @@ if (wants('upgrade')) {
       const heading = await said(page, '#consent-title', /./);
       if (!heading.includes(at.host) || heading.includes('Device tests')) throw new Error(`the heading is "${heading}"`);
       await said(page, '#consent-name', /Device tests/);
-      await said(page, '#consent-other', /another account|başka bir hesap/);
+      await said(page, '#consent-other', /Not the account on this phone|başka bir hesap/);
       if ((await said(page, '#consent-email', /./)) !== sixth.email) throw new Error('the question names another account');
       await said(page, '#consent-insecure', /./);
       evidence('qr-question');
@@ -926,7 +926,7 @@ if (wants('upgrade')) {
     if (qr.newest().state !== 'waiting') throw new Error('the server was asked before the person said yes');
     tap(go);
     await until('the account it is about', (nodes) => { const n = byId('consent-email')(nodes); return shown(n) && n.text === sixth.email && n; }, 30);
-    tap(await until('Cancel', (nodes) => { const n = byId('consent-no')(nodes); return shown(n) && n; }, 10));
+    tap(await until('Cancel', (nodes) => { const n = byId('consent-no')(nodes); return shown(n) && n; }, 20, lower));
     await toConnect();
     tap(await until('the saved account', (nodes) => { const n = savedAccount(sixth.email)(nodes); return shown(n) && n; }, 30, upper));
     await fileView(sixth.email);

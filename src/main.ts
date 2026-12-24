@@ -635,7 +635,7 @@ async function askToConnect(link: ConnectLink): Promise<void> {
   $('#consent-name').hidden = !about.instance;
   const here = listAccounts();
   const another = here.length > 0 && !here.some((a) => a.serverUrl === about.server && a.email === about.email);
-  $('#consent-other span').textContent = another ? s.consentOther(here.slice(0, 3).map((a) => a.email).join(', ')) : '';
+  $('#consent-other span').textContent = another ? s.consentOther(here.length > 1 ? `${here[0].email}, +${here.length - 1}` : here[0].email) : '';
   $('#consent-other').hidden = !another;
   $('#consent-insecure').hidden = !label.insecure;
   $('#consent-body').textContent = s.consentBody;
@@ -668,6 +668,8 @@ async function connectAsked(): Promise<void> {
   $('#consent-body').textContent = `${s.consentCheck} ${s.consentWaiting}`;
   $('#consent-check').textContent = about.check;
   $('#consent-yes').hidden = $('#consent-biometric-choice').hidden = true;
+  // Answered: the number is what matters now, on a small screen too.
+  $('#consent-name').hidden = $('#consent-other').hidden = true;
   try {
     const { token, email } = await collect(about, mine.waiting.signal);
     // Turned back in the moment it came: unconfirmed, it is no key.
