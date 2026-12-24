@@ -376,8 +376,11 @@ final class ScreenTests: XCTestCase {
         press(scan)
         let camera = springboard.alerts.buttons["Allow"]
         if camera.waitForExistence(timeout: 10) { camera.tap() }
-        wait(starting("The camera could not be opened"), 30)
-        look("scan-without-a-camera")
+        // WebKit gives a simulator a drawn camera, with no code in its picture.
+        wait(starting("On a computer, open your filex"))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 4))
+        XCTAssertFalse(starting("The camera could not be opened").exists)
+        look("scan")
         press(find("Cancel", .button))
 
         let link = try XCTUnwrap(URL(string: XCTUnwrap(ask("code")["link"] as? String)))
