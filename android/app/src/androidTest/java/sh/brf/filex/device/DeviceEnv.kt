@@ -130,7 +130,13 @@ class TestServer(val base: String) {
             put("code", code)
             put("verifier", verifier)
         }.toString()
-        val (c2, t2) = call("POST", "/api/auth/desktop/exchange", exchange)
+        var (c2, t2) = call("POST", "/api/auth/desktop/exchange", exchange)
+        // The server takes so many a minute from one address; the tests pair more people than that.
+        for (turn in 1..8) {
+            if (c2 != 429) break
+            Thread.sleep(10_000)
+            call("POST", "/api/auth/desktop/exchange", exchange).let { (code2, text2) -> c2 = code2; t2 = text2 }
+        }
         check(c2 == 200) { "desktop/exchange: HTTP $c2 ${t2.take(300)}" }
         return (Json.parseToJsonElement(t2) as JsonObject)["token"]!!.jsonPrimitive.content
     }

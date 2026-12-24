@@ -347,8 +347,11 @@ class ServerFiles(private val sync: FolderSync) {
         val uploader = Uploader(api, server)
         val bookmarks = RoomUploadBookmarkStore(sync.database.uploadBookmarkDao(), edit.account)
         // One change at a time of one file: the edit before it did not get through.
-        if (edit.base.startsWith(AFTER)) throw IOException("the save before this one is still waiting")
-        var base = edit.base
+        val before = edit.base.takeIf { it.startsWith(AFTER) }?.removePrefix(AFTER)
+        if (before != null && edits.read(before) != null) throw IOException("the save before this one is still waiting")
+        // It got through just as this one began, so what it made there is not
+        // known: "none" has the server's file compared, and kept when it differs.
+        var base = if (before != null) "none" else edit.base
         for (turn in 0..3) {
             try {
                 val sent = uploader.upload(folder, edit.path.name, FileUploadSource(edit.content), edit.content.path, edit.content.lastModified(), base, bookmarks)
