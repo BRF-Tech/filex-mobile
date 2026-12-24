@@ -274,6 +274,9 @@ final class ScreenTests: XCTestCase {
         let place = name.map { places.matching(NSPredicate(format: "label CONTAINS %@ OR identifier CONTAINS %@", $0, $0)).firstMatch } ?? places.firstMatch
         wait(browse, 60)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 5))
+        // It also opens the file again that an earlier test left open, over everything else.
+        let close = files.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].firstMatch
+        if close.exists { tap(at: close.frame); _ = close.waitForNonExistence(timeout: 5) }
         for _ in 0..<4 where !place.exists { browse.tap(); _ = place.waitForExistence(timeout: 5) }
         look("files-places")
         note("files-places", files)

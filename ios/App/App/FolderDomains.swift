@@ -125,7 +125,7 @@ enum FolderDomains {
             let other = await ServerClient(server: server, token: accountToken).revoke(id: keyId)
             if other == .revoked || outcome == .unsupported { outcome = other }
         }
-        if outcome != .revoked { AppGroup.log.error("a key was not ended on the server: \(outcome.rawValue, privacy: .public)") }
+        if outcome != .revoked, token != nil || keyId != nil { AppGroup.log.error("a key was not ended on the server: \(outcome.rawValue, privacy: .public)") }
         return outcome
     }
 
