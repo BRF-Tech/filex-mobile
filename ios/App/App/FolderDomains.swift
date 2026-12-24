@@ -92,33 +92,42 @@ enum FolderDomains {
     }
 
     /// Puts back the places that are written down here and that iOS no longer has.
-    static func mend() async {
+    static func mend(adding: (NSFileProviderDomain) async throws -> Void = { try await FolderDomains.add($0, tries: 3) }) async {
         guard care.start() else { return }
         defer { care.stop() }
-        guard let book = try? KeptFolders.shelf().read() else { return }
+        guard let book = try? KeptFolders.shelf().written() else { return }
         // Without a key it is still being made, or being let go.
         for folder in book.folders where SharedKeychain.load(folder.keyName) != nil {
-            await putBack(domain(folder, among: book.folders), fetched: true) { $0.folders.contains { $0.pinId == folder.pinId } }
+            await putBack(domain(folder, among: book.folders), fetched: true, adding) { $0.folders.contains { $0.pinId == folder.pinId } }
         }
-        for place in book.places where !place.storages.isEmpty && !FilexNativePlugin.isLocked(place.account) {
-            await putBack(domain(place, among: book.places), fetched: false) { $0.places.contains { $0.number == place.number } }
+        for place in book.places where !FilexNativePlugin.isLocked(place.account) && place.storages.contains(where: { SharedKeychain.load($0.keyName) != nil }) {
+            await putBack(domain(place, among: book.places), fetched: false, adding) { $0.places.contains { $0.number == place.number } }
         }
     }
 
-    private static func putBack(_ domain: NSFileProviderDomain, fetched: Bool, _ isWanted: (KeptFolders) -> Bool) async {
+    /// Whether the book was read and does not have it. ⚠ A book that cannot be read says nothing.
+    static func isDropped(_ shelf: Shelf<KeptFolders>?, _ isWanted: (KeptFolders) -> Bool) -> Bool {
+        guard let book = try? shelf?.written() else { return false }
+        return !isWanted(book)
+    }
+
+    private static func putBack(_ domain: NSFileProviderDomain, fetched: Bool, _ adding: (NSFileProviderDomain) async throws -> Void,
+                                _ isWanted: (KeptFolders) -> Bool) async {
         let id = domain.identifier
         guard await standing(domain) == .gone else { return }
         // Not for the moment in which iOS changes the extension for the updated one.
         try? await Task.sleep(nanoseconds: 3_000_000_000)
-        guard !care.isLeaving(id), let book = try? KeptFolders.shelf().read(), isWanted(book), await standing(domain) == .gone, care.turn(id) else { return }
+        guard !care.isLeaving(id), let book = try? KeptFolders.shelf().written(), isWanted(book), await standing(domain) == .gone, care.turn(id) else { return }
         AppGroup.log.error("folder: its place was gone, and is put back")
-        do { try await add(domain, tries: 3) } catch { return }
+        // An error does not say that iOS did not add it.
+        let added: Bool
+        do { try await adding(domain); added = true } catch { added = false }
         // Let go meanwhile: it goes again. ⚠ Only then: removing deletes the copies here.
-        if care.isLeaving(id) || (try? KeptFolders.shelf().read()).map(isWanted) == false {
+        if care.isLeaving(id) || isDropped(try? KeptFolders.shelf(), isWanted) {
             try? await takeAway(domain)
             return
         }
-        guard await isOff(domain) else { return }
+        guard added, await isOff(domain) else { return }
         await MainActor.run { NotificationCenter.default.post(name: back, object: nil, userInfo: ["name": domain.displayName, "fetched": fetched]) }
     }
 
@@ -541,7 +550,7 @@ extension FilexNativePlugin {
         SignOuts.shared.begin(account)
         defer { SignOuts.shared.end(account) }
         var outcomes: [ServerClient.Revocation] = []
-        let book = try? KeptFolders.shelf().read()
+        let book = try? KeptFolders.shelf().written()
         // What cannot be taken away does not keep the rest: its keys end all the same, and it counts as left.
         if book == nil { outcomes.append(.failed) }
         for folder in book?.folders ?? [] where folder.account == account {

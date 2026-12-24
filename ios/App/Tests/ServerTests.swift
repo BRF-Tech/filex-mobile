@@ -677,6 +677,78 @@ final class PlaceTests: XCTestCase {
         XCTAssertNil(left)
     }
 
+    /// iOS adds it, answers with an error, and the folder is let go at that moment.
+    func testAnErrorLeavesNoPlaceOfAFolderLetGo() async throws {
+        let (folder, domain) = try await self.folder()
+        defer { SharedKeychain.delete(folder.keyName) }
+        try await lose(domain)
+        var added = false
+        for _ in 0..<20 where !added {
+            await FolderDomains.mend(adding: { asked in
+                guard asked.identifier == domain.identifier else { return }
+                try await FolderDomains.add(asked)
+                try KeptFolders.shelf().change { $0.drop(folder.pinId) }
+                added = true
+                throw CocoaError(.featureUnsupported)
+            })
+            if !added { try await Task.sleep(nanoseconds: 1_000_000_000) }
+        }
+        XCTAssertTrue(added)
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+    }
+
+    /// Signed out: its keys are gone, also where its row is still here.
+    func testAServerWithoutKeysStaysAway() async throws {
+        let account = server + "|" + UUID().uuidString
+        let place = try KeptFolders.shelf().change { book in
+            var place = book.place(account: account, server: self.server)
+            place.storages = [ServerPlace.Storage(name: "Files", keyName: place.domain + ".test")]
+            book.put(place)
+            return place
+        }
+        defer { _ = try? KeptFolders.shelf().change { $0.dropPlace(place.number) } }
+        let domain = FolderDomains.domain(place, among: [])
+        for _ in 0..<3 {
+            await FolderDomains.mend()
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        let without = try await listed(domain)
+        XCTAssertNil(without)
+        try SharedKeychain.save(Data("none".utf8), as: place.domain + ".test")
+        let back = try await within(60) { await FolderDomains.mend(); return try await listed(domain) != nil }
+        XCTAssertTrue(back, "with a key it comes back")
+        _ = try await FolderDomains.remove(place, accountToken: nil)
+    }
+
+    func testABookThatCannotBeReadSaysNothing() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let shelf = try KeptFolders.shelf(in: home), file = home.appendingPathComponent("folders.json")
+        XCTAssertTrue(FolderDomains.isDropped(shelf) { !$0.folders.isEmpty }, "no file: nothing was ever kept")
+        try Data("{".utf8).write(to: file)
+        XCTAssertThrowsError(try shelf.written())
+        XCTAssertFalse(FolderDomains.isDropped(shelf) { !$0.folders.isEmpty })
+        // Out of reach, here as a folder in its place: it is not written over either.
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        XCTAssertFalse(FolderDomains.isDropped(shelf) { !$0.folders.isEmpty })
+        var asked = false
+        XCTAssertThrowsError(try shelf.change { _ in asked = true })
+        XCTAssertFalse(asked)
+    }
+
+    func testSigningOutCountsABookThatCannotBeRead() async throws {
+        let file = try AppGroup.folder().appendingPathComponent("folders.json")
+        let before = try? Data(contentsOf: file)
+        defer { if let before { try? before.write(to: file, options: .atomic) } else { try? FileManager.default.removeItem(at: file) } }
+        try Data("{".utf8).write(to: file, options: .atomic)
+        let plugin = await MainActor.run { FilexNativePlugin() }
+        let done = await plugin.signOut(server + "|" + UUID().uuidString, token: nil)
+        XCTAssertEqual(done.left, 1)
+    }
+
     /// iOS that drops it every time is not asked for ever.
     func testAPlaceLostAgainAndAgainIsLeft() async throws {
         let (folder, domain) = try await self.folder()

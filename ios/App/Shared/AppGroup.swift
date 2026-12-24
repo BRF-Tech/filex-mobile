@@ -81,9 +81,13 @@ final class Shelf<Value: Codable> {
         self.empty = empty
     }
 
-    func read() -> Value {
-        guard let data = try? Data(contentsOf: file) else { return empty }
-        return (try? JSONDecoder().decode(Value.self, from: data)) ?? empty
+    func read() -> Value { (try? written()) ?? empty }
+
+    /// ⚠ For what follows from something missing: a file that cannot be read is an error here, not an empty one.
+    func written() throws -> Value {
+        let data: Data
+        do { data = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return empty }
+        return try JSONDecoder().decode(Value.self, from: data)
     }
 
     @discardableResult
@@ -93,7 +97,9 @@ final class Shelf<Value: Codable> {
         defer { close(lock) }
         guard flock(lock, LOCK_EX) == 0 else { throw CocoaError(.fileLocking) }
         defer { flock(lock, LOCK_UN) }
-        var value = read()
+        var value: Value
+        // One that is out of reach for now is not written over with an empty one.
+        do { value = try written() } catch is DecodingError { value = empty }
         let result = try work(&value)
         try JSONEncoder().encode(value).write(
             to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
