@@ -14,6 +14,13 @@ set -eu
 REPO=${1:?usage: scripts/ci/run-again.sh OWNER/REPO RUN ATTEMPT}
 RUN=${2:?the run}
 ATTEMPT=${3:?its attempt}
+# Pushed to since: the newer commit has a run of its own, which this one would cancel.
+head=$(gh api "repos/$REPO/actions/runs/$RUN" --jq '"\(.head_branch) \(.head_sha)"')
+now=$(gh api "repos/$REPO/branches/${head% *}" --jq .commit.sha) || now=
+if [ "$now" != "${head##* }" ]; then
+  echo "run $RUN: not the newest commit of ${head% *} any more"
+  exit 0
+fi
 again=
 ran=
 for job in $(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
