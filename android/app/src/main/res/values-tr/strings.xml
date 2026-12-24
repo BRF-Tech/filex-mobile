@@ -20,6 +20,7 @@
     <string name="files_public_progress">Bir dosya alınıyor</string>
     <string name="files_public_problem">Kaydedilen bir dosya seni bekliyor</string>
     <string name="files_save_failed">Sunucu kaydettiğin dosyayı almadı. Dosya bu telefonda duruyor, filex yeniden deneyecek.</string>
+    <string name="files_local_network">Sunucun yerel ağda ve filex\'in bu ağı kullanma izni yok. Telefonun ayarlarında filex için “Yakındaki cihazlar” iznini ver, sonra yeniden dene.</string>
     <string name="sync_channel_progress">Klasör eşitleme</string>
     <string name="sync_channel_problems">Klasör eşitleme sorunları</string>
     <string name="sync_progress_title">%1$s eşitleniyor</string>
@@ -44,6 +45,8 @@
     <string name="sync_public_problem">Telefonda tutulan bir klasör seni bekliyor</string>
     <string name="transfer_channel_progress">Yüklemeler ve kamera yedeği</string>
     <string name="transfer_channel_problems">Yükleme ve yedek sorunları</string>
+    <string name="upload_channel_progress">Yüklemeler</string>
+    <string name="upload_channel_problems">Yükleme sorunları</string>
     <string name="backup_progress_title">Kamera rulon yedekleniyor</string>
     <string name="backup_problem_title">Kamera yedeği seni bekliyor</string>
     <string name="backup_key_text">Sunucu yedeğin anahtarını artık kabul etmiyor. filex\'i açıp yedeği yeniden başlat.</string>
@@ -64,6 +67,9 @@
         <item quantity="other">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
     </plurals>
     <string name="upload_public_problem">Bir yükleme seni bekliyor</string>
+    <!-- Android 17 yerel ağ izni, arka plan işinde yokken (LocalNetwork). -->
+    <string name="local_network_title">filex sunucuna ulaşamıyor</string>
+    <string name="local_network_text">Sunucun yerel ağda ve filex\'in bu ağı kullanma izni yok: arka plandaki işleri bekliyor. Telefonun ayarlarında filex için “Yakındaki cihazlar” iznini ver, sonra filex\'i aç.</string>
     <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
     <string name="push_channel">Sunucundan bildirimler</string>
     <string name="push_hidden">Yeni bir bildirimin var</string>

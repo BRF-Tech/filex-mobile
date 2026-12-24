@@ -10,7 +10,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     public let identifier = "FilexNativePlugin"
     public let jsName = "FilexNative"
     public let pluginMethods: [CAPPluginMethod] = [
-        "openAuth", "closeAuth", "authenticate", "openExplorer", "takeShared", "releaseShared",
+        "openAuth", "closeAuth", "localNetwork", "openAppSettings", "authenticate", "openExplorer", "takeShared", "releaseShared",
         "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle",
         "takeLiveNotice", "biometricStatus", "deviceLabel", "shareFile", "saveFromServer",
         "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
@@ -128,6 +128,17 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     }
 
     private func resetBrowser() { attempt = nil; browser = nil; anchor = nil }
+
+    /// iOS asks for the local network by itself, at the first connection, with
+    /// the reason in Info.plist: nothing for the page to ask before.
+    @objc func localNetwork(_ call: CAPPluginCall) { call.resolve(["allowed": true]) }
+
+    @objc func openAppSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return call.reject("no settings") }
+            UIApplication.shared.open(url) { _ in call.resolve() }
+        }
+    }
 
     @objc func closeAuth(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [self] in

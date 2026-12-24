@@ -11,6 +11,7 @@ import io.github.mgarmash.filex.data.db.AccountRow
 import io.github.mgarmash.filex.data.db.FilexDatabase
 import io.github.mgarmash.filex.data.db.PinKind
 import io.github.mgarmash.filex.data.db.PinRow
+import io.github.mgarmash.filex.data.db.PinStatus
 import io.github.mgarmash.filex.data.repo.PinRepository
 import io.github.mgarmash.filex.data.repo.PinResult
 import io.github.mgarmash.filex.data.repo.UnpinResult
@@ -31,6 +32,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
 import sh.brf.filex.FilexNativePlugin
+import sh.brf.filex.LocalNetwork
 import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.push.PushCenter
 import sh.brf.filex.transfer.BackgroundOptions
@@ -253,6 +255,16 @@ class FolderSync private constructor(context: Context) {
         BackupCenter.get(context).networkChanged()
     }
 
+    /** The local network is allowed again (LocalNetwork): what stopped for it starts again. */
+    fun goOn() = runBlocking {
+        for (pin in database.pinDao().observeAll().first().filter { it.offlineEnabled && it.kind == PinKind.DIR }) {
+            if (pin.status != PinStatus.SYNCING) pins.markQueued(pin.accountId, pin.id)
+            FolderSchedule.enqueue(context, pin.accountId, pin.id, RunMode.SCHEDULED)
+        }
+        BackupCenter.get(context).goOn()
+        files.resume(now = true)
+    }
+
     /** Lets a folder go; `pending` when changes made here are not on the server yet and [discard] is false. */
     fun release(account: String, server: String, token: String?, pinId: Long, discard: Boolean): JSObject = runBlocking {
         val id = accountId(account) ?: return@runBlocking JSObject().put("removed", true).put("revoked", "revoked")
@@ -319,7 +331,11 @@ class FolderSync private constructor(context: Context) {
         BackupCenter.get(context).forget(account)
         UploadCenter.get(context).forget(account)
         PushCenter.get(context).forget(account, token)
-        val id = accountId(account) ?: return@runBlocking JSObject().put("revoked", 0).put("left", 0)
+        val id = accountId(account)
+        if (id == null) {
+            LocalNetwork.forget(context, account)
+            return@runBlocking JSObject().put("revoked", 0).put("left", 0)
+        }
         val server = server(id)
         var revoked = 0
         var left = 0
@@ -332,6 +348,7 @@ class FolderSync private constructor(context: Context) {
         File(File(syncDir, "pins"), id.value).deleteRecursively()
         registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null))
         lock.closed(account)
+        LocalNetwork.forget(context, account)
         FolderSchedule.ensurePeriodic(context, wanted = anyFolders())
         rootsChanged()
         JSObject().put("revoked", revoked).put("left", left)

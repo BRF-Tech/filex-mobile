@@ -27,30 +27,8 @@ the Turkish lines are the Turkish listing's text.
 
 ## Google Play
 
-The listing is in [listing/android](listing/android). It describes the released
-app only.
-
-**Add when released** (sections of the full description, after "KEEP FILES WITH
-YOU"). "BACK UP YOUR PHOTOS" belongs to the full build only: leave it out when
-Play carries [the other one](forms.md#two-builds).
-
-> BACK UP YOUR PHOTOS
-> • Copy new photos and videos to a folder on your own server, in the
-> background.
-> • Choose Wi-Fi only, charging only, and whether videos are included.
->
-> NOTIFICATIONS
-> • Hear about what happens to your files, through UnifiedPush and without
-> Google Play Services.
-
-> FOTOĞRAFLARINIZI YEDEKLEYİN
-> • Yeni fotoğraf ve videoları arka planda kendi sunucunuzdaki bir klasöre
-> kopyalayın.
-> • Yalnız Wi-Fi'da, yalnız şarjda ve videolar dahil seçenekleri sizde.
->
-> BİLDİRİMLER
-> • Dosyalarınızla ilgili olaylardan UnifiedPush ile, Google Play Hizmetleri
-> olmadan haberdar olun.
+The listing, with its pictures and release notes, is in
+[fastlane/metadata/android](../../fastlane/metadata/android).
 
 **Release notes (internal and closed testing)**
 

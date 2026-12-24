@@ -21,6 +21,8 @@ import {
   savePending,
   type PendingSignIn,
 } from './signin';
+import { storagePath } from './folder-path';
+import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
 import { s } from './strings';
@@ -49,7 +51,7 @@ let exchanging = false;
 
 let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
-/** The folder on screen, as the explorer's `navigate` says it; '' on the list of storages. */
+/** The folder on screen, as "storage://path" (src/folder-path.ts); '' on the list of storages. */
 let folder = '';
 /** The account the file view is open on, with its key; null outside the file view. */
 let current: { account: Account; token: string; tools: OfflineTools } | null = null;
@@ -294,6 +296,29 @@ function refuse(text: string): void {
   el.scrollIntoView({ block: 'nearest' });
 }
 
+/** To the app's page in Android's settings, where a refused permission is given. */
+function settingsButton(): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'local-network-settings';
+  button.className = 'secondary';
+  button.textContent = s.localNetworkSettings;
+  button.onclick = () => void FilexNative.openAppSettings().catch(() => undefined);
+  return button;
+}
+
+/**
+ * Before the first connection to an address a person gave: a server on the
+ * local network takes Android 17's permission (src/local-network.ts). False:
+ * not allowed, and Connect says so.
+ */
+async function mayConnect(server: string): Promise<boolean> {
+  if (await askToReach(server, ask)) return true;
+  refuse(s.localNetworkRefused);
+  $('#connect [data-error]').append(settingsButton());
+  return false;
+}
+
 function fillStrings(): void {
   document.querySelectorAll<HTMLElement>('[data-s]').forEach((el) => {
     const v = (s as unknown as Record<string, unknown>)[el.dataset.s as string];
@@ -340,6 +365,10 @@ async function listStorages(account: Account, token: string): Promise<Response |
 }
 
 async function openExplorer(account: Account, token: string): Promise<void> {
+  // A saved server on the local network, not allowed: asked once, then only when the person tries again.
+  if (!(askedBefore() ? await mayReach(account.serverUrl) : await askToReach(account.serverUrl, ask))) {
+    return openUnreachable(account, token, true);
+  }
   // The server's release and the token are checked first, side by side: a
   // server below the floor is refused, a revoked token lands on "signed
   // out", not on a file list that cannot load.
@@ -358,13 +387,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     storages = listed.value;
   } catch (err) {
     if (supportsPins()) {
-      setAppBar(account);
-      const tools = mountOfflineTools(offlineUi(), account, token);
-      $('#fx').replaceChildren(unreachableState(account, token, tools));
-      current = { account, token, tools };
-      adoptExplorerTheme(null);
-      show('explorer');
-      void tools.showPins();
+      openUnreachable(account, token);
       return;
     }
     show('connect');
@@ -418,11 +441,12 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   };
   const tools = mountOfflineTools(offlineUi(), account, token, el);
   // The first folder is not announced, only each change.
+  const names = storages.map((storage) => storage.name);
   folder = storages.length === 1 ? `${storages[0].name}://` : '';
   el.addEventListener('navigate', (ev) => {
     const detail = (ev as CustomEvent<unknown>).detail;
     const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
-    if (typeof said?.path === 'string') folder = said.path;
+    if (typeof said?.path === 'string') folder = storagePath(said.path, names);
   });
   // A PDF the explorer's own viewer cannot draw (damaged, or behind a
   // password) is offered in a new tab, which carries no key. The phone's own
@@ -486,22 +510,35 @@ async function followNotification(): Promise<void> {
   await openSaved(account);
 }
 
+/** The file view without the server; `localNetwork`: Android keeps the app from it. */
+function openUnreachable(account: Account, token: string, localNetwork = false): void {
+  setAppBar(account);
+  const tools = mountOfflineTools(offlineUi(), account, token);
+  $('#fx').replaceChildren(unreachableState(account, token, tools, localNetwork));
+  current = { account, token, tools };
+  adoptExplorerTheme(null);
+  show('explorer');
+  if (!localNetwork) void tools.showPins();
+}
+
 /** The file view when the server cannot be reached: say so, offer the offline files and another try. */
-function unreachableState(account: Account, token: string, tools: OfflineTools): HTMLElement {
+function unreachableState(account: Account, token: string, tools: OfflineTools, localNetwork: boolean): HTMLElement {
   const box = document.createElement('div');
   box.className = 'empty-state unreachable';
   const title = document.createElement('p');
   title.className = 'empty-title';
   title.textContent = s.unreachableTitle;
   const body = document.createElement('p');
-  body.textContent = s.unreachable;
+  body.textContent = localNetwork ? s.localNetworkRefused : s.unreachable;
   const actions = document.createElement('div');
   actions.className = 'empty-actions';
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className = 'primary';
   retry.append(icon('refresh'), s.retry);
-  retry.onclick = () => {
+  if (localNetwork) retry.id = 'local-network-retry';
+  retry.onclick = async () => {
+    if (localNetwork && !(await askToReach(account.serverUrl, ask))) return;
     loading(s.loading, account.serverUrl);
     void openExplorer(account, token).catch((err: unknown) => {
       show('connect');
@@ -512,7 +549,7 @@ function unreachableState(account: Account, token: string, tools: OfflineTools):
   offline.type = 'button';
   offline.append(icon('pin'), s.offline);
   offline.onclick = () => void tools.showPins();
-  actions.append(retry, offline);
+  actions.append(...(localNetwork ? [settingsButton()] : []), retry, offline);
   box.append(icon('cloudOff'), title, body, actions);
   return box;
 }
@@ -654,6 +691,7 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
   note('');
   sayError('waiting', null);
   $<HTMLInputElement>('#code').value = '';
+  if (!(await mayConnect(server))) return;
   try {
     // Before the browser opens: a server below the floor is told plainly,
     // not after the person has signed in; so is a lock the phone cannot give.
@@ -743,6 +781,7 @@ function wire(): void {
     show('connect');
   });
   $('#server').addEventListener('input', addressChanged);
+  $('#privacy').addEventListener('click', () => void openBrowser(PRIVACY_URL).catch(() => undefined));
   $<HTMLFormElement>('#connect-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     sayError('connect', null);
@@ -751,6 +790,7 @@ function wire(): void {
       return startSignIn(server, $<HTMLInputElement>('#biometric').checked);
     }
     loading(s.loading, server);
+    if (!(await mayConnect(server))) return;
     const result = await openLive(server, options => FilexNative.openExplorer(options)).catch(() => 'unavailable' as const);
     show('connect');
     if (result !== 'shown') refuse(result === 'stopped' ? s.liveStopped : s.unavailable);
@@ -802,9 +842,14 @@ function wire(): void {
     }
     const away = leftAt ? Date.now() - leftAt : 0;
     leftAt = 0;
+    // Back from the phone's settings, say, with the local network allowed: the list says what holds now.
+    if (view === 'explorer' && !$('#offline-sheet').hidden) void current?.tools.showPins();
     if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock(current.account);
   });
 }
+
+/** Both stores ask for the policy inside the app too: the same page their listings name (docs/store/privacy-page.md). */
+const PRIVACY_URL = 'https://docs.filex.sh/MOBILE-PRIVACY';
 
 /** A locked account asks again after the app has been away this long. */
 const RELOCK_AFTER_MS = 5 * 60 * 1000;

@@ -34,6 +34,7 @@ import java.nio.file.LinkOption
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
+import sh.brf.filex.LocalNetworkException
 import sh.brf.filex.R
 import sh.brf.filex.transfer.ServerException
 
@@ -357,6 +358,7 @@ open class FolderDocumentsProvider : DocumentsProvider() {
     }
 
     private fun words(error: IOException): String {
+        if (error is LocalNetworkException) return requireNotNull(context).getString(R.string.files_local_network)
         val status = (error as? ServerException)?.status ?: (error as? FilexApiException)?.status
         return requireNotNull(context).getString(
             when (status) {

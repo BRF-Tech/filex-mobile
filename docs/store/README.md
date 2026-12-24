@@ -7,15 +7,18 @@ approval or a working build. The whole plan, with dates and sources, is
 
 | File | What it is |
 | --- | --- |
-| [listing/](listing) | the Play and App Store texts, English and Turkish, one file per field; `npm test` checks their lengths |
-| [forms.md](forms.md) | answers to the stores' forms, the two Android builds, the review note, the screenshot list |
+| [play-day-one.md](play-day-one.md) | **Google Play, the day the account opens**: one page, in order |
+| [fastlane/metadata/android](../../fastlane/metadata/android) | the Play listing: texts, icon, feature graphic, screenshots, English and Turkish. `node scripts/store/check.mjs` holds it to Play's limits |
+| [listing/ios](listing/ios) | the App Store texts, English and Turkish; `npm test` checks their lengths |
+| [forms.md](forms.md) | answers to the stores' forms, the two Android builds, the review note, the screenshots |
 | [privacy-page.md](privacy-page.md) | the mobile privacy page for docs.filex.sh, a draft |
 | [copy.md](copy.md) | release notes and TestFlight texts |
 | [../../scripts/fdroid](../../scripts/fdroid) | the F-Droid preparation |
 
 ## When the D-U-N-S number arrives
 
-One page, in order. The sections after it have the details.
+Both stores. For Google Play follow [play-day-one.md](play-day-one.md); this list
+shows how the two fit together.
 
 **The owner** (accounts, identity, payment and agreements; no agent can do these):
 
@@ -60,8 +63,8 @@ One page, in order. The sections after it have the details.
 6. [ ] [5] Register the app and extension identifiers and the app group, sign on
    GitHub's macOS runner (never on a borrowed Mac), upload to TestFlight:
    internal group first, then the external one after Apple's beta review.
-7. [ ] Take the screenshots ([list](forms.md#screenshots)) and fill in the
-   listing, English then Turkish.
+7. [ ] Upload the Play listing ([command](play-day-one.md)). Take the App Store
+   screenshots ([list](forms.md#screenshots)) and fill in its listing.
 8. [ ] [8] Release, then check both listings from a phone that is not ours.
 
 ## Decided on 2026-12-16

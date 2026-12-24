@@ -49,7 +49,7 @@ export interface FolderPin {
 }
 
 /**
- * The camera-roll backup of one account: new photos (and videos, when asked)
+ * The camera-roll backup of one account: its photos, old and new (and videos, when asked),
  * go to one folder on its server, in the background. Off until turned on.
  */
 export interface BackupSettings {
@@ -76,6 +76,8 @@ export interface BackupState extends BackupSettings {
   access?: 'all' | 'some' | 'none';
   /** `waiting`: for Wi-Fi, for the charger or for the photo permission. */
   state: 'off' | 'idle' | 'running' | 'waiting' | 'error';
+  /** Android 17: the last pass stopped, as the app may not use the local network the server is on. */
+  localNetwork?: boolean;
 }
 
 /** Background transfers and folder sync of every account on this phone. */
@@ -132,6 +134,15 @@ export interface FilexNativePlugin {
    */
   openAuth(options: { url: string }): Promise<void>;
   closeAuth(): Promise<void>;
+  /**
+   * Android 17 and later: whether the app may connect to this server. False
+   * only for one on the local network without the permission; `ask` puts
+   * Android's question (src/local-network.ts says why first). Always
+   * allowed on iOS, which asks by itself.
+   */
+  localNetwork(options: { serverUrl: string; ask: boolean }): Promise<{ allowed: boolean }>;
+  /** The app's page in the phone's settings. */
+  openAppSettings(): Promise<void>;
   authenticate(options: { reason: string }): Promise<{ verified: boolean }>;
   /** Only an app-owned opaque identifier; never a path or URL. */
   openFile(options: { fileId: string }): Promise<{ shown: boolean }>;

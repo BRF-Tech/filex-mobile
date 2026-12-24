@@ -10,6 +10,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import io.github.mgarmash.filex.api.FilexApiException
@@ -43,6 +44,8 @@ import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import sh.brf.filex.FilexNativePlugin
+import sh.brf.filex.LocalNetwork
+import sh.brf.filex.LocalNetworkException
 import sh.brf.filex.R
 import sh.brf.filex.transfer.BackgroundNotifier
 import sh.brf.filex.transfer.BackgroundOptions
@@ -76,11 +79,17 @@ class ServerFiles(private val sync: FolderSync) {
 
     // --- the server ------------------------------------------------------
 
+    /**
+     * The server and the key: every call here begins with it. Android 17 would
+     * let one to a server on the local network run into its timeout without the
+     * permission; it is not begun, and the Files app shows the reason.
+     */
     private fun key(id: AccountId): Pair<String, String> {
         val account = sync.accountKey(id)
         val server = sync.server(id)
         val token = account?.let { FilexNativePlugin.tokenAtHand(context, it) }
         if (server == null || token == null) throw ServerException(401, "the account's key is not at hand")
+        if (LocalNetwork.blocked(context, server, LOOKUP_SECONDS)) throw LocalNetworkException()
         return server to token
     }
 
@@ -290,19 +299,21 @@ class ServerFiles(private val sync: FolderSync) {
         }
     }
 
-    /** An account's key is at hand again, or the app started: saves that waited go on. */
-    fun resume() {
-        later.execute { if (edits.any()) schedule() }
+    /** An account's key is at hand again, or the app started: saves that waited go on. [now]: also when the next try is hours away. */
+    fun resume(now: Boolean = false) {
+        later.execute { if (edits.any()) schedule(now) }
     }
 
-    private fun schedule() {
+    private fun schedule(now: Boolean = false) {
         val network = if (BackgroundOptions.wifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED
         val request = OneTimeWorkRequestBuilder<ServerEditWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         // A run going now may have passed this one already; behind a failed one a new one starts.
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request).result.get()
+        val work = WorkManager.getInstance(context)
+        val waits = now && work.getWorkInfosForUniqueWork(WORK).get().none { it.state == WorkInfo.State.RUNNING }
+        work.enqueueUniqueWork(WORK, if (waits) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE, request).result.get()
     }
 
     /** Sends every save that is through, oldest first. False: something is left to try again. */
@@ -318,6 +329,11 @@ class ServerFiles(private val sync: FolderSync) {
             }
             // Behind the lock again: it goes when the person opens the account (resume).
             if (FilexNativePlugin.tokenAtHand(context, account) == null) continue
+            // Android keeps the app from the server: the person is told, once (LocalNetwork).
+            if (sync.server(edit.account)?.let { LocalNetwork.stops(context, account, it) } == true) {
+                clear = false
+                continue
+            }
             try {
                 sendOne(edit)
                 notifier.outcomeGone("save-${edit.id}")
@@ -416,6 +432,9 @@ class ServerFiles(private val sync: FolderSync) {
 
     companion object {
         private const val FRESH_MS = 10_000L
+
+        /** With [quick]'s 14 s still under the 20 s the Files app waits. */
+        private const val LOOKUP_SECONDS = 4L
         private const val MAX_LISTINGS = 500
         private const val MAX_COPIES = 512L shl 20
         private const val SHOW_AFTER_NS = 2_000_000_000L

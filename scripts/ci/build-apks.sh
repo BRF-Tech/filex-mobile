@@ -7,7 +7,8 @@
 #   scripts/ci/build-apks.sh OUT
 #
 # With WITHOUT_BACKUP set, also without-backup.apk: this commit's release
-# without the camera backup.
+# without the camera backup. With WITHOUT_OLD set, no old-release.apk: the
+# store screenshots do not need it.
 #
 # OUT receives new-release.apk, old-release.apk, debug.apk and
 # device-tests.apk. OLD_TAG names the previous release (default: the newest
@@ -21,9 +22,9 @@ OUT=$(cd "$OUT" && pwd)
 WORK=${RUNNER_TEMP:-${TMPDIR:-/tmp}}/filex-apks-$$
 mkdir -p "$WORK"
 
-OLD_TAG=${OLD_TAG:-$(git -C "$ROOT" -c versionsort.suffix=- tag --list 'v*' --merged HEAD --no-contains HEAD --sort=-v:refname | head -1)}
-[ -n "$OLD_TAG" ] || { echo "no earlier release tag to upgrade from" >&2; exit 1; }
-echo "OLD_TAG=$OLD_TAG NEW=$(git -C "$ROOT" rev-parse HEAD)"
+[ -n "${WITHOUT_OLD:-}" ] || OLD_TAG=${OLD_TAG:-$(git -C "$ROOT" -c versionsort.suffix=- tag --list 'v*' --merged HEAD --no-contains HEAD --sort=-v:refname | head -1)}
+[ -n "${WITHOUT_OLD:-}" ] || [ -n "$OLD_TAG" ] || { echo "no earlier release tag to upgrade from" >&2; exit 1; }
+echo "OLD_TAG=${OLD_TAG:-none} NEW=$(git -C "$ROOT" rev-parse HEAD)"
 
 # A throwaway key: random password, masked in the log, gone with the runner.
 PASS=$(openssl rand -hex 24)
@@ -55,11 +56,13 @@ fi
 cp "$ROOT/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT/debug.apk"
 cp "$ROOT/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" "$OUT/device-tests.apk"
 
-echo "== $OLD_TAG"
-git -C "$ROOT" worktree add --detach "$WORK/old" "$OLD_TAG" >/dev/null
-web "$WORK/old"
-gradle "$WORK/old" assembleRelease
-cp "$WORK/old/android/app/build/outputs/apk/release/app-release.apk" "$OUT/old-release.apk"
+if [ -z "${WITHOUT_OLD:-}" ]; then
+  echo "== $OLD_TAG"
+  git -C "$ROOT" worktree add --detach "$WORK/old" "$OLD_TAG" >/dev/null
+  web "$WORK/old"
+  gradle "$WORK/old" assembleRelease
+  cp "$WORK/old/android/app/build/outputs/apk/release/app-release.apk" "$OUT/old-release.apk"
+fi
 
 for apk in "$OUT"/*.apk; do
   echo "APK $(basename "$apk") bytes=$(wc -c < "$apk") sha256=$(sha256sum "$apk" | cut -d' ' -f1)"

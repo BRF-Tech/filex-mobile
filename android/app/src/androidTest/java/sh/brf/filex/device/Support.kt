@@ -76,7 +76,9 @@ fun shell(command: String): String =
     }
 
 /** The account saved on this phone without the lock, as the plugin's saveToken stores its key, and opened once. */
-fun Person.signedInHere() {
+fun Person.signedInHere() = signedInHere(account, token)
+
+fun signedInHere(account: String, token: String) {
     val alias = "filex.token.v1"
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val key = (store.getEntry(alias, null) as KeyStore.SecretKeyEntry?)?.secretKey

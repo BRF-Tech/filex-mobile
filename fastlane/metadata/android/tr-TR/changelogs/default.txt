@@ -1,0 +1,6 @@
+Google Play'deki ilk sürüm.
+• Kendi filex sunucunuzdaki dosyalarda gezin, önizleyin ve dosya yükleyin.
+• Herhangi bir uygulamanın paylaşım menüsünden dosya gönderin.
+• Dosyaları ve klasörlerin tamamını telefonda tutun.
+• Hesabı parmak izi, yüz ya da ekran kilidiyle kilitleyin.
+Bir sorun mu var? https://github.com/BRF-Tech/filex-mobile/issues

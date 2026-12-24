@@ -1,4 +1,5 @@
 "NSFaceIDUsageDescription" = "Unlock your filex account and offline files with Face ID.";
+"NSLocalNetworkUsageDescription" = "Reach your filex server when it is on your local network.";
 "NSCameraUsageDescription" = "Take a photo or video and upload it to your filex.";
 "NSPhotoLibraryUsageDescription" = "Back up your photos and videos to your own filex server.";
 "Upload to filex" = "Upload to filex";

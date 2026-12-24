@@ -491,10 +491,11 @@ repository (`.gitignore` refuses `*.jks`, `*.keystore`, `*.p12`,
 `keystore.properties`).
 
 **Data safety form** (required even when nothing is collected [S7]).
-**Decided: "No data collected"**, which the privacy rule (§3) makes true.
-"Collect" means sending data off the device; data a person sends to their
-own storage that the developer never reaches is the closest exception the
-help page names [S7]; a self-hosted server is not named there (unverified).
+**Decided: "No data collected"**, which the privacy rule (§3) makes true
+of what reaches BRF Tech. Google's page defines "collect" as sending data off
+the device "irrespective of whether data is transmitted to you or a
+third-party server" [S7] and does not name self-hosted servers; the second set
+of answers is ready in [store/forms.md](store/forms.md#data-safety).
 Nextcloud answers the same way [S8]; Immich declares photos and videos
 collected [S8].
 
