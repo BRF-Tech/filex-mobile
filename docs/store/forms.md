@@ -21,14 +21,14 @@ the Connect screen (`#privacy` in `index.html`) opens
 https://docs.filex.sh/MOBILE-PRIVACY. 0.2.0-beta.2 does not have it. The page
 has to be live before a build with the link is released.
 
-**Local network, open.** The app targets Android 17 (API 37) and does not ask
-for `ACCESS_LOCAL_NETWORK`. On an Android 17 phone the system then blocks
-[every connection to a local address](https://developer.android.com/privacy-and-security/local-network-permission),
-so a server at home is out of reach by its local address, while the listing
-says such a server works. Either ask for the permission when the address
-typed is a local one, or take that line out of the listing. The permission
-has a [declaration of its own](https://support.google.com/googleplay/android-developer/answer/16909972)
-in Play Console. Not measured on an Android 17 phone yet.
+**Local network, done.** On Android 17 the system blocks
+[every connection to a local address](https://developer.android.com/privacy-and-security/local-network-permission)
+of an app that targets API 37, until the person allows `ACCESS_LOCAL_NETWORK`.
+The app asks for it right before it connects, after saying why, and only when
+the server is on the local network: a server on the internet is never followed
+by the question. `scripts/local-network-test.mjs` runs it on an Android 17
+emulator. Submit only a build that asks; its declaration is
+[below](#permissions).
 
 ## Two builds
 
@@ -107,8 +107,32 @@ these:
 | --- | --- |
 | Internet, biometrics, notifications, WorkManager's network state, wake lock and boot | none |
 | `RUN_USER_INITIATED_JOBS` | none that [Google's page](https://support.google.com/googleplay/android-developer/answer/13392821) names: its form covers foreground service types, and the app declares none |
+| `ACCESS_LOCAL_NETWORK` *(both builds)* | **a declaration of its own**, below. [Google asks it](https://support.google.com/googleplay/android-developer/answer/16909972) of apps that target Android 17, from 25 August 2027; give it earlier when Play Console shows the form |
 | `ACCESS_MEDIA_LOCATION` *(full build)* | none; it keeps the place in a backed-up photo |
 | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` up to Android 12L *(full build)* | **Photo and video permissions declaration**, below |
+
+**Local network declaration** *(both builds)*. Why the app needs it:
+
+> filex is the client of a file server that the user runs, very often on a
+> computer or a storage box at home or in the office. The user types the
+> server's address, and every feature of the app is a connection to it. When
+> that address is on the local network, Android 17 blocks the connection
+> without this permission, so the app cannot do anything at all.
+
+Why a device picker is not enough:
+
+> The user reaches the server by the address or name its owner gave them, often
+> through a reverse proxy, a port of its own or a name that also works from
+> outside. The server does not announce itself on the network, so a picker has
+> nothing to show. The app also has to reach it again later without the user:
+> folder sync, uploads and the camera backup run in the background.
+
+What the app does with it:
+
+> It connects to the one server the user added and to nothing else on the
+> network. It does not scan the network or look for devices. The permission is
+> asked for only when the server's address is a local one, after the app has
+> said why, and never for a server on the internet.
 
 **Photo and video permissions declaration** *(full build only)*. The rule:
 [Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180).

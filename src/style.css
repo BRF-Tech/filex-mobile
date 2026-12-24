@@ -190,6 +190,9 @@ body:has(#workspace:not([hidden])) {
   margin: 8px 0 20px;
   flex-shrink: 0;
 }
+.mark {
+  border-radius: 22%;
+}
 .brand .mark {
   display: block;
   width: 36px;
@@ -335,6 +338,9 @@ body:has(#workspace:not([hidden])) {
 }
 .error:empty {
   display: none;
+}
+.error:has(> button) {
+  flex-direction: column;
 }
 #connect-form .notice {
   margin-top: var(--fe-gap-sm);

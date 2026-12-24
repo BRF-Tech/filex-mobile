@@ -55,6 +55,9 @@
         <item quantity="other">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
     </plurals>
     <string name="upload_public_problem">Bir yükleme seni bekliyor</string>
+    <!-- Android 17 yerel ağ izni, arka plan işinde yokken (LocalNetwork). -->
+    <string name="local_network_title">filex sunucuna ulaşamıyor</string>
+    <string name="local_network_text">Sunucun yerel ağda ve filex\'in bu ağı kullanma izni yok: yüklemeler, klasör eşitleme ve kamera yedeği bekliyor. Telefonun ayarlarında filex için “Yakındaki cihazlar” iznini ver, sonra filex\'i aç.</string>
     <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
     <string name="push_channel">Sunucundan bildirimler</string>
     <string name="push_hidden">Yeni bir bildirimin var</string>

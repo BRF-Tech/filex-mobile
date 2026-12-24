@@ -46,7 +46,7 @@ export function folderLine(folder: FolderPin, now: number, locale?: string): str
     case 'holding': return s.folderHeldUploads(folder.heldUploads);
     case 'syncing': return s.folderSyncing;
     case 'queued': return folder.lastSync ? s.folderQueued : s.folderNever;
-    case 'error': return s.folderError;
+    case 'error': return folder.detail === 'local-network' ? s.folderLocalNetwork : s.folderError;
     case 'remote_missing': return s.folderGone;
     case 'local_missing': return s.folderLocalGone;
     default: return folder.lastSync ? s.folderSynced(syncedWhen(folder.lastSync, now, locale)) : s.folderNever;

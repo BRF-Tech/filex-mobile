@@ -14,6 +14,7 @@
 //   REVOKED   taken away again in the settings: the app says so at its next
 //             start, without asking by itself, and offers the settings
 //   RESTORED  given back: the files again
+//   SAVED     a server saved before the app asked: the question at the next start
 //   TURKISH   the question and the refusal in Turkish (pictures)
 //   LocalNetworkTest (src/androidTest, on the debug build): the background work
 //
@@ -205,6 +206,17 @@ if (await step('PREPARE', prepare)) {
   await step('RESTORED', async () => {
     sh('pm', 'grant', APP, PERMISSION);
     tap(await until('Try again', visible('local-network-retry'), 10));
+    await files();
+  });
+  await step('SAVED', async () => {
+    // As after an update from a version that did not ask yet.
+    await inPage((page) => page.evaluate("localStorage.removeItem('filex.mobile.localNetworkAsked')"));
+    await sleep(1500);
+    sh('pm', 'revoke', APP, PERMISSION);
+    await sleep(2000);
+    start();
+    tap(await until('why the app needs the local network', visible('ask-yes'), 40));
+    tap(await until('Android\'s question', dialog('permission_allow_button'), 15));
     await files();
   });
   await step('TURKISH', async () => {

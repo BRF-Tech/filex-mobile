@@ -58,6 +58,11 @@ jobs:
         run: sh scripts/ci/android-sdk.sh
       - name: Google Play takes the listing
         run: node scripts/store/check.mjs
+      - name: The icons are the mark
+        run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -q pillow==12.3.0 fonttools==4.67.0
+          "$RUNNER_TEMP/py/bin/python" scripts/make-icons.py --check
       - name: Build and check
         run: sh scripts/build-android.sh all
         env:

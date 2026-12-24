@@ -12,10 +12,10 @@ read on 2026-12-24. **O** is the owner's step, **A** an agent's.
   match the D&B record letter by letter.
 - [ ] **A** The [privacy page](privacy-page.md) is live at
   https://docs.filex.sh/MOBILE-PRIVACY.
-- [ ] **O** decides the [local network](forms.md#needed-in-the-build) question.
 - [ ] **A** A release newer than 0.2.0-beta.2: it carries its own PDF worker, the
-  privacy link, the camera backup and notifications, all of which the listing
-  and the forms describe.
+  privacy link, the camera backup, notifications and Android 17's
+  [local network permission](forms.md#needed-in-the-build), all of which the
+  listing and the forms describe.
 - [ ] **A** https://review.filex.sh answers, its account signs in with its
   password alone, and the sample folders named in
   [Review access](forms.md#review-access) are there.
@@ -61,6 +61,7 @@ read on 2026-12-24. **O** is the owner's step, **A** an agent's.
 | Financial features | none |
 | Health | no health features |
 | Photo and video permissions *(full build)* | [the two texts](forms.md#permissions), and the demo video if asked |
+| Local network permission | when the form is there (from 25 August 2027 at the latest): [the three texts](forms.md#permissions) |
 | Foreground services | not asked: the app declares none |
 
 The photo and video form appears after the first upload of the full build.

@@ -28,6 +28,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import sh.brf.filex.LocalNetwork
 import sh.brf.filex.R
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.transfer.BackgroundOptions
@@ -183,6 +184,12 @@ class BackupRun(private val context: Context) {
         if (!settings.enabled) return Outcome.DONE
         if (center.roll.access() == CameraRoll.Access.NONE) {
             center.tell(account, always = true)
+            return Outcome.DONE
+        }
+        // Android keeps the app from the server until the person allows it: trying again does not help.
+        val server = sync.accountId(account)?.let { sync.server(it) }
+        if (server != null && LocalNetwork.stops(context, server)) {
+            center.finished(account, LocalNetwork.REASON, completed = false)
             return Outcome.DONE
         }
         var outcome = Outcome.AGAIN

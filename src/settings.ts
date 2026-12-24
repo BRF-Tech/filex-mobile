@@ -20,7 +20,7 @@ export function backupWords(state: BackupState, when: (ms: number) => string): s
   if (!state.enabled) return '';
   if (state.access === 'none') return s.backupNoAccess;
   const now = state.state === 'running' ? s.backupRunning(state.pending)
-    : state.state === 'error' ? s.backupError
+    : state.state === 'error' ? (state.localNetwork ? s.backupLocalNetwork : s.backupError)
       : state.pending > 0 ? s.backupWaiting(state.pending)
         : state.lastRun ? s.backupDone(when(state.lastRun)) : s.backupNever;
   return [now, state.failed > 0 ? s.backupFailed(state.failed) : '', state.access === 'some' ? s.backupSome : ''].filter(Boolean).join(' ');

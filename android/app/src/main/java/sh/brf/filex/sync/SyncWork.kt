@@ -39,6 +39,7 @@ import io.github.mgarmash.filex.sync.SyncPhase
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import sh.brf.filex.LocalNetwork
 import sh.brf.filex.transfer.BackgroundOptions
 
 /** The WorkManager side: one unique job per folder, one periodic pass over every folder. */
@@ -167,6 +168,13 @@ class FolderRun(private val sync: FolderSync) {
         if (server == null || key == null) {
             sync.database.pinDao().updateStatus(accountId, pinId, PinStatus.AUTH_REQUIRED, "no key for this folder")
             sync.notifier.problem(pinId, SyncNotifier.Problem.KEY, folder)
+            return Outcome.DONE
+        }
+
+        // Android keeps the app from the server until the person allows it: trying again does not help.
+        if (LocalNetwork.stops(sync.context, server)) {
+            sync.database.pinDao().updateStatus(accountId, pinId, PinStatus.ERROR, LocalNetwork.REASON)
+            notifyFolderChanged(pin)
             return Outcome.DONE
         }
 

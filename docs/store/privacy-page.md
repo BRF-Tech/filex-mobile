@@ -80,6 +80,10 @@ policy applies.
 - **Biometrics:** only to unlock an account you chose to lock.
 - **Notifications:** progress of a long sync or upload, what a kept folder, an
   upload or the backup needs from you, and your server's notifications.
+- **Local network** (Android 17 and later; "Nearby devices" in the phone's
+  settings): only when your server is on your local network, asked before the
+  app connects to it. The app connects to your server and does not look for
+  other devices.
 - **Photos and videos**, and the place stored in a photo: only for the camera
   backup, asked when you turn it on.
 - Granted at install: internet and network state, and what background work needs
@@ -169,6 +173,9 @@ kendi gizlilik politikası geçerlidir.
 - **Bildirimler:** uzun bir eşitlemenin ya da yüklemenin ilerlemesi, telefonda
   tutulan bir klasörün, yüklemenin ya da yedeğin sizden beklediği işler ve
   sunucunuzun bildirimleri.
+- **Yerel ağ** (Android 17 ve sonrası; telefonun ayarlarında "Yakındaki
+  cihazlar"): yalnız sunucunuz yerel ağınızdaysa, uygulama ona bağlanmadan önce
+  sorulur. Uygulama sunucunuza bağlanır, başka cihaz aramaz.
 - **Fotoğraflar ve videolar** ile fotoğrafın içindeki konum: yalnız kamera yedeği
   için, siz yedeği açarken sorulur.
 - Kurulumda verilenler: internet ve ağ durumu, bir de arka plan işlerinin

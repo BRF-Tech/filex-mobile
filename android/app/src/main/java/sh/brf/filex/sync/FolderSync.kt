@@ -218,6 +218,14 @@ class FolderSync private constructor(context: Context) {
         BackupCenter.get(context).networkChanged()
     }
 
+    /** The local network is allowed again (LocalNetwork): what stopped for it starts again. */
+    fun goOn() = runBlocking {
+        for (pin in database.pinDao().observeAll().first().filter { it.offlineEnabled && it.kind == PinKind.DIR }) {
+            FolderSchedule.enqueue(context, pin.accountId, pin.id, RunMode.SCHEDULED)
+        }
+        BackupCenter.get(context).networkChanged()
+    }
+
     /** Lets a folder go; `pending` when changes made here are not on the server yet and [discard] is false. */
     fun release(account: String, server: String, token: String?, pinId: Long, discard: Boolean): JSObject = runBlocking {
         val id = accountId(account) ?: return@runBlocking JSObject().put("removed", true).put("revoked", "revoked")

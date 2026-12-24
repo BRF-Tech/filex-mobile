@@ -77,6 +77,10 @@ IP address and the piece's version, not the file or its name. The next release c
 
 - **Biometrics**, only to unlock an account you chose to lock.
 - **Internet**, to reach your server.
+- **Local network** (`ACCESS_LOCAL_NETWORK`, Android 17 and later; "Nearby
+  devices" in the phone's settings), asked right before the app connects to a
+  server on your local network, never for a server on the internet. The app
+  connects to that server and does not look for other devices.
 - **Notifications**, asked the first time you keep a folder or turn
   notifications on: a long sync's or upload's progress, what a folder, an
   upload or the backup needs from you, and your server's own notifications.

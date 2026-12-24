@@ -59,6 +59,9 @@
         <item quantity="other">%1$d files could not be uploaded. Open filex and upload them again.</item>
     </plurals>
     <string name="upload_public_problem">An upload needs you</string>
+    <!-- Android 17's local network permission, missing for work in the background (LocalNetwork). -->
+    <string name="local_network_title">filex cannot reach your server</string>
+    <string name="local_network_text">Your server is on the local network, and filex may not use it: uploads, folder sync and the camera backup wait. Allow “Nearby devices” for filex in the phone’s settings, then open filex.</string>
     <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
     <string name="push_channel">Notifications from your server</string>
     <string name="push_hidden">You have a new notification</string>

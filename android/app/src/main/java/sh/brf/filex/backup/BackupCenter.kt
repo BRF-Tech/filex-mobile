@@ -13,6 +13,7 @@ import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import sh.brf.filex.BuildConfig
+import sh.brf.filex.LocalNetwork
 import sh.brf.filex.sync.FolderCredentials
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.sync.FolderSyncException
@@ -97,6 +98,7 @@ class BackupCenter private constructor(private val context: Context) {
             .put("failed", if (settings.folder.isEmpty()) 0 else store.givenUp(account, settings.folder).size)
             .put("access", access.name.lowercase())
             .put("state", state)
+            .put("localNetwork", state == "error" && prefs.get("error|$account") == LocalNetwork.REASON)
     }
 
     /** What the camera roll holds and the server does not yet, without what was given up on. */
