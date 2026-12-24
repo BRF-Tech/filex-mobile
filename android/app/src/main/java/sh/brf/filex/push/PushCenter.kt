@@ -90,8 +90,9 @@ class PushCenter private constructor(private val context: Context) {
         (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             manager.areNotificationsEnabled()
 
-    /** Remembers why it is not on; the switch stays off. */
-    fun refused(account: String, reason: String) = prefs.put(mapOf("on|$account" to null, "why|$account" to reason))
+    /** Remembers why it is not on; the switch stays off. [since]: [FolderSync.signOuts] when the person asked. */
+    fun refused(account: String, reason: String, since: Int = sync.signOuts(account)) =
+        sync.ifSignedIn(account, since) { prefs.put(mapOf("on|$account" to null, "why|$account" to reason)) }
 
     /** Whether the server sends to UnifiedPush at all, and the key it signs with. Throws when it cannot be asked. */
     @Throws(FolderSyncException::class)
@@ -114,14 +115,17 @@ class PushCenter private constructor(private val context: Context) {
     /**
      * Asks the chosen distributor (already saved) for an address and waits a
      * little for the server to have it; what comes later is taken as well.
+     * Throws when the person signed out [since].
      */
-    fun register(account: String, server: String, token: String, publicKey: String) {
-        val id = runBlocking { sync.ensureAccount(account, server, token) }
-        prefs.put(mapOf("on|$account" to "1", "why|$account" to null, "vapid|$account" to publicKey.ifEmpty { null }))
+    fun register(account: String, server: String, token: String, publicKey: String, since: Int = sync.signOuts(account)) {
+        val id = runBlocking { sync.ensureAccount(account, server, token, since = since) }
         try {
-            UnifiedPush.register(context, id.value, context.getString(R.string.app_name), publicKey.ifEmpty { null })
+            sync.ifSignedIn(account, since) {
+                prefs.put(mapOf("on|$account" to "1", "why|$account" to null, "vapid|$account" to publicKey.ifEmpty { null }))
+                UnifiedPush.register(context, id.value, context.getString(R.string.app_name), publicKey.ifEmpty { null })
+            }
         } catch (error: UnifiedPush.VapidNotValidException) {
-            refused(account, "failed")
+            refused(account, "failed", since)
             return
         }
         val end = System.currentTimeMillis() + WAIT_MS
@@ -132,20 +136,34 @@ class PushCenter private constructor(private val context: Context) {
                 lock.wait(left)
             }
         }
-        if (prefs.get("sub|$account") == null && prefs.get("why|$account") == null) prefs.put(mapOf("why|$account" to "failed"))
+        sync.ifSignedIn(account, since) {
+            if (prefs.get("sub|$account") == null && prefs.get("why|$account") == null) prefs.put(mapOf("why|$account" to "failed"))
+        }
     }
 
-    fun turnOff(account: String, server: String?, token: String?) {
-        drop(account, server, token)
-        sync.accountId(account)?.let { UnifiedPush.unregister(context, it.value) }
+    /** The person turns it off in the settings. */
+    fun turnOff(account: String, server: String?, token: String?) =
+        letGo(account, sync.ifSignedIn(account, sync.signOuts(account)) { clear(account) }, server, token)
+
+    /** Off here first: an answer that is still on its way finds it off, and gives its subscription back. Answers the one there was. */
+    private fun clear(account: String): String? {
+        val subscription = prefs.get("sub|$account")
         prefs.put(prefs.keys().filter { it.endsWith("|$account") }.associateWith { null })
+        return subscription
+    }
+
+    private fun letGo(account: String, subscription: String?, server: String?, token: String?) {
+        wake()
+        sync.accountId(account)?.let { UnifiedPush.unregister(context, it.value) }
+        if (subscription != null && server != null && token != null) giveBack(subscription, server, token)
     }
 
     /** Sign-out, before the account's key goes: the server forgets this phone, the distributor the app. */
     fun forget(account: String, token: String?) {
         if (prefs.keys().none { it.endsWith("|$account") }) return
         val id = sync.accountId(account)
-        turnOff(account, id?.let { sync.server(it) }, token)
+        // Not under the account's lock: while it is signed out nothing else writes for it.
+        letGo(account, clear(account), id?.let { sync.server(it) }, token)
         if (id != null) {
             for (shown in manager.activeNotifications) {
                 if (shown.tag?.startsWith("push-${id.value}-") == true) manager.cancel(shown.tag, shown.id)
@@ -156,11 +174,14 @@ class PushCenter private constructor(private val context: Context) {
     /** The account's key is at hand: what waited for it goes, and the distributor is asked again (it may have been replaced). */
     fun opened(account: String, server: String, token: String) {
         if (!on(account)) return
+        val since = sync.signOuts(account)
         work.execute {
             runCatching {
-                subscribe(account, server, token)
-                val id = sync.accountId(account) ?: return@runCatching
-                UnifiedPush.register(context, id.value, context.getString(R.string.app_name), prefs.get("vapid|$account"))
+                subscribe(account, server, token, since)
+                sync.ifSignedIn(account, since) {
+                    val id = sync.accountId(account)
+                    if (id != null && on(account)) UnifiedPush.register(context, id.value, context.getString(R.string.app_name), prefs.get("vapid|$account"))
+                }
             }.onFailure { Log.i(TAG, "not renewed: ${it.javaClass.simpleName}") }
         }
     }
@@ -171,12 +192,12 @@ class PushCenter private constructor(private val context: Context) {
         val account = accountOf(instance) ?: return
         val keys = endpoint.pubKeySet
         if (!on(account) || keys == null) return
-        prefs.put(mapOf("url|$account" to endpoint.url, "p256dh|$account" to keys.pubKey, "auth|$account" to keys.auth))
-        work.execute {
-            val server = sync.accountId(account)?.let { sync.server(it) } ?: return@execute
+        val since = sync.signOuts(account)
+        later(account, since, { prefs.put(mapOf("url|$account" to endpoint.url, "p256dh|$account" to keys.pubKey, "auth|$account" to keys.auth)) }) {
+            val server = sync.accountId(account)?.let { sync.server(it) } ?: return@later
             // Behind the lock there is no key to tell the server with: it waits for opened().
-            val token = FilexNativePlugin.tokenAtHand(context, account) ?: return@execute
-            subscribe(account, server, token)
+            val token = FilexNativePlugin.tokenAtHand(context, account) ?: return@later
+            subscribe(account, server, token, since)
         }
     }
 
@@ -184,12 +205,26 @@ class PushCenter private constructor(private val context: Context) {
     fun lost(instance: String) {
         val account = accountOf(instance) ?: return
         if (!on(account)) return
-        prefs.put(mapOf("why|$account" to "failed", "url|$account" to null))
-        wake()
-        work.execute {
-            val server = sync.accountId(account)?.let { sync.server(it) } ?: return@execute
-            drop(account, server, FilexNativePlugin.tokenAtHand(context, account))
+        val since = sync.signOuts(account)
+        later(account, since, { prefs.put(mapOf("why|$account" to "failed", "url|$account" to null)) }) {
+            wake()
+            val server = sync.accountId(account)?.let { sync.server(it) } ?: return@later
+            val token = FilexNativePlugin.tokenAtHand(context, account) ?: return@later
+            val subscription = prefs.get("sub|$account") ?: return@later
+            sync.ifSignedIn(account, since) { prefs.put(mapOf("sub|$account" to null, "sent|$account" to null)) }
+            giveBack(subscription, server, token)
         }
+    }
+
+    /**
+     * What the distributor said is [noted] and then told on, off the main
+     * thread: a sign-out can hold the account for as long as the server takes.
+     * Nothing of it when the person signed out [since], or turned it off.
+     */
+    private fun later(account: String, since: Int, noted: () -> Unit, told: () -> Unit) = work.execute {
+        runCatching {
+            if (sync.ifSignedIn(account, since) { on(account).also { if (it) noted() } }) told()
+        }.onFailure { Log.i(TAG, "not told on: ${it.javaClass.simpleName}") }
     }
 
     /**
@@ -240,7 +275,7 @@ class PushCenter private constructor(private val context: Context) {
     // --- the server's side ---------------------------------------------------
 
     /** Tells the server the address it does not have yet; a refusal is said in the settings. */
-    private fun subscribe(account: String, server: String, token: String) {
+    private fun subscribe(account: String, server: String, token: String, since: Int) {
         val url = prefs.get("url|$account") ?: return
         val p256dh = prefs.get("p256dh|$account") ?: return
         val auth = prefs.get("auth|$account") ?: return
@@ -260,17 +295,16 @@ class PushCenter private constructor(private val context: Context) {
         try {
             val answer = calls.json("POST", server, SUBSCRIPTIONS, token, body)
             val id = (answer["id"] as? JsonPrimitive)?.longOrNull ?: throw IOException("no id")
-            // Turned off while the server was asked: it is not wanted any more.
-            if (!on(account)) {
-                calls.json("DELETE", server, "$SUBSCRIPTIONS/$id", token)
-                return
-            }
-            prefs.put(mapOf("sub|$account" to id.toString(), "sent|$account" to whole, "why|$account" to null))
-            if (before != null && before != id.toString()) {
-                runCatching { calls.json("DELETE", server, "$SUBSCRIPTIONS/$before", token) }
-            }
+            // Signed out, or turned off, while the server was asked: it is not wanted any more.
+            val wanted = runCatching {
+                sync.ifSignedIn(account, since) {
+                    on(account).also { if (it) prefs.put(mapOf("sub|$account" to id.toString(), "sent|$account" to whole, "why|$account" to null)) }
+                }
+            }.getOrDefault(false)
+            if (!wanted) giveBack(id.toString(), server, token)
+            else if (before != null && before != id.toString()) giveBack(before, server, token)
         } catch (error: ServerException) {
-            prefs.put(mapOf("why|$account" to "failed"))
+            runCatching { sync.ifSignedIn(account, since) { if (on(account)) prefs.put(mapOf("why|$account" to "failed")) } }
             Log.i(TAG, "the server refused the address: HTTP ${error.status}")
         } catch (error: IOException) {
             // Told again when the account is opened next.
@@ -280,11 +314,15 @@ class PushCenter private constructor(private val context: Context) {
         }
     }
 
-    private fun drop(account: String, server: String?, token: String?) {
-        val id = prefs.get("sub|$account") ?: return
-        if (server == null || token == null) return
-        runCatching { calls.json("DELETE", server, "$SUBSCRIPTIONS/$id", token) }
-        prefs.put(mapOf("sub|$account" to null, "sent|$account" to null))
+    /** The server ends a subscription with the key that made it, too: one it does not know is gone. */
+    private fun giveBack(subscription: String, server: String, token: String) {
+        try {
+            calls.json("DELETE", server, "$SUBSCRIPTIONS/$subscription", token)
+        } catch (error: ServerException) {
+            if (error.status != 401 && error.status != 404) Log.w(TAG, "a subscription could not be ended: HTTP ${error.status}")
+        } catch (error: IOException) {
+            Log.w(TAG, "a subscription could not be ended: ${error.javaClass.simpleName}")
+        }
     }
 
     private fun wake() = synchronized(lock) { lock.notifyAll() }

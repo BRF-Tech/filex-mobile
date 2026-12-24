@@ -29,14 +29,14 @@ actor FolderSession {
         scope = .folder(folder, client)
         shelf = try Self.shelf(folder.pinId, in: home)
         folders = try KeptFolders.shelf(in: home)
-        tree = shelf.read()
+        tree = try shelf.current()
     }
 
     init(place: ServerPlace, clients: [String: ServerClient], in home: URL? = nil) throws {
         scope = .server(clients)
         shelf = try Self.shelf(place, in: home)
         folders = try KeptFolders.shelf(in: home)
-        tree = shelf.read()
+        tree = try shelf.current()
     }
 
     static func shelf(_ place: ServerPlace, in home: URL? = nil) throws -> Shelf<FolderTree> {
@@ -107,7 +107,7 @@ actor FolderSession {
             files[name] = ServerFile(path: "", name: name, isFolder: true, size: 0, modified: 0, node: nil, mime: FolderItem.storage)
         }
         tree.replace(with: files)
-        try shelf.change { $0 = tree }
+        try shelf.put(tree)
     }
 
     /// A whole server is never walked: the folders opened last are listed
@@ -133,7 +133,7 @@ actor FolderSession {
                 failed = failed ?? error
             }
         }
-        try shelf.change { $0 = tree }
+        try shelf.put(tree)
         if let failed { throw failed }
         return tree.rev != before
     }
@@ -194,7 +194,7 @@ actor FolderSession {
         // The cursor from before the walk: a change during it is seen next time.
         let changed = tree.replace(with: found)
         tree.cursor = answer?.cursor
-        try shelf.change { $0 = tree }
+        try shelf.put(tree)
         finished()
         return changed
     }
@@ -274,7 +274,7 @@ actor FolderSession {
                 tree.seen = seen
             }
         }
-        try shelf.change { $0 = tree }
+        try shelf.put(tree)
     }
 
     // --- what the Files app asks ----------------------------------------
@@ -296,7 +296,7 @@ actor FolderSession {
     private func hold(_ item: FolderItem, _ contents: URL) throws {
         tree.held[item.id] = item.signature + " " + (try ServerClient.sha256(contents))
         tree.held = tree.held.filter { tree.item($0.key) != nil }
-        try shelf.change { $0 = tree }
+        try shelf.put(tree)
     }
 
     /// A new file or folder. A name taken on the server meanwhile gets a number;

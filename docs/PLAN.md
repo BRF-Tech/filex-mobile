@@ -411,6 +411,14 @@ In 1.0 on both platforms (decided).
   Files app switched off, and only the person can switch it on there. Until
   then nothing of the folder is fetched, so the app says it right after a
   folder is kept, and again on "Sync now", with a button that opens Files.
+- **A place iOS lost.** After an update iOS drops the old extension only when
+  it is next used, and with it a place added in that moment. An added place is
+  therefore looked at again, and at each opening the app puts back the places
+  it has written down and iOS does not have, three times at most in one run.
+  A list iOS does not give counts as no answer, not as a lost place, and
+  nothing is removed in order to be added. A place put back is turned off, as
+  any new one: the app says so. Tests: `PlaceTests`, and `UpdateTests`, which
+  install the app over a place that is turned on and has an unsent file.
 - **Open: a deletion in the Files app.** The code behind it is tested against
   a live server, but the way through the Files app is not proven: in the
   simulator iOS once turned the place on by itself, showed it as "Syncing

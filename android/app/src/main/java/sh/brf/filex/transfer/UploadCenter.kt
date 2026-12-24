@@ -109,6 +109,7 @@ class UploadCenter private constructor(private val context: Context) {
 
     /** Asks the server about the folder first: nothing is taken from the page that could not go there. */
     private fun enqueue(account: String, server: String, token: String, path: String, files: () -> List<Incoming>): JSObject = runBlocking {
+        val since = sync.signOuts(account)
         val client = FilexClient(
             FilexClient.Config(baseUrl = server, tokenProvider = { token }, userAgent = sync.userAgent, okHttp = sync.http),
         )
@@ -126,7 +127,7 @@ class UploadCenter private constructor(private val context: Context) {
         } catch (error: IOException) {
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
-        val id = sync.ensureAccount(account, server, token)
+        val id = sync.ensureAccount(account, server, token, since = since)
         sweepKeys(account, token)
         val taken = keys.withLock {
             val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() && sync.keys.read(id.value, it.slot, server) != null }?.slot
@@ -134,10 +135,19 @@ class UploadCenter private constructor(private val context: Context) {
                     val free = (sync.keys.pins(id.value).minOrNull() ?: 0L).coerceAtMost(FIRST_SLOT + 1) - 1
                     val label = FolderCredentials.label(android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "upload")
                     val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder), KEY_DAYS)
-                    sync.keys.put(id.value, free, server, minted.token, minted.id)
+                    sync.whileSignedIn(account, since, server, token, minted) { sync.keys.put(id.value, free, server, minted.token, minted.id) }
                     free
                 }
-            files().onEach { store.addUpload(account, folder.toString(), it.name, it.source, it.size, it.modified, slot) }
+            // Taking them can last (a cloud document is copied): sign-out does not wait for that.
+            val got = files()
+            try {
+                sync.whileSignedIn(account, since, server, token) {
+                    got.onEach { store.addUpload(account, folder.toString(), it.name, it.source, it.size, it.modified, slot) }
+                }
+            } catch (gone: FolderSyncException) {
+                for (file in got) letGo(file.source)
+                throw gone
+            }
         }
         if (taken.isNotEmpty()) UploadSchedule.start(context, taken.sumOf { it.size })
         tell(0, taken.size, 0, active = taken.isNotEmpty())
@@ -307,7 +317,12 @@ class UploadCenter private constructor(private val context: Context) {
 
     private fun drop(row: UploadRow) {
         store.removeUpload(row.id)
-        val uri = Uri.parse(row.source)
+        letGo(row.source)
+    }
+
+    /** The outbox's copy, or the access to a file elsewhere, that no upload needs any more. */
+    private fun letGo(source: String) {
+        val uri = Uri.parse(source)
         if (uri.scheme == "file") {
             val file = File(uri.path.orEmpty())
             // Only the outbox's own copies.
@@ -315,7 +330,7 @@ class UploadCenter private constructor(private val context: Context) {
                 file.delete()
                 file.parentFile?.delete()
             }
-        } else if (store.uploads().none { it.source == row.source }) {
+        } else if (store.uploads().none { it.source == source }) {
             runCatching { context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         }
     }

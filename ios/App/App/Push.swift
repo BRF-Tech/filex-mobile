@@ -47,6 +47,24 @@ final class PushRegistrar: NSObject {
     }
 }
 
+/// An account's subscriptions are told to the server one after another: the
+/// server has one row for this phone, so an earlier answer that comes late
+/// would end or overwrite what a later call was given.
+private actor PushTurns {
+    static let shared = PushTurns()
+    private var last: [String: Task<Void, Error>] = [:]
+
+    func take(_ account: String, _ work: @escaping () async throws -> Void) async throws {
+        let before = last[account]
+        let task = Task {
+            _ = await before?.result
+            try await work()
+        }
+        last[account] = task
+        try await task.value
+    }
+}
+
 /// Capacitor owns the notification centre's delegate and hands both calls on.
 final class PushTaps: NSObject, NotificationHandlerProtocol {
     var opened: (String, Int64?) -> Void = { _, _ in }
@@ -109,6 +127,7 @@ extension FilexNativePlugin {
         answer(call) { [self] in
             let account = call.getString("accountId") ?? ""
             let session = try session(call, "accountId")
+            let since = SignOuts.shared.count(account)
             guard call.getBool("enabled") == true else {
                 await forgetPush(account, token: session.token)
                 return await pushState(account)
@@ -119,7 +138,7 @@ extension FilexNativePlugin {
                 return await pushState(account, reason: "permission")
             }
             do {
-                try await subscribe(session, device: await PushRegistrar.shared.token())
+                try await subscribe(session, device: await PushRegistrar.shared.token(), since: since)
                 return await pushState(account)
             } catch ServerError.because("push_kind_unavailable") {
                 // The server knows of it, but has it turned off or no way to Apple.
@@ -128,11 +147,36 @@ extension FilexNativePlugin {
         }
     }
 
-    private func subscribe(_ session: Session, device: String) async throws {
-        var keys = PushKeys.load(session.account) ?? .new(account: session.account)
-        // Kept before the server has it: a message may come at once.
-        try keys.save()
-        try PushAccounts.shelf().change { if !$0.accounts.contains(session.account) { $0.accounts.append(session.account) } }
+    /// `since`: the sign-outs when it was asked for. Throws `SignOuts.Gone`, with nothing left
+    /// here or on the server, when the person signed out or turned it off meanwhile.
+    /// `renewing`: only while it is on.
+    func subscribe(_ session: Session, device: String, since: Int, renewing: Bool = false) async throws {
+        try await PushTurns.shared.take(session.account) { [self] in try await tell(session, device: device, since: since, renewing: renewing) }
+    }
+
+    private func tell(_ session: Session, device: String, since: Int, renewing: Bool) async throws {
+        let account = session.account
+        var keys = try SignOuts.shared.keep(account, since: since) {
+            let there = PushKeys.load(account)
+            if renewing, there == nil { throw SignOuts.Gone() }
+            let keys = there ?? .new(account: account)
+            // Kept before the server has it: a message may come at once.
+            try keys.save()
+            do { try PushAccounts.shelf().change { if !$0.accounts.contains(account) { $0.accounts.append(account) } } } catch {
+                // Off stays off: keys left here would count as on at the next start.
+                if there == nil { keys.delete() }
+                throw error
+            }
+            return keys
+        }
+        let mine = keys.privateKey, old = keys.subscription
+        /// Writes while these keys are still the account's.
+        func still(_ work: () throws -> Void) throws {
+            try SignOuts.shared.keep(account, since: since) {
+                guard PushKeys.load(account)?.privateKey == mine else { throw SignOuts.Gone() }
+                try work()
+            }
+        }
         let client = ServerClient(server: session.server, token: session.token)
         let label = "filex iOS - " + (await MainActor.run { Self.deviceName })
         do {
@@ -141,14 +185,25 @@ extension FilexNativePlugin {
                 "keys": ["p256dh": WebPush.encode(base64url: keys.publicKey), "auth": WebPush.encode(base64url: keys.auth)],
             ])
             guard let id = (row["id"] as? NSNumber)?.int64Value else { throw ServerError.failed(201) }
-            let old = keys.subscription
             keys.subscription = id
             keys.device = device
-            try keys.save()
-            if let old, old != id { _ = try? await client.json("DELETE", "/api/notifications/push/subscriptions/\(old)") }
+            let now = keys
+            do { try still { try now.save() } } catch {
+                // An older one with the same number is still in use here.
+                if id != old || error is SignOuts.Gone { await end(id, client) }
+                throw error
+            }
+            if let old, old != id { await end(old, client) }
         } catch {
-            if keys.subscription == nil { drop(session.account) }
+            if old == nil { try? still { drop(account) } }
             throw error
+        }
+    }
+
+    /// The server ends a subscription with the key that made it, too: one it does not know is gone.
+    private func end(_ subscription: Int64, _ client: ServerClient) async {
+        do { try await client.json("DELETE", "/api/notifications/push/subscriptions/\(subscription)") } catch ServerError.refused {} catch ServerError.missing {} catch {
+            AppGroup.log.error("push: a subscription could not be ended: \((error as? ServerError)?.code ?? "failed", privacy: .public)")
         }
     }
 
@@ -158,17 +213,24 @@ extension FilexNativePlugin {
     }
 
     func forgetPush(_ account: String, token: String?) async {
-        guard let keys = PushKeys.load(account) else { return }
         // Without the server's agreement the key still goes: what comes then shows as a plain "filex" line.
-        if let id = keys.subscription, let token, let server = account.range(of: "|", options: .backwards).map({ String(account[..<$0.lowerBound]) }) {
-            _ = try? await ServerClient(server: server, token: token).json("DELETE", "/api/notifications/push/subscriptions/\(id)")
+        // It goes first: an answer that is still on its way finds it gone, and gives its subscription back.
+        let was = SignOuts.shared.alone {
+            let was = PushKeys.load(account)
+            if was != nil { drop(account) }
+            return was
         }
-        drop(account)
+        guard let keys = was else { return }
+        if let id = keys.subscription, let token, let server = account.range(of: "|", options: .backwards).map({ String(account[..<$0.lowerBound]) }) {
+            await end(id, ServerClient(server: server, token: token))
+        }
     }
 
     /// A token Apple changed, for the account that is open now; the others when they open.
     func renewPush() {
-        guard let session, let keys = PushKeys.load(session.account), let device = PushRegistrar.latest, keys.device != device else { return }
-        Task { try? await subscribe(session, device: device) }
+        guard let session else { return }
+        let since = SignOuts.shared.count(session.account)
+        guard let keys = PushKeys.load(session.account), let device = PushRegistrar.latest, keys.device != device else { return }
+        Task { try? await subscribe(session, device: device, since: since, renewing: true) }
     }
 }

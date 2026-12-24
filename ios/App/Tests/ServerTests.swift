@@ -1,4 +1,7 @@
+import Network
 import Photos
+import FileProvider
+import UIKit
 import XCTest
 @testable import App
 
@@ -11,29 +14,9 @@ final class ServerTests: XCTestCase {
     private var home: URL!
     private var folder = ""
 
-    /// A key of the administrator's, as the app gets one by pairing.
-    private func key() async throws -> String {
-        let env = ProcessInfo.processInfo.environment
-        let session = URLSession(configuration: .ephemeral)
-        func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
-            var request = URLRequest(url: URL(string: Self.server + path)!)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue(Self.server, forHTTPHeaderField: "Origin")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            guard (200..<300).contains(status) else { throw ServerError.failed(status) }
-            return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-        }
-        _ = try await post("/api/auth/login", ["email": env["FILEX_EMAIL"] ?? "", "password": env["FILEX_PASSWORD"] ?? ""])
-        let made = try await post("/api/tokens", ["label": "ios tests", "scopes": "read,write,delete"])
-        return try XCTUnwrap(made["token"] as? String)
-    }
-
     override func setUp() async throws {
         try XCTSkipIf(Self.server.isEmpty, "no filex server (scripts/ios/build.sh test starts one)")
-        if Self.token.isEmpty { Self.token = try await key() }
+        if Self.token.isEmpty { Self.token = try await newKey(Self.server) }
         home = FileManager.default.temporaryDirectory.appendingPathComponent("tests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         folder = "Files://Tests/" + UUID().uuidString.prefix(8)
@@ -288,5 +271,806 @@ final class ServerTests: XCTestCase {
             _ = try await UploadRunner.shared.take([], session, to: "Files://.trash", device: "Test")
             XCTFail("took uploads for the trash")
         } catch let error as ServerError { XCTAssertEqual(error.code, "place") }
+    }
+}
+
+/// A key of the administrator's, as the app gets one by pairing.
+private func newKey(_ server: String) async throws -> String {
+    let env = ProcessInfo.processInfo.environment
+    let session = URLSession(configuration: .ephemeral)
+    func post(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: server + path)!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(server, forHTTPHeaderField: "Origin")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw ServerError.failed(status) }
+        return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
+    _ = try await post("/api/auth/login", ["email": env["FILEX_EMAIL"] ?? "", "password": env["FILEX_PASSWORD"] ?? ""])
+    let made = try await post("/api/tokens", ["label": "ios tests", "scopes": "read,write,delete"])
+    return try XCTUnwrap(made["token"] as? String)
+}
+
+/// The test server behind another address, with `answer` deciding what comes
+/// back; an answer that throws is a connection that ends without one.
+private final class Between: @unchecked Sendable {
+    struct Ask { var method = "", path = "", headers: [String: String] = [:], body = Data() }
+    struct Reply { var status = 200, body = Data("{}".utf8) }
+    typealias Pass = () async throws -> Reply
+
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "filex.tests.between")
+    private let upstream: String
+    private let answer: (Ask, Pass) async throws -> Reply
+    private(set) var address = ""
+
+    init(_ upstream: String, _ answer: @escaping (Ask, Pass) async throws -> Reply) async throws {
+        self.upstream = upstream
+        self.answer = answer
+        let wanted = NWParameters.tcp
+        wanted.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: wanted)
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            connection.start(queue: self.queue)
+            self.read(connection, Data())
+        }
+        listener.start(queue: queue)
+        for _ in 0..<100 where listener.state != .ready { try await Task.sleep(nanoseconds: 100_000_000) }
+        let port = try XCTUnwrap(listener.port).rawValue
+        address = "http://127.0.0.1:\(port)"
+    }
+
+    func stop() { listener.cancel() }
+
+    private func read(_ connection: NWConnection, _ before: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, done, error in
+            let all = before + (data ?? Data())
+            if let ask = Self.parse(all) {
+                Task { await self.reply(ask, connection) }
+            } else if done || error != nil { connection.cancel() } else { self.read(connection, all) }
+        }
+    }
+
+    private static func parse(_ data: Data) -> Ask? {
+        guard let end = data.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let lines = String(decoding: data[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        let first = lines[0].split(separator: " ").map(String.init)
+        guard first.count == 3 else { return nil }
+        var ask = Ask(method: first[0], path: first[1])
+        for line in lines.dropFirst() {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            ask.headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        }
+        ask.body = Data(data[end.upperBound...])
+        return ask.body.count >= Int(ask.headers["content-length"] ?? "0") ?? 0 ? ask : nil
+    }
+
+    private func reply(_ ask: Ask, _ connection: NWConnection) async {
+        guard let reply = try? await answer(ask, { try await self.pass(ask) }) else { connection.cancel(); return }
+        let head = "HTTP/1.1 \(reply.status) Answer\r\nContent-Type: application/json\r\nContent-Length: \(reply.body.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8) + reply.body, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    private func pass(_ ask: Ask) async throws -> Reply {
+        var request = URLRequest(url: try XCTUnwrap(URL(string: upstream + ask.path)))
+        request.httpMethod = ask.method
+        for name in ["authorization", "content-type"] { if let value = ask.headers[name] { request.setValue(value, forHTTPHeaderField: name) } }
+        if !ask.body.isEmpty { request.httpBody = ask.body }
+        let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        return Reply(status: (response as? HTTPURLResponse)?.statusCode ?? 0, body: data)
+    }
+}
+
+/// The person signs out while the server answers something for the account:
+/// nothing of it stays on the phone, and the server ends what it made.
+final class SignOutRaceTests: XCTestCase {
+    private static let server = ProcessInfo.processInfo.environment["FILEX_SERVER"] ?? ""
+    private static var token = ""
+    private var plugin: FilexNativePlugin!
+    private typealias Session = FilexNativePlugin.Session
+
+    /// What the test and the answers share.
+    private final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private struct Kept { var key: String?; var asked = false, released = false }
+        private var kept = Kept()
+        var key: String? { read { $0.key } }
+        var asked: Bool { read { $0.asked } }
+        var released: Bool { read { $0.released } }
+        private func read<T>(_ work: (Kept) -> T) -> T { lock.lock(); defer { lock.unlock() }; return work(kept) }
+        func release() { lock.lock(); kept.released = true; lock.unlock() }
+        /// True for the first that asks.
+        func take(_ key: String?) -> Bool { lock.lock(); defer { lock.unlock() }; if kept.asked { return false }; kept.asked = true; kept.key = key; return true }
+    }
+
+    override func setUp() async throws {
+        try XCTSkipIf(Self.server.isEmpty, "no filex server (scripts/ios/build.sh test starts one)")
+        if Self.token.isEmpty { Self.token = try await newKey(Self.server) }
+        plugin = await MainActor.run { FilexNativePlugin() }
+    }
+
+    private func until(_ what: String, _ check: () async throws -> Bool) async throws {
+        for _ in 0..<600 {
+            if try await check() { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTFail("not within a minute: \(what)")
+    }
+
+    private func status(_ key: String) async throws -> Int {
+        let client = ServerClient(server: Self.server, token: key)
+        return try await client.status(client.request("GET", "/api/auth/me"))
+    }
+
+    private func folder() async throws -> String {
+        let folder: String = "Files://Tests/" + UUID().uuidString.prefix(8)
+        try await ServerClient(server: Self.server, token: Self.token).makeFolders(folder)
+        return folder
+    }
+
+    /// `work` asks for a key, and the answer waits for the sign-out. `again`: the person signs in
+    /// once more and does that before it comes. `away`: the server is gone once it answered.
+    private func race(away: Bool = false, _ work: @escaping (Session) async throws -> Void, again: ((Session) async throws -> Void)? = nil,
+                      then check: (Session) throws -> Void = { _ in }) async throws {
+        let notes = Notes()
+        let between = try await Between(Self.server) { ask, pass in
+            if away, notes.released, ask.method == "DELETE" { throw URLError(.networkConnectionLost) }
+            let reply = try await pass()
+            if ask.method == "POST", ask.path == "/api/tokens" {
+                let made = (try? JSONSerialization.jsonObject(with: reply.body)) as? [String: Any]
+                if notes.take(made?["token"] as? String) {
+                    for _ in 0..<500 where !notes.released { try await Task.sleep(nanoseconds: 100_000_000) }
+                }
+            }
+            return reply
+        }
+        defer { between.stop() }
+        let session = Session(account: between.address + "|" + UUID().uuidString, server: between.address, token: Self.token)
+        let working = Task { try await work(session) }
+        try await until("a key is asked for") { notes.asked }
+        let key = try XCTUnwrap(notes.key)
+        let before = try await status(key)
+        XCTAssertEqual(before, 200, "the key works")
+        _ = await plugin.signOut(session.account, token: Self.token)
+        try await again?(session)
+        notes.release()
+        do {
+            try await working.value
+            XCTFail("it says that it worked")
+        } catch { XCTAssertTrue(error is SignOuts.Gone, "\(error)") }
+        let after = try await status(key)
+        XCTAssertEqual(after, away ? 200 : 401)
+        if away { _ = await ServerClient(server: Self.server, token: key).revokeSelf() }
+        let book = try KeptFolders.shelf().read()
+        XCTAssertFalse(book.folders.contains { $0.account == session.account })
+        XCTAssertFalse(book.places.contains { $0.account == session.account })
+        try check(session)
+        _ = await plugin.signOut(session.account, token: Self.token)
+    }
+
+    func testKeepingAFolder() async throws {
+        let path = try await folder(), next = try KeptFolders.shelf().read().next
+        try await race({ [plugin] in _ = try await plugin!.keep(path, $0, since: SignOuts.shared.count($0.account)) })
+        XCTAssertNil(SharedKeychain.load("folder.\(next)"))
+    }
+
+    func testKeepingAFolderWithTheServerGone() async throws {
+        let path = try await folder(), next = try KeptFolders.shelf().read().next
+        try await race(away: true, { [plugin] in _ = try await plugin!.keep(path, $0, since: SignOuts.shared.count($0.account)) })
+        XCTAssertNil(SharedKeychain.load("folder.\(next)"))
+    }
+
+    func testANewKeyForAFolder() async throws {
+        let path = try await folder(), next = try KeptFolders.shelf().read().next
+        try await race({ [plugin] session in
+            let since = SignOuts.shared.count(session.account)
+            guard case .kept(let folder, _) = try KeptFolders.shelf().change({ $0.keep(account: session.account, server: session.server, path: path) }) else {
+                return XCTFail("not kept")
+            }
+            try await plugin!.renew(folder, session, since: since)
+        })
+        XCTAssertNil(SharedKeychain.load("folder.\(next)"))
+    }
+
+    func testTheWholeServer() async throws {
+        try await race({ [plugin] in _ = try await plugin!.showServer($0, since: SignOuts.shared.count($0.account)) })
+    }
+
+    private func backUp(_ folder: String) -> (Session) async throws -> Void {
+        { [plugin] in try await plugin!.backUp(to: folder, $0, since: SignOuts.shared.count($0.account)) { _ in } }
+    }
+
+    private func backupKey(_ session: Session) -> String? {
+        SharedKeychain.load(BackupAccount(account: session.account, server: session.server, folder: "").keyName).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    func testTheCameraBackup() async throws {
+        try await race(backUp(try await folder()), then: {
+            XCTAssertNil(self.backupKey($0))
+            XCTAssertNil(try BackupBook.shelf().read()[$0.account])
+        })
+    }
+
+    /// Every sign-in uses the same name for the backup's key.
+    func testTheCameraBackupAndSignedInAgain() async throws {
+        let first = try await folder(), second = try await self.folder()
+        var key: String?
+        try await race(backUp(first), again: { session in
+            try await self.backUp(second)(session)
+            let made = try XCTUnwrap(self.backupKey(session))
+            // Moved to another folder: the key before that one ends.
+            try await self.backUp(first)(session)
+            let old = try await self.status(made)
+            XCTAssertEqual(old, 401)
+            key = self.backupKey(session)
+        }, then: { session in
+            XCTAssertNotNil(key)
+            XCTAssertEqual(self.backupKey(session), key, "the new sign-in's key stays")
+            XCTAssertEqual(try BackupBook.shelf().read()[session.account]?.enabled, true)
+        })
+    }
+
+    func testSendingFiles() async throws {
+        let path = try await self.folder()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("sent".utf8).write(to: file)
+        try await race({ _ = try await UploadRunner.shared.take([file], $0, to: path, device: "Test") }, then: { session in
+            XCTAssertFalse(try Shelf<UploadQueue>("uploads", empty: UploadQueue()).read().rows.contains { $0.account == session.account })
+        })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "the page still has its file")
+        try FileManager.default.removeItem(at: file)
+    }
+
+    /// The published server knows no APNs subscriptions yet: a stand-in with its rules
+    /// (filex backend/internal/db/push_sql.go). A phone has one row, whoever tells of it
+    /// last holds it, and only the key that holds it ends it.
+    private final class PushRows: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [String: (id: Int, holder: String, p256dh: String)] = [:]
+        private var held = false
+
+        func save(_ ask: Between.Ask) -> Int {
+            let body = (try? JSONSerialization.jsonObject(with: ask.body)) as? [String: Any]
+            let device = body?["device_token"] as? String ?? "", keys = body?["keys"] as? [String: String]
+            lock.lock()
+            defer { lock.unlock() }
+            let id = rows[device]?.id ?? 40
+            rows[device] = (id, ask.headers["authorization"] ?? "", keys?["p256dh"] ?? "")
+            return id
+        }
+
+        func end(_ ask: Between.Ask) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let row = rows.first(where: { ask.path.hasSuffix("/\($0.value.id)") && $0.value.holder == ask.headers["authorization"] }) else { return 404 }
+            rows[row.key] = nil
+            return 204
+        }
+
+        func keys(_ device: String) -> String? { lock.lock(); defer { lock.unlock() }; return rows[device]?.p256dh }
+        /// The next subscription's answer waits.
+        func hold() { lock.lock(); held = true; lock.unlock() }
+        func isHeld() -> Bool { lock.lock(); defer { lock.unlock() }; let was = held; held = false; return was }
+    }
+
+    private let device = String(repeating: "ab", count: 32)
+
+    /// While the server answers, `leave` ends the account's notifications; then they are
+    /// turned on again for the same phone with `again`'s key, or not. The late answer changes nothing.
+    private func push(before: Bool = false, again: String?, leave: (Session) async -> Void) async throws {
+        let notes = Notes(), rows = PushRows()
+        let between = try await Between(Self.server) { ask, _ in
+            guard ask.method == "POST" else { return .init(status: rows.end(ask), body: Data()) }
+            let id = rows.save(ask)
+            if rows.isHeld(), notes.take(nil) {
+                for _ in 0..<500 where !notes.released { try await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            return .init(status: 201, body: Data("{\"id\":\(id)}".utf8))
+        }
+        defer { between.stop() }
+        let device = self.device
+        let session = Session(account: between.address + "|" + UUID().uuidString, server: between.address, token: "fx_one")
+        let since = SignOuts.shared.count(session.account)
+        if before { try await plugin.subscribe(session, device: device, since: since) }
+        rows.hold()
+        let working = Task { [plugin] in try await plugin!.subscribe(session, device: device, since: since, renewing: before) }
+        try await until("the server is asked") { notes.asked }
+        await leave(session)
+        XCTAssertNil(PushKeys.load(session.account))
+        var second: Task<Void, Error>?
+        if let again {
+            let next = Session(account: session.account, server: session.server, token: again), now = SignOuts.shared.count(session.account)
+            second = Task { [plugin] in try await plugin!.subscribe(next, device: device, since: now) }
+            // Time to be through before the late answer, if it does not wait for it.
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        notes.release()
+        do {
+            try await working.value
+            XCTFail("it says that it worked")
+        } catch { XCTAssertTrue(error is SignOuts.Gone, "\(error)") }
+        try await second?.value
+        let mine = PushKeys.load(session.account)
+        XCTAssertEqual(mine?.subscription, again == nil ? nil : 40)
+        XCTAssertEqual(rows.keys(device), mine.map { WebPush.encode(base64url: $0.publicKey) }, "the server encrypts for the keys this phone has, or not at all")
+        XCTAssertEqual(try PushAccounts.shelf().read().accounts.contains(session.account), again != nil)
+        await plugin.forgetPush(session.account, token: again ?? session.token)
+        XCTAssertNil(PushKeys.load(session.account))
+        XCTAssertNil(rows.keys(device))
+    }
+
+    func testNotifications() async throws {
+        try await push(again: nil) { [plugin] in _ = await plugin!.signOut($0.account, token: $0.token) }
+    }
+
+    func testNotificationsAndSignedInAgain() async throws {
+        try await push(again: "fx_two") { [plugin] in _ = await plugin!.signOut($0.account, token: $0.token) }
+    }
+
+    /// The same sign-in, so the late answer's key could end the new row.
+    func testNotificationsTurnedOffAndOnAgain() async throws {
+        try await push(before: true, again: "fx_one") { [plugin] in await plugin!.forgetPush($0.account, token: $0.token) }
+    }
+
+    func testNotificationsTurnedOff() async throws {
+        try await push(before: true, again: nil) { [plugin] in await plugin!.forgetPush($0.account, token: $0.token) }
+    }
+}
+
+/// The upload list out of reach for a while, as behind the phone's lock.
+final class UploadListTests: XCTestCase {
+    private static let server = ProcessInfo.processInfo.environment["FILEX_SERVER"] ?? ""
+    private static var token = ""
+    private var home: URL!
+    private var folder = ""
+    private var client: ServerClient { ServerClient(server: Self.server, token: Self.token) }
+    private var list: URL { home.appendingPathComponent("uploads.json") }
+
+    /// What the test and the answers share.
+    private final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isAway = false, uploads = 0, keys = 0
+        var away: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return isAway }
+            set { lock.lock(); isAway = newValue; lock.unlock() }
+        }
+        var counts: (uploads: Int, keys: Int) { lock.lock(); defer { lock.unlock() }; return (uploads, keys) }
+        func count(_ path: String, _ method: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if path.contains("action=upload") { uploads += 1 }
+            if method == "POST", path == "/api/tokens" { keys += 1 }
+        }
+    }
+
+    override func setUp() async throws {
+        try XCTSkipIf(Self.server.isEmpty, "no filex server (scripts/ios/build.sh test starts one)")
+        if Self.token.isEmpty { Self.token = try await newKey(Self.server) }
+        home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        folder = "Files://Tests/" + UUID().uuidString.prefix(8)
+        try await client.makeFolders(folder)
+    }
+
+    override func tearDown() async throws {
+        guard let home else { return }
+        try? lock(false)
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private func lock(_ away: Bool) throws {
+        try FileManager.default.setAttributes([.posixPermissions: away ? 0 : 0o600], ofItemAtPath: list.path)
+        XCTAssertEqual((try? Data(contentsOf: list)) == nil, away)
+    }
+
+    private func file() throws -> URL {
+        let file = home.appendingPathComponent("one.txt")
+        try Data("one".utf8).write(to: file)
+        return file
+    }
+
+    private func names() async throws -> [String] { try await client.list(folder).map(\.name) }
+
+    /// Uploads fail as without a connection while `away`; `sent` runs when the server has one.
+    private func between(_ notes: Notes, sent: @escaping () throws -> Void = {}) async throws -> Between {
+        try await Between(Self.server) { ask, pass in
+            notes.count(ask.path, ask.method)
+            guard ask.path.contains("action=upload") else { return try await pass() }
+            if notes.away { throw URLError(.networkConnectionLost) }
+            let reply = try await pass()
+            try sent()
+            return reply
+        }
+    }
+
+    private func session(_ between: Between) -> FilexNativePlugin.Session {
+        FilexNativePlugin.Session(account: between.address + "|" + UUID().uuidString, server: between.address, token: Self.token)
+    }
+
+    /// The person started it, and the list cannot be read when it is to go on.
+    func testNothingIsLostWhileTheListIsOutOfReach() async throws {
+        let notes = Notes()
+        notes.away = true
+        let between = try await self.between(notes)
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), from = try self.file()
+        let taken = try await runner.take([from], session(between), to: folder, device: "Test")
+        XCTAssertEqual(taken, 1)
+        let first = await runner.drainOnce(nil).value
+        XCTAssertFalse(first)
+        try lock(true)
+        notes.away = false
+        let tries = notes.counts.uploads
+        let second = await runner.drainOnce(nil).value
+        XCTAssertFalse(second, "it does not say that all is sent")
+        XCTAssertEqual(notes.counts.uploads, tries)
+        try lock(false)
+        let third = await runner.drainOnce(nil).value
+        XCTAssertTrue(third)
+        let there = try await names()
+        XCTAssertEqual(there, ["one.txt"])
+        let left = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows
+        XCTAssertEqual(left, [])
+    }
+
+    /// It went up, and the list cannot be written: not sent again, also by the next start of the app.
+    func testNothingIsSentTwice() async throws {
+        let notes = Notes()
+        notes.away = true
+        let list = self.list
+        let between = try await self.between(notes) { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: list.path) }
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), from = try file()
+        _ = try await runner.take([from], session(between), to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        notes.away = false
+        _ = await runner.drainOnce(nil).value
+        let sent = try await names(), tries = notes.counts.uploads
+        XCTAssertEqual(sent, ["one.txt"])
+        try lock(false)
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home), rows = try shelf.written().rows
+        XCTAssertEqual(rows.count, 1, "the list still names it")
+        let next = await UploadRunner(in: home).drainOnce(nil).value
+        XCTAssertTrue(next)
+        XCTAssertEqual(notes.counts.uploads, tries)
+        let still = try await names(), left = try shelf.written().rows
+        XCTAssertEqual(still, ["one.txt"])
+        XCTAssertEqual(left, [])
+        XCTAssertNil(try SharedKeychain.load(XCTUnwrap(rows.first).key), "its key ended with it")
+    }
+
+    /// Before the first unlock the Keychain answers errSecInteractionNotAllowed: that is not a key that is gone.
+    func testAnUploadWaitsForItsKey() async throws {
+        let notes = Notes()
+        notes.away = true
+        let between = try await self.between(notes)
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), from = try self.file()
+        _ = try await runner.take([from], session(between), to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        let row = try XCTUnwrap(Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows.first)
+        let copy = SharedKeychain.copy
+        defer { SharedKeychain.copy = copy }
+        SharedKeychain.copy = { query, result in
+            (query as NSDictionary)[kSecAttrAccount as String] as? String == row.key ? errSecInteractionNotAllowed : copy(query, result)
+        }
+        XCTAssertThrowsError(try SharedKeychain.find(row.key))
+        notes.away = false
+        let tries = notes.counts.uploads
+        let locked = await runner.drainOnce(nil).value
+        XCTAssertFalse(locked)
+        XCTAssertEqual(notes.counts.uploads, tries)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: home.appendingPathComponent("outbox/" + row.id).path), "its file is still here")
+        SharedKeychain.copy = copy
+        // The phone is unlocked: it goes by itself.
+        runner.watchLock()
+        await MainActor.run { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
+        let sent = try await within(60) { try await self.names() == ["one.txt"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// Notifications that could not be turned on stay off: their new key goes again.
+    func testNotificationsNeedTheirList() async throws {
+        let shelf = try PushAccounts.shelf()
+        try shelf.change { _ in }
+        let file = try AppGroup.folder().appendingPathComponent("push.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        XCTAssertThrowsError(try shelf.written())
+        // Nobody answers there: an error of the server's would mean that it was asked.
+        let server = "http://127.0.0.1:9", account = server + "|" + UUID().uuidString
+        let plugin = await MainActor.run { FilexNativePlugin() }
+        do {
+            try await plugin.subscribe(FilexNativePlugin.Session(account: account, server: server, token: "none"), device: "00", since: SignOuts.shared.count(account))
+            XCTFail("turned on")
+        } catch { XCTAssertFalse(error is ServerError || error is SignOuts.Gone, "\(error)") }
+        XCTAssertNil(PushKeys.load(account))
+    }
+
+    /// A list whose file is not here: sent when its key is, and lost when it came from another phone's copy.
+    func testARowWithoutItsFile() async throws {
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home)
+        for isSent in [true, false] {
+            let row = UploadQueue.Row(id: UUID().uuidString, account: "a", server: "http://127.0.0.1:9", folder: folder, name: "one.txt", key: "upload." + UUID().uuidString)
+            if isSent { try SharedKeychain.save(Data("none".utf8), as: row.key) }
+            try shelf.change { $0.rows = [row] }
+            let went = await UploadRunner(in: home).drainOnce(nil).value
+            XCTAssertEqual(went, isSent)
+            let left = try shelf.written().rows
+            XCTAssertEqual(left, [])
+            XCTAssertNil(SharedKeychain.load(row.key))
+        }
+    }
+
+    /// The app's own book out of reach for the time of `work`.
+    private func without(_ book: String, _ work: () async throws -> Void) async throws {
+        let file = try AppGroup.folder().appendingPathComponent(book + ".json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        try await work()
+    }
+
+    func testABackupIsNotOffWhileItsBookIsOutOfReach() async throws {
+        let account = Self.server + "|" + UUID().uuidString
+        let key = try await client.mint(label: "ios tests backup", verbs: "read,write", folder: folder)
+        let entry = BackupAccount(account: account, server: Self.server, folder: folder, keyId: key.id)
+        try SharedKeychain.save(Data(key.token.utf8), as: entry.keyName)
+        try BackupBook.shelf().change { $0.put(entry) }
+        try await without("backup") {
+            do {
+                _ = try await BackupRunner.shared.turnOff(account, token: Self.token)
+                XCTFail("it says that it is off")
+            } catch { XCTAssertFalse(error is ServerError, "\(error)") }
+            XCTAssertNotNil(SharedKeychain.load(entry.keyName))
+            // Signing out ends the key all the same, and says that something is left.
+            let outcome = await BackupRunner.shared.forget(account, token: nil)
+            XCTAssertEqual(outcome, .failed)
+        }
+        XCTAssertNil(SharedKeychain.load(entry.keyName))
+        let old = ServerClient(server: Self.server, token: key.token)
+        let status = try await old.status(old.request("GET", "/api/auth/me"))
+        XCTAssertEqual(status, 401)
+        try BackupBook.shelf().change { $0.drop(account) }
+    }
+
+    func testAFileIsNotTakenWhileTheListIsOutOfReach() async throws {
+        try Data("{\"rows\":[]}".utf8).write(to: list)
+        try lock(true)
+        let notes = Notes(), between = try await self.between(notes)
+        defer { between.stop() }
+        let from = try file()
+        do {
+            _ = try await UploadRunner(in: home).take([from], session(between), to: folder, device: "Test")
+            XCTFail("taken")
+        } catch { XCTAssertFalse(error is SignOuts.Gone, "\(error)") }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: from.path), "the page still has its file")
+        XCTAssertEqual(notes.counts.keys, 0)
+        let outcomes = await UploadRunner(in: home).forget("nobody", token: nil)
+        XCTAssertEqual(outcomes, [.failed], "a sign-out says that something may be left")
+    }
+}
+
+private func listed(_ domain: NSFileProviderDomain) async throws -> NSFileProviderDomain? {
+    try await NSFileProviderManager.domains().first { $0.identifier == domain.identifier }
+}
+
+private func within(_ seconds: Int, _ check: () async throws -> Bool) async throws -> Bool {
+    for _ in 0..<seconds * 2 {
+        if try await check() { return true }
+        try await Task.sleep(nanoseconds: 500_000_000)
+    }
+    return false
+}
+
+/// A place iOS lost, as it does when it drops the extension of the version before an update.
+final class PlaceTests: XCTestCase {
+    /// Nobody answers there.
+    private let server = "http://127.0.0.1:9"
+
+    private func folder() async throws -> (KeptFolder, NSFileProviderDomain) {
+        let made = try KeptFolders.shelf().change { $0.keep(account: self.server + "|" + UUID().uuidString, server: self.server, path: "Files://Docs") }
+        guard case .kept(let folder, _) = made else { throw CocoaError(.fileNoSuchFile) }
+        try SharedKeychain.save(Data("none".utf8), as: folder.keyName)
+        let domain = FolderDomains.domain(folder, among: [])
+        try await FolderDomains.add(domain)
+        let now = await FolderDomains.standing(domain)
+        XCTAssertEqual(now, .there)
+        return (folder, domain)
+    }
+
+    private func lose(_ domain: NSFileProviderDomain) async throws {
+        _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+        let now = await FolderDomains.standing(domain)
+        XCTAssertEqual(now, .gone)
+    }
+
+    func testALostPlaceComesBack() async throws {
+        let (folder, domain) = try await self.folder()
+        try await lose(domain)
+        let back = try await within(60) { await FolderDomains.mend(); return try await listed(domain) != nil }
+        XCTAssertTrue(back)
+        _ = try await FolderDomains.remove(folder, accountToken: nil)
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+    }
+
+    func testAFolderLetGoMeanwhileStaysAway() async throws {
+        let (folder, domain) = try await self.folder()
+        try await lose(domain)
+        let mending = Task { await FolderDomains.mend() }
+        // It waits a while before it adds, and looks again after.
+        try await Task.sleep(nanoseconds: 3_300_000_000)
+        _ = try await FolderDomains.remove(folder, accountToken: nil)
+        await mending.value
+        await FolderDomains.mend()
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+    }
+
+    /// iOS adds it, answers with an error, and the folder is let go at that moment.
+    func testAnErrorLeavesNoPlaceOfAFolderLetGo() async throws {
+        let (folder, domain) = try await self.folder()
+        defer { SharedKeychain.delete(folder.keyName) }
+        try await lose(domain)
+        var added = false
+        for _ in 0..<20 where !added {
+            await FolderDomains.mend(adding: { asked in
+                guard asked.identifier == domain.identifier else { return }
+                try await FolderDomains.add(asked)
+                try KeptFolders.shelf().change { $0.drop(folder.pinId) }
+                added = true
+                throw CocoaError(.featureUnsupported)
+            })
+            if !added { try await Task.sleep(nanoseconds: 1_000_000_000) }
+        }
+        XCTAssertTrue(added)
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+    }
+
+    /// Signed out: its keys are gone, also where its row is still here.
+    func testAServerWithoutKeysStaysAway() async throws {
+        let account = server + "|" + UUID().uuidString
+        let place = try KeptFolders.shelf().change { book in
+            var place = book.place(account: account, server: self.server)
+            place.storages = [ServerPlace.Storage(name: "Files", keyName: place.domain + ".test")]
+            book.put(place)
+            return place
+        }
+        defer { _ = try? KeptFolders.shelf().change { $0.dropPlace(place.number) } }
+        let domain = FolderDomains.domain(place, among: [])
+        for _ in 0..<3 {
+            await FolderDomains.mend()
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        let without = try await listed(domain)
+        XCTAssertNil(without)
+        try SharedKeychain.save(Data("none".utf8), as: place.domain + ".test")
+        let back = try await within(60) { await FolderDomains.mend(); return try await listed(domain) != nil }
+        XCTAssertTrue(back, "with a key it comes back")
+        _ = try await FolderDomains.remove(place, accountToken: nil)
+    }
+
+    func testABookThatCannotBeReadSaysNothing() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let shelf = try KeptFolders.shelf(in: home), file = home.appendingPathComponent("folders.json")
+        XCTAssertTrue(FolderDomains.isDropped(shelf) { !$0.folders.isEmpty }, "no file: nothing was ever kept")
+        try Data("{".utf8).write(to: file)
+        XCTAssertThrowsError(try shelf.written())
+        XCTAssertFalse(FolderDomains.isDropped(shelf) { !$0.folders.isEmpty })
+        // Out of reach, here as a folder in its place: it is not written over either.
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        XCTAssertFalse(FolderDomains.isDropped(shelf) { !$0.folders.isEmpty })
+        var asked = false
+        XCTAssertThrowsError(try shelf.change { _ in asked = true })
+        XCTAssertFalse(asked)
+    }
+
+    func testSigningOutCountsABookThatCannotBeRead() async throws {
+        let file = try AppGroup.folder().appendingPathComponent("folders.json")
+        let before = try? Data(contentsOf: file)
+        defer { if let before { try? before.write(to: file, options: .atomic) } else { try? FileManager.default.removeItem(at: file) } }
+        try Data("{".utf8).write(to: file, options: .atomic)
+        let plugin = await MainActor.run { FilexNativePlugin() }
+        let done = await plugin.signOut(server + "|" + UUID().uuidString, token: nil)
+        XCTAssertEqual(done.left, 1)
+    }
+
+    /// iOS that drops it every time is not asked for ever.
+    func testAPlaceLostAgainAndAgainIsLeft() async throws {
+        let (folder, domain) = try await self.folder()
+        for _ in 0..<3 {
+            try await lose(domain)
+            let back = try await within(60) { await FolderDomains.mend(); return try await listed(domain) != nil }
+            XCTAssertTrue(back)
+        }
+        try await lose(domain)
+        await FolderDomains.mend()
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+        _ = try await FolderDomains.remove(folder, accountToken: nil)
+    }
+}
+
+/// The app updated over a place that is turned on (ScreenTests test8), in two parts:
+/// scripts/ios/build.sh runs each in a process of its own, and each installs the app again.
+final class UpdateTests: XCTestCase {
+    private static let words = Data("written before the update".utf8)
+    private static let name = "unsent.txt"
+    private let env = ProcessInfo.processInfo.environment
+
+    private func place() throws -> (folder: KeptFolder, domain: NSFileProviderDomain) {
+        let folder = try XCTUnwrap(KeptFolders.shelf().read().folders.first { $0.path.hasSuffix("Photos") }, "test8 of the screen tests keeps it")
+        return (folder, FolderDomains.domain(folder, among: []))
+    }
+
+    /// The server is out of reach, as without a connection, or back.
+    private func server(away: Bool) async throws {
+        let url = try XCTUnwrap(URL(string: XCTUnwrap(env["FILEX_QR"]) + "/stand-in/" + (away ? "away" : "here")))
+        _ = try await URLSession(configuration: .ephemeral).data(from: url)
+    }
+
+    private func inPlace<T>(_ folder: KeptFolder, _ work: (URL) throws -> T) async throws -> T {
+        let manager = try XCTUnwrap(FolderDomains.manager(folder))
+        let root = try await manager.getUserVisibleURL(for: .rootContainer)
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        return try work(root)
+    }
+
+    private func read(_ name: String, _ folder: KeptFolder) async throws -> Data {
+        try await inPlace(folder) { root in
+            var failure: NSError?
+            var found: Result<Data, Error> = .failure(CocoaError(.fileNoSuchFile))
+            NSFileCoordinator().coordinate(readingItemAt: root.appendingPathComponent(name), error: &failure) { url in found = Result { try Data(contentsOf: url) } }
+            if let failure { throw failure }
+            return try found.get()
+        }
+    }
+
+    func testBefore() async throws {
+        let (folder, domain) = try place()
+        let now = try await listed(domain)
+        XCTAssertEqual(now?.userEnabled, true, "turned on")
+        let photo = try await read("photo.txt", folder)
+        XCTAssertEqual(photo, Data("not a photo\n".utf8))
+        try await server(away: true)
+        try await inPlace(folder) { root in
+            var failure: NSError?, done: Result<Void, Error> = .success(())
+            NSFileCoordinator().coordinate(writingItemAt: root.appendingPathComponent(Self.name), options: .forReplacing, error: &failure) { url in
+                done = Result { try Self.words.write(to: url) }
+            }
+            if let failure { throw failure }
+            try done.get()
+        }
+        let waits = try await within(60) { await FolderDomains.pending(folder).uploads > 0 }
+        XCTAssertTrue(waits, "the change waits for the server")
+    }
+
+    func testAfter() async throws {
+        let (folder, domain) = try place()
+        let standing = await FolderDomains.standing(domain), now = try await listed(domain)
+        XCTAssertEqual(standing, .there, "the place outlived the update")
+        XCTAssertEqual(now?.userEnabled, true, "and is still turned on")
+        let photo = try await read("photo.txt", folder)
+        XCTAssertEqual(photo, Data("not a photo\n".utf8), "kept here, without the server")
+        // Adding a place that is there takes nothing away.
+        await FolderDomains.mend()
+        try await FolderDomains.add(domain)
+        let same = try await read(Self.name, folder), still = try await listed(domain)
+        XCTAssertEqual(same, Self.words)
+        XCTAssertEqual(still?.userEnabled, true)
+        let there = URL(fileURLWithPath: try XCTUnwrap(env["FILEX_FILES"])).appendingPathComponent("Photos/" + Self.name)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: there.path), "it had not been sent")
+        try await server(away: false)
+        let sent = try await within(240) { await FolderDomains.wake(folder); return (try? Data(contentsOf: there)) == Self.words }
+        XCTAssertTrue(sent, "what waited arrives after the update")
     }
 }

@@ -274,13 +274,16 @@ final class ScreenTests: XCTestCase {
         let place = name.map { places.matching(NSPredicate(format: "label CONTAINS %@ OR identifier CONTAINS %@", $0, $0)).firstMatch } ?? places.firstMatch
         wait(browse, 60)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 5))
+        // It also opens the file again that an earlier test left open, over everything else.
+        let close = files.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].firstMatch
+        if close.exists { tap(at: close.frame); _ = close.waitForNonExistence(timeout: 5) }
         for _ in 0..<4 where !place.exists { browse.tap(); _ = place.waitForExistence(timeout: 5) }
         look("files-places")
         note("files-places", files)
         press(place, 5)
     }
 
-    private func turnOn(in files: XCUIApplication) {
+    private func turnOn(in files: XCUIApplication, showing file: String = "notes") {
         openPlace(in: files)
         let yes = NSPredicate(format: "label IN {'Turn On', 'Enable', 'Allow', 'Continue', 'OK'} OR label BEGINSWITH 'Turn On' OR label BEGINSWITH 'Enable' OR label BEGINSWITH 'Start Sync'")
         let button = files.buttons.matching(yes).firstMatch, asked = springboard.buttons.matching(yes).firstMatch
@@ -289,7 +292,7 @@ final class ScreenTests: XCTestCase {
         note("files-turn-on", files)
         note("files-turn-on-system", springboard)
         // Sometimes iOS has turned it on by itself by now, and the folder just opens.
-        if !button.exists, !asked.exists, files.cells.matching(NSPredicate(format: "label BEGINSWITH 'notes'")).firstMatch.exists { return }
+        if !button.exists, !asked.exists, files.cells.matching(NSPredicate(format: "label BEGINSWITH %@", file)).firstMatch.exists { return }
         press(asked.exists ? asked : button, 5)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 4))
         look("files-turned-on")
@@ -436,6 +439,26 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(try ask("allow")["ok"] as? Bool, true)
         openFiles()
         XCTAssertEqual(try ask("state")["state"] as? String, "connected")
+    }
+
+    /// A place that is turned on, for UpdateTests: the app is installed again over it.
+    func test8TurnsOnAPlaceForTheUpdate() {
+        start()
+        openFiles()
+        select("Photos")
+        press(find("Keep on phone", .button))
+        let open = app.alerts.buttons["Open Files"], files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        // On already: a second try of this test.
+        if open.waitForExistence(timeout: 60) {
+            open.tap()
+            XCTAssertTrue(files.wait(for: .runningForeground, timeout: 30))
+            turnOn(in: files, showing: "photo")
+            app.activate()
+        }
+        menu("Offline files")
+        wait(starting("Photos Last synced"), 90)
+        look("before-the-update")
+        files.terminate()
     }
 
     private func permitFaceID(matching: Bool = true) {

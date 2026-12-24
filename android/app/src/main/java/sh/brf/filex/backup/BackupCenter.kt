@@ -117,21 +117,27 @@ class BackupCenter private constructor(private val context: Context) {
     private fun suggest(account: String, server: String?, token: String?): String {
         prefs.get("suggested|$account")?.let { return it }
         if (server == null || token == null) return ""
+        val since = sync.signOuts(account)
         val storage = try {
             runBlocking { client(server, token).storages() }.firstOrNull()
         } catch (offline: IOException) {
             null
         } ?: return ""
         val folder = RemotePath(storage, "Camera").child(device()).toString()
-        prefs.put(mapOf("suggested|$account" to folder))
-        return folder
+        return try {
+            sync.ifSignedIn(account, since) { prefs.put(mapOf("suggested|$account" to folder)) }
+            folder
+        } catch (gone: FolderSyncException) {
+            ""
+        }
     }
 
     /** Turns it on (a folder, a key of its own, the work), changes it, or turns it off (the key goes). */
     fun set(account: String, server: String, token: String, wanted: BackupSettings) = runBlocking {
+        val since = sync.signOuts(account)
         val before = settings(account)
         if (!wanted.enabled) {
-            save(account, wanted.copy(folder = wanted.folder.ifEmpty { before.folder }))
+            sync.ifSignedIn(account, since) { save(account, wanted.copy(folder = wanted.folder.ifEmpty { before.folder })) }
             BackupSchedule.cancel(context, account)
             sync.accountId(account)?.let { dropKey(it, server, token) }
             prefs.put(mapOf("error|$account" to null))
@@ -140,18 +146,21 @@ class BackupCenter private constructor(private val context: Context) {
         }
         val folder = runCatching { RemotePath.parse(wanted.folder) }.getOrNull()
             ?: throw FolderSyncException("failed", "not a folder path")
-        val id = sync.ensureAccount(account, server, token)
+        val id = sync.ensureAccount(account, server, token, since = since)
+        var minted: FolderCredentials.Minted? = null
         if (!before.enabled || before.folder != folder.toString() || sync.keys.read(id.value, KEY_SLOT, server) == null) {
             prepare(server, token, folder)
             dropKey(id, server, token)
             val label = FolderCredentials.label(Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "camera backup")
-            val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder))
-            sync.keys.put(id.value, KEY_SLOT, server, minted.token, minted.id)
+            minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder))
         }
-        save(account, wanted.copy(folder = folder.toString()))
-        prefs.put(mapOf("error|$account" to null))
-        notifier.outcomeGone(tag(account))
-        BackupSchedule.arm(context, account, settings(account))
+        sync.whileSignedIn(account, since, server, token, minted) {
+            minted?.let { sync.keys.put(id.value, KEY_SLOT, server, it.token, it.id) }
+            save(account, wanted.copy(folder = folder.toString()))
+            prefs.put(mapOf("error|$account" to null))
+            notifier.outcomeGone(tag(account))
+            BackupSchedule.arm(context, account, settings(account))
+        }
     }
 
     /** The folder is there, writable and not encrypted (only the page holds an encrypted folder's key). */

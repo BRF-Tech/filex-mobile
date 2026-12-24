@@ -75,7 +75,8 @@ struct KeptFolders: Codable {
         try Shelf("folders", empty: KeptFolders(), in: folder)
     }
 
-    static var wifiOnly: Bool { (try? shelf().read().wifiOnly) ?? false }
+    /// Not known now: nothing goes over a paid network.
+    static var wifiOnly: Bool { (try? shelf().current().wifiOnly) ?? true }
 
     mutating func hurry(_ pinId: Int, now: Date = Date()) { hurried[pinId] = now.timeIntervalSince1970 + 600 }
     func waitsForWifi(_ pinId: Int, now: Date = Date()) -> Bool { wifiOnly && (hurried[pinId] ?? 0) < now.timeIntervalSince1970 }
@@ -108,5 +109,55 @@ struct KeptFolders: Codable {
 enum KeyLabel {
     static func make(_ what: String, device: String, folder: String) -> String {
         "filex iOS \(what) - \(device) - " + (folder.count > 120 ? "…" + folder.suffix(119) : folder)
+    }
+}
+
+/// Counts the sign-outs of each account since the app started. Work that asks
+/// the server something for an account takes the count first and writes down
+/// what it got through `keep`: a sign-out takes away what was written before
+/// it, and nothing is written during it or after.
+final class SignOuts: @unchecked Sendable {
+    static let shared = SignOuts()
+    struct Gone: Error {}
+
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+    /// Sign-outs going on now.
+    private var leaving: [String: Int] = [:]
+
+    func count(_ account: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[account] ?? 0
+    }
+
+    /// The account's things are taken away from now on, until `end`.
+    func begin(_ account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        counts[account, default: 0] += 1
+        leaving[account, default: 0] += 1
+    }
+
+    func end(_ account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        counts[account, default: 0] += 1
+        leaving[account, default: 0] -= 1
+    }
+
+    /// Takes something away while no `keep` writes.
+    func alone<T>(_ work: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try work()
+    }
+
+    /// Throws `Gone`, with `work` not done, when the person signed out since. A sign-out waits for `work`.
+    func keep<T>(_ account: String, since: Int, _ work: () throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        guard leaving[account, default: 0] == 0, counts[account, default: 0] == since else { throw Gone() }
+        return try work()
     }
 }

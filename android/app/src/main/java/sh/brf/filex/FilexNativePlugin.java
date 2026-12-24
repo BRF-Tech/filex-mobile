@@ -1239,6 +1239,7 @@ public class FilexNativePlugin extends Plugin {
             folderCall(call, "push failed", () -> { push().turnOff(now.account(), base, now.token()); return push().state(now.account()); });
             return;
         }
+        int since = folders().signOuts(now.account());
         folderWork.execute(() -> {
             try {
                 String key = push().offer(base, now.token());
@@ -1246,7 +1247,7 @@ public class FilexNativePlugin extends Plugin {
                 String missing = key == null ? "server" : push().distributors().isEmpty() ? "no-distributor"
                     : !ask && !push().allowed() ? "permission" : null;
                 if (missing != null) {
-                    push().refused(now.account(), missing);
+                    push().refused(now.account(), missing, since);
                     call.resolve(push().state(now.account()));
                     return;
                 }
@@ -1258,8 +1259,8 @@ public class FilexNativePlugin extends Plugin {
                 // Several to choose from: the system asks the person, once.
                 getActivity().runOnUiThread(() -> UnifiedPush.tryUseCurrentOrDefaultDistributor(getActivity(), chosen -> {
                     folderCall(call, "push failed", () -> {
-                        if (!chosen) push().refused(now.account(), "no-distributor");
-                        else push().register(now.account(), base, now.token(), key);
+                        if (!chosen) push().refused(now.account(), "no-distributor", since);
+                        else push().register(now.account(), base, now.token(), key, since);
                         return push().state(now.account());
                     });
                     return kotlin.Unit.INSTANCE;
@@ -1277,8 +1278,8 @@ public class FilexNativePlugin extends Plugin {
         if (getPermissionState("notifications") == PermissionState.GRANTED) { setPush(call); return; }
         Open now = openFor(call);
         if (now == null) { call.reject("locked", "locked"); return; }
-        push().refused(now.account(), "permission");
-        call.resolve(push().state(now.account()));
+        int since = folders().signOuts(now.account());
+        folderCall(call, "push failed", () -> { push().refused(now.account(), "permission", since); return push().state(now.account()); });
     }
 
     // --- The camera backup (backup/BackupCenter) ----------------------------

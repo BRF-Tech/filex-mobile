@@ -42,6 +42,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         for name in [SharedFiles.arrived, UIApplication.didBecomeActiveNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(checkShares), name: name, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(placeIsBack), name: FolderDomains.back, object: nil)
         Self.cleanAfterReinstall()
         watchPush()
         watchBackup()

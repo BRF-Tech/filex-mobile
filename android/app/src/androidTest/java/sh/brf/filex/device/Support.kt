@@ -12,11 +12,22 @@ import android.service.notification.StatusBarNotification
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import io.github.mgarmash.filex.model.RemotePath
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import sh.brf.filex.FilexNativePlugin
 import sh.brf.filex.sync.FolderSchedule
 
@@ -107,4 +118,29 @@ fun signedInHere(account: String, token: String, server: String = DeviceEnv.serv
     )
     check(FilexNativePlugin.tokenAtHand(DeviceEnv.context, account) == token) { "the stored key does not open" }
     DeviceEnv.sync.know(account, server)
+}
+
+/** A folder of the person's on the server, with [files] in it. */
+fun Person.folder(name: String, files: Map<String, ByteArray>): RemotePath {
+    val folder = RemotePath(storage, name)
+    runBlocking { api.mkdir(folder) }
+    for ((file, bytes) in files) upload(folder, file, bytes)
+    return folder
+}
+
+/** The test server behind another address, with [answer] deciding what comes back. */
+fun between(answer: (RecordedRequest, () -> MockResponse) -> MockResponse) = MockWebServer().apply {
+    val behind = OkHttpClient()
+    dispatcher = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse = answer(request) {
+            val body = request.body.readByteArray().takeIf { request.method in setOf("POST", "PUT") }?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
+            val ask = Request.Builder().url(DeviceEnv.server + request.path).method(request.method!!, body)
+            for (name in listOf("Authorization", "User-Agent", "Content-Range")) request.getHeader(name)?.let { ask.header(name, it) }
+            behind.newCall(ask.build()).execute().use { reply ->
+                MockResponse().setResponseCode(reply.code).setHeader("Content-Type", reply.header("Content-Type") ?: "application/json")
+                    .setBody(Buffer().write(reply.body.bytes()))
+            }
+        }
+    }
+    start()
 }

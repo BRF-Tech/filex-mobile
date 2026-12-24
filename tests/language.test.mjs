@@ -237,7 +237,7 @@ test('a new text that asks, warns or deletes is decided on: a pack\'s, or the ap
   // Looked at, and a pack may say them: they report, or only leave a page.
   const reports = ['menuSignOut', 'confirmSwitch', 'unlockFailed', 'lockTurnedAway', 'lockRefused', 'lockNotSaved', 'setFilesLocked', 'connectUnsure', 'unavailable', 'serverUnreachable',
     'connectOld', 'connectUsed', 'connectExpired', 'connectRefused', 'connectMoved', 'connectSlow', 'connectBusy', 'connectUnreachable',
-    'signedOutDone', 'signedOutTitle', 'signedOut', 'revokeUnsupported', 'revokeFailed', 'revokeSkipped', 'folderKeyLeft', 'folderKeysLeft', 'unpin', 'folderLocalGone', 'saveRefused',
+    'signedOutDone', 'signedOutTitle', 'signedOut', 'revokeUnsupported', 'revokeFailed', 'revokeSkipped', 'folderKeyLeft', 'keysLeft', 'unpin', 'folderLocalGone', 'saveRefused',
     'setBackupHint', 'setBackupHintIos',
     'android.live_confirm', 'android.live_confirm_refresh', 'android.sync_deletes_title', 'android.sync_deletes_text', 'ios.live_confirm'].map(key => `mobile.${key}`);
   const own = ownWords();

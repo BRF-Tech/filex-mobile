@@ -69,6 +69,25 @@ final class FolderTests: XCTestCase {
         XCTAssertEqual(shelf.read().places, [])
     }
 
+    func testNothingIsWrittenOnceSignedOut() throws {
+        let outs = SignOuts()
+        let since = outs.count("a")
+        XCTAssertEqual(try outs.keep("a", since: since) { 7 }, 7)
+        outs.begin("b")
+        outs.end("b")
+        XCTAssertEqual(try outs.keep("a", since: since) { 8 }, 8, "another account's sign-out")
+        outs.begin("a")
+        let during = outs.count("a")
+        XCTAssertThrowsError(try outs.keep("a", since: during) { 9 }, "while the sign-out goes on")
+        outs.end("a")
+        XCTAssertThrowsError(try outs.keep("a", since: during) { 9 }, "begun while it went on")
+        var wrote = false
+        XCTAssertThrowsError(try outs.keep("a", since: since) { wrote = true }) { XCTAssertTrue($0 is SignOuts.Gone) }
+        XCTAssertFalse(wrote)
+        XCTAssertNoThrow(try outs.keep("a", since: outs.count("a")) { wrote = true }, "signed in again")
+        XCTAssertTrue(wrote)
+    }
+
     func testSyncNowDoesNotWaitForWifi() {
         var book = KeptFolders()
         XCTAssertFalse(book.waitsForWifi(1))

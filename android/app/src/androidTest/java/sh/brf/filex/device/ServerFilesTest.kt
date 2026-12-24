@@ -21,23 +21,18 @@ import io.github.mgarmash.filex.model.AccountId
 import io.github.mgarmash.filex.model.RemotePath
 import java.io.FileNotFoundException
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -57,13 +52,6 @@ class ServerFilesTest {
     }
 
     private val resolver get() = DeviceEnv.context.contentResolver
-
-    private fun Person.folder(name: String, files: Map<String, ByteArray>): RemotePath {
-        val folder = RemotePath(storage, name)
-        runBlocking { api.mkdir(folder) }
-        for ((file, bytes) in files) upload(folder, file, bytes)
-        return folder
-    }
 
     private fun Person.shown(folder: RemotePath): Docs.DocRow {
         val root = requireNotNull(Docs.root(this)) { "no root for $email" }
@@ -189,23 +177,6 @@ class ServerFilesTest {
         }
     }
 
-    /** The test server behind another address, with [answer] deciding what comes back. */
-    private fun between(answer: (RecordedRequest, () -> MockResponse) -> MockResponse) = MockWebServer().apply {
-        val behind = OkHttpClient()
-        dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = answer(request) {
-                val body = request.body.readByteArray().takeIf { request.method in setOf("POST", "PUT") }?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
-                val ask = Request.Builder().url(DeviceEnv.server + request.path).method(request.method!!, body)
-                for (name in listOf("Authorization", "User-Agent", "Content-Range")) request.getHeader(name)?.let { ask.header(name, it) }
-                behind.newCall(ask.build()).execute().use { reply ->
-                    MockResponse().setResponseCode(reply.code).setHeader("Content-Type", reply.header("Content-Type") ?: "application/json")
-                        .setBody(Buffer().write(reply.body.bytes()))
-                }
-            }
-        }
-        start()
-    }
-
     /** The upload got through and the answer after it did not: the next try finds the copy, and makes no other. */
     @Test
     fun aCopyIsMadeOnce() {
@@ -229,6 +200,110 @@ class ServerFilesTest {
             assertTrue(runBlocking { files.send() })
             assertEquals("and there once", 2, person.names(folder).size)
             assertNull(files.edits.read(edit.id))
+        } finally {
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** The server's answer about the account comes after the person signed out: nothing of the account is written any more. */
+    @Test
+    fun signedOutWhileASaveGoesNothingOfTheAccountComesBack() {
+        val person = Person.create("race")
+        val asked = CountDownLatch(1)
+        val signedOut = CountDownLatch(1)
+        val server = between { request, pass ->
+            pass().also {
+                if (request.path.orEmpty().contains("/api/auth/me")) {
+                    asked.countDown()
+                    signedOut.await(60, TimeUnit.SECONDS)
+                }
+            }
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-race"), mapOf("a.txt" to text("the original")))
+            signedInHere(account, person.token, address)
+            val sync = DeviceEnv.sync
+            val id = requireNotNull(sync.accountId(account))
+            val edit = sync.files.edits.begin(id, folder.child("a.txt"), "1:1", null)
+            edit.content.writeText("saved")
+            assertTrue(sync.files.edits.close(edit))
+            val sending = Thread { runBlocking { sync.files.send() } }.apply { start() }
+            assertTrue("the save asks who the account is", asked.await(60, TimeUnit.SECONDS))
+            sync.forget(account, person.token)
+            signedOut.countDown()
+            sending.join(60_000)
+            assertFalse(sending.isAlive)
+            assertNull("its row", runBlocking { sync.database.accountDao().get(id) })
+            assertNull("its id", sync.accountId(account))
+            assertNull("its address", sync.server(id))
+            signedInHere(account, person.token, address)
+            assertNotEquals("signed in again: another id", id, sync.accountId(account))
+        } finally {
+            signedOut.countDown()
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** The same for an account's very first use here, which has no id to tell by. */
+    @Test
+    fun signedOutDuringItsFirstUseAnAccountIsNotWritten() {
+        val person = Person.create("first")
+        val asked = CountDownLatch(1)
+        val signedOut = CountDownLatch(1)
+        val server = between { request, pass ->
+            pass().also {
+                if (request.path.orEmpty().contains("/api/auth/me")) {
+                    asked.countDown()
+                    signedOut.await(60, TimeUnit.SECONDS)
+                }
+            }
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val sync = DeviceEnv.sync
+            assertNull(sync.accountId(account))
+            val first = Thread { runCatching { runBlocking { sync.ensureAccount(account, address, person.token) } } }.apply { start() }
+            assertTrue("the server is asked who it is", asked.await(60, TimeUnit.SECONDS))
+            sync.forget(account, person.token)
+            signedOut.countDown()
+            first.join(60_000)
+            assertFalse(first.isAlive)
+            assertNull("its id", sync.accountId(account))
+            assertTrue("no row", runBlocking { sync.database.accountDao().observeAll().first() }.none { it.serverUrl == address })
+            val again = runBlocking { sync.ensureAccount(account, address, person.token) }
+            assertEquals("signed in again it works at once", again, sync.accountId(account))
+            assertNotNull(runBlocking { sync.database.accountDao().get(again) })
+        } finally {
+            signedOut.countDown()
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** A key the server does not take any more passes by itself as little as a missing right. */
+    @Test
+    fun aRefusedKeyIsToldAtOnce() {
+        val person = Person.create("key")
+        val server = between { request, pass ->
+            if (request.path.orEmpty().contains("/api/auth/me")) MockResponse().setResponseCode(401).setBody("{}") else pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-key"), mapOf("a.txt" to text("the original")))
+            signedInHere(account, person.token, address)
+            val files = DeviceEnv.sync.files
+            val edit = files.edits.begin(requireNotNull(DeviceEnv.sync.accountId(account)), folder.child("a.txt"), "1:1", null)
+            edit.content.writeText("saved")
+            assertTrue(files.edits.close(edit))
+            assertTrue("not to be tried again by itself", runBlocking { files.send() })
+            assertEquals(401, files.edits.read(edit.id)?.refused)
+            eventually("the person is told", 10) { true.takeIf { notifications().activeNotifications.any { it.tag == "save-${edit.id}" } } }
         } finally {
             runCatching { DeviceEnv.sync.forget(account, person.token) }
             server.shutdown()

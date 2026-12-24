@@ -10,7 +10,8 @@
 // The tests are the browser: GET /stand-in/code gives {link}, GET
 // /stand-in/state what became of it, POST /stand-in/allow the person's choice
 // of the phone's number. The first answer with a key and the first to its
-// confirmation are lost on the way, once each; /moved/* leads elsewhere.
+// confirmation are lost on the way, once each; /moved/* leads elsewhere. After
+// GET /stand-in/away nothing but the stand-in answers, until /stand-in/here.
 // The account is FILEX_EMAIL with FILEX_PASSWORD there.
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -25,6 +26,7 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
   const target = new URL(upstream);
   const api = serverApi(upstream);
   let codes = [];
+  let away = false;
   const newest = () => codes[codes.length - 1];
 
   function code({ expired = false } = {}) {
@@ -83,6 +85,11 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
       res.end(JSON.stringify(body));
     };
     const path = req.url.split('?')[0];
+    if (path === '/stand-in/away' || path === '/stand-in/here') {
+      away = path.endsWith('away');
+      return json(200, { away });
+    }
+    if (away && !path.startsWith('/stand-in/')) return res.destroy();
     if (path.startsWith('/moved/')) {
       res.writeHead(302, { Location: address });
       return res.end();

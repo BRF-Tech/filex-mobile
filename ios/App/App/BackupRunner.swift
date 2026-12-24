@@ -144,7 +144,8 @@ actor BackupRunner {
     /// uploads and the app may see the whole library; off otherwise.
     static func switchExtension() async {
         guard #available(iOS 26.1, *) else { return }
-        let accounts = (try? BackupBook.shelf().read().accounts) ?? []
+        // A book that is out of reach does not turn it off.
+        guard let accounts = try? BackupBook.shelf().current().accounts else { return }
         let library = PHPhotoLibrary.shared()
         let want = accounts.contains { $0.enabled && $0.resumable } && PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
         guard want != library.uploadJobExtensionEnabled else { return }
@@ -152,21 +153,28 @@ actor BackupRunner {
     }
 
     /// Its key ends on the server; what was backed up is remembered, for turning it on again.
-    func turnOff(_ account: String, token: String?) async -> ServerClient.Revocation? {
+    /// Throws when its entry could not be read or written: it is not off then.
+    func turnOff(_ account: String, token: String?) async throws -> ServerClient.Revocation? {
         await stop(account)
-        guard let shelf = try? BackupBook.shelf(), let entry = shelf.read()[account], entry.enabled else { return nil }
+        let shelf = try BackupBook.shelf()
+        guard let entry = try shelf.current()[account], entry.enabled else { return nil }
         let outcome = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: token)
-        try? shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
+        try shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
         await Self.switchExtension()
         Self.tell(account)
         return outcome
     }
 
     func forget(_ account: String, token: String?) async -> ServerClient.Revocation? {
-        let outcome = await turnOff(account, token: token)
-        guard let shelf = try? BackupBook.shelf() else { return outcome }
-        try? shelf.change { $0.drop(account) }
+        var outcome: ServerClient.Revocation?
+        do { outcome = try await turnOff(account, token: token) } catch {
+            // The key's name and the server follow from the account: it ends without the book.
+            let entry = BackupAccount(account: account, server: BackupAccount.server(of: account), folder: "")
+            _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: nil, accountToken: token)
+            outcome = .failed
+        }
         try? BackupLedger().forget(account)
+        do { try BackupBook.shelf().change { $0.drop(account) } } catch { return .failed }
         return outcome
     }
 }
@@ -177,13 +185,13 @@ extension FilexNativePlugin {
             guard let self, let account = note.object as? String, self.hasListeners("backupState") else { return }
             Task { if let state = try? await self.backupState(account) { self.notifyListeners("backupState", data: state) } }
         }
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
-            BackupRunner.shared.startAutomatic()
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in BackupRunner.shared.startAutomatic() }
         }
     }
 
     private func backupState(_ account: String) async throws -> [String: Any] {
-        let known = try BackupBook.shelf().read()[account]
+        let known = try BackupBook.shelf().current()[account]
         let folder = known == nil ? await suggestedFolder(account) : ""
         let entry = known ?? BackupAccount(account: account, server: "", folder: folder, enabled: false)
         let ledger = try BackupLedger()
@@ -216,43 +224,76 @@ extension FilexNativePlugin {
         answer(call) { [self] in
             let account = call.getString("accountId") ?? ""
             let session = try session(call, "accountId")
+            let since = SignOuts.shared.count(account)
             guard call.getBool("enabled") == true else {
-                _ = await BackupRunner.shared.turnOff(account, token: session.token)
+                _ = try await BackupRunner.shared.turnOff(account, token: session.token)
                 return try await backupState(account)
             }
             let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard status == .authorized || status == .limited else { throw ServerError.because("permission") }
             guard let folder = ServerPath.clean(call.getString("folder") ?? ""), !folder.hasSuffix("://") else { throw CocoaError(.fileNoSuchFile) }
-            let shelf = try BackupBook.shelf()
-            let client = ServerClient(server: session.server, token: session.token)
-            var entry = shelf.read()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
-            await BackupRunner.shared.stop(account)
-            if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
-                try await client.makeFolders(folder)
-                let place = try await client.look(folder)
-                if place.encrypted { throw ServerError.because("encrypted") }
-                if place.readOnly { throw ServerError.forbidden }
-                let device = await MainActor.run { Self.deviceName }
-                let key = try await client.mint(label: KeyLabel.make("backup", device: device, folder: folder), verbs: "read,write", folder: folder)
-                if !entry.folder.isEmpty {
-                    _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: session.token)
-                    // Another folder has none of the photos yet.
-                    try BackupLedger().forget(account)
-                }
-                try SharedKeychain.save(Data(key.token.utf8), as: entry.keyName)
-                entry.keyId = key.id
-                entry.folder = folder
+            try await backUp(to: folder, session, since: since) {
+                $0.wifiOnly = call.getBool("wifiOnly") ?? $0.wifiOnly
+                $0.chargingOnly = call.getBool("chargingOnly") ?? $0.chargingOnly
+                $0.includeVideos = call.getBool("includeVideos") ?? $0.includeVideos
             }
-            entry.wifiOnly = call.getBool("wifiOnly") ?? entry.wifiOnly
-            entry.chargingOnly = call.getBool("chargingOnly") ?? entry.chargingOnly
-            entry.includeVideos = call.getBool("includeVideos") ?? entry.includeVideos
-            entry.enabled = true
-            entry.state = "idle"
-            entry.resumable = await client.takesSystemUploads() ?? false
-            try shelf.change { $0.put(entry) }
-            BackupRunner.shared.startAutomatic()
             return try await backupState(account)
         }
+    }
+
+    func backUp(to folder: String, _ session: Session, since: Int, _ options: (inout BackupAccount) -> Void) async throws {
+        let account = session.account
+        let shelf = try BackupBook.shelf()
+        let client = ServerClient(server: session.server, token: session.token)
+        var entry = try shelf.current()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
+        await BackupRunner.shared.stop(account)
+        let before = entry
+        var made: (token: String, id: Int64?)?
+        if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
+            try await client.makeFolders(folder)
+            let place = try await client.look(folder)
+            if place.encrypted { throw ServerError.because("encrypted") }
+            if place.readOnly { throw ServerError.forbidden }
+            let device = await MainActor.run { Self.deviceName }
+            let key = try await client.mint(label: KeyLabel.make("backup", device: device, folder: folder), verbs: "read,write", folder: folder)
+            made = key
+            entry.keyId = key.id
+            entry.folder = folder
+        }
+        options(&entry)
+        entry.enabled = true
+        entry.state = "idle"
+        entry.resumable = await client.takesSystemUploads() ?? false
+        let now = entry, key = made
+        // Every sign-in uses the same name for the key: the old one is taken out under the
+        // same check, and ended by its value, never by its name.
+        let old: String?
+        do {
+            old = try SignOuts.shared.keep(account, since: since) {
+                var was: Data?
+                if let key {
+                    // Another folder has none of the photos yet.
+                    if !before.folder.isEmpty { try BackupLedger().forget(account) }
+                    was = SharedKeychain.load(now.keyName)
+                    try SharedKeychain.save(Data(key.token.utf8), as: now.keyName)
+                }
+                do { try shelf.change { $0.put(now) } } catch {
+                    // The list still names the earlier key.
+                    if key != nil {
+                        if let was { try? SharedKeychain.save(was, as: now.keyName) } else { SharedKeychain.delete(now.keyName) }
+                    }
+                    throw error
+                }
+                return was.map { String(decoding: $0, as: UTF8.self) }
+            }
+        } catch {
+            if let key { await FolderDomains.giveBack(key, session) }
+            throw error
+        }
+        if made != nil, old != nil || before.keyId != nil {
+            await FolderDomains.end(server: before.server, token: old, keyId: before.keyId, accountToken: session.token)
+        }
+        BackupRunner.shared.startAutomatic()
     }
 
 }

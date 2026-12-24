@@ -466,7 +466,7 @@ class ServerFiles(private val sync: FolderSync) {
                     // A large upload is written down in the engine's database, under the
                     // account's row there; one that never kept a folder has none yet.
                     val (server, token) = key(edit.account)
-                    if (sync.ensureAccount(account, server, token) != edit.account) throw IOException("the account has another id now")
+                    if (sync.ensureAccount(account, server, token, known = edit.account) != edit.account) throw IOException("the account has another id now")
                     val beside = if (edit.doubt != null) sendBeside(edit) else null.also { sendOne(edit) }
                     notifier.outcomeGone("save-${edit.id}")
                     // Not of an account that went, or got another id, while it was sent.
@@ -486,6 +486,8 @@ class ServerFiles(private val sync: FolderSync) {
                         clear = false
                         continue
                     }
+                    // Signed out meanwhile: there is nobody to tell, and no save.
+                    if (edits.read(edit.id) == null) continue
                     edits.refuse(edit.id, status)
                     if (edit.refused == null) {
                         notifier.outcome(
@@ -534,7 +536,8 @@ class ServerFiles(private val sync: FolderSync) {
             // stored. Unless it said that it was, the listing proves nothing.
             if (now != null && whole && (landed != null || !uploader.inStages(now.size))) {
                 edits.landed(edit.id, now.signature)
-                if (replaces) edits.sentBeside(Edits.Beside(edit.account, edit.path, now.path.name, now.signature))
+                // Signed out meanwhile: nothing of it is written down.
+                if (replaces && edits.read(edit.id) != null) edits.sentBeside(Edits.Beside(edit.account, edit.path, now.path.name, now.signature))
                 sent = true
                 break
             }
@@ -750,6 +753,7 @@ class ServerFiles(private val sync: FolderSync) {
          * room, too large, the folder gone. Null for what may pass by itself.
          */
         internal fun refusal(error: Exception): Int? {
+            if ((error as? FolderSyncException)?.code == "refused") return 401
             val status = (error as? ServerException)?.status ?: (error as? FilexApiException)?.status ?: return null
             return status.takeIf { it == 507 || (it in 400..499 && it !in setOf(408, 412, 423, 425, 429)) }
         }

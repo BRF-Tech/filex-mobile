@@ -28,15 +28,107 @@ enum FolderDomains {
         NSFileProviderManager(for: domain(folder, among: []))
     }
 
-    /// Right after the app is installed iOS may not know its extension yet.
-    static func add(_ domain: NSFileProviderDomain) async throws {
+    enum Standing { case there, gone, unknown }
+
+    /// ⚠ `unknown`: iOS did not say. That is not `gone`.
+    static func standing(_ domain: NSFileProviderDomain) async -> Standing {
+        guard let all = try? await NSFileProviderManager.domains() else { return .unknown }
+        guard all.contains(where: { $0.identifier == domain.identifier }) else { return .gone }
+        guard let manager = NSFileProviderManager(for: domain) else { return .unknown }
+        do { try await manager.signalEnumerator(for: .workingSet) } catch let error as NSError {
+            // Listed, and nothing behind it: providerNotFound, providerDomainNotFound.
+            if error.domain == NSFileProviderErrorDomain, [-2001, -2013].contains(error.code) { return .gone }
+        }
+        return .there
+    }
+
+    /// Right after the app is installed iOS may not know its extension yet. ⚠ And after an update
+    /// it drops the old extension only when that is next used, along with a place added just
+    /// before: one that was added is looked at again. Adding takes nothing away, also where the
+    /// place is there.
+    static func add(_ domain: NSFileProviderDomain, tries: Int = 8) async throws {
         for attempt in 1... {
-            do { return try await NSFileProviderManager.add(domain) } catch {
+            do {
+                try await NSFileProviderManager.add(domain)
+                for _ in 0..<5 {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    let now = await standing(domain)
+                    if now == .there { return }
+                    if now == .gone { throw NSError(domain: NSFileProviderErrorDomain, code: -2001) }
+                }
+                return // iOS took it, and does not say more.
+            } catch {
                 AppGroup.log.error("folder: not added: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
-                if attempt == 8 { throw error }
+                if attempt == tries || error is CancellationError { throw error }
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
+    }
+
+    /// A place was put back: its name, and whether its files are fetched.
+    static let back = Notification.Name("FilexPlaceBack")
+
+    /// Which places are being taken away, and how often one was put back since the app started.
+    private final class Care: @unchecked Sendable {
+        private let lock = NSLock()
+        private var leaving: [NSFileProviderDomainIdentifier: Int] = [:]
+        private var turns: [NSFileProviderDomainIdentifier: Int] = [:]
+        private var busy = false
+
+        private func alone<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
+        func leaves(_ id: NSFileProviderDomainIdentifier, _ now: Bool) { alone { leaving[id, default: 0] += now ? 1 : -1 } }
+        func isLeaving(_ id: NSFileProviderDomainIdentifier) -> Bool { alone { leaving[id, default: 0] > 0 } }
+        /// False once it has had its turns: iOS that drops it each time is not asked for ever.
+        func turn(_ id: NSFileProviderDomainIdentifier) -> Bool { alone { turns[id, default: 0] += 1; return turns[id, default: 0] <= 3 } }
+        func start() -> Bool { alone { if busy { return false }; busy = true; return true } }
+        func stop() { alone { busy = false } }
+    }
+    private static let care = Care()
+
+    private static func takeAway(_ domain: NSFileProviderDomain) async throws {
+        do {
+            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+        } catch let error as NSError where error.domain == NSFileProviderErrorDomain { /* It was not there. */ }
+    }
+
+    /// Puts back the places that are written down here and that iOS no longer has.
+    static func mend(adding: (NSFileProviderDomain) async throws -> Void = { try await FolderDomains.add($0, tries: 3) }) async {
+        guard care.start() else { return }
+        defer { care.stop() }
+        guard let book = try? KeptFolders.shelf().written() else { return }
+        // Without a key it is still being made, or being let go.
+        for folder in book.folders where SharedKeychain.load(folder.keyName) != nil {
+            await putBack(domain(folder, among: book.folders), fetched: true, adding) { $0.folders.contains { $0.pinId == folder.pinId } }
+        }
+        for place in book.places where !FilexNativePlugin.isLocked(place.account) && place.storages.contains(where: { SharedKeychain.load($0.keyName) != nil }) {
+            await putBack(domain(place, among: book.places), fetched: false, adding) { $0.places.contains { $0.number == place.number } }
+        }
+    }
+
+    /// Whether the book was read and does not have it. ⚠ A book that cannot be read says nothing.
+    static func isDropped(_ shelf: Shelf<KeptFolders>?, _ isWanted: (KeptFolders) -> Bool) -> Bool {
+        guard let book = try? shelf?.written() else { return false }
+        return !isWanted(book)
+    }
+
+    private static func putBack(_ domain: NSFileProviderDomain, fetched: Bool, _ adding: (NSFileProviderDomain) async throws -> Void,
+                                _ isWanted: (KeptFolders) -> Bool) async {
+        let id = domain.identifier
+        guard await standing(domain) == .gone else { return }
+        // Not for the moment in which iOS changes the extension for the updated one.
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        guard !care.isLeaving(id), let book = try? KeptFolders.shelf().written(), isWanted(book), await standing(domain) == .gone, care.turn(id) else { return }
+        AppGroup.log.error("folder: its place was gone, and is put back")
+        // An error does not say that iOS did not add it.
+        let added: Bool
+        do { try await adding(domain); added = true } catch { added = false }
+        // Let go meanwhile: it goes again. ⚠ Only then: removing deletes the copies here.
+        if care.isLeaving(id) || isDropped(try? KeptFolders.shelf(), isWanted) {
+            try? await takeAway(domain)
+            return
+        }
+        guard added, await isOff(domain) else { return }
+        await MainActor.run { NotificationCenter.default.post(name: back, object: nil, userInfo: ["name": domain.displayName, "fetched": fetched]) }
     }
 
     /// iOS adds a new place to the Files app turned off: until the person turns
@@ -57,6 +149,7 @@ enum FolderDomains {
     }
 
     static func wakeAll() async {
+        await mend()
         guard let book = try? KeptFolders.shelf().read() else { return }
         for folder in book.folders { await wake(folder) }
         for place in book.places { await wake(place) }
@@ -109,20 +202,43 @@ enum FolderDomains {
 
     /// Ends the folder's key on the server: with itself, else with the account's.
     static func revoke(server: String, key: String, keyId: Int64?, accountToken: String?) async -> ServerClient.Revocation {
+        let value = SharedKeychain.load(key)
+        let outcome = await end(server: server, token: value.map { String(decoding: $0, as: UTF8.self) }, keyId: keyId, accountToken: accountToken)
+        // The backup's name is used again: a key made meanwhile stays.
+        if SharedKeychain.load(key) == value { SharedKeychain.delete(key) }
+        return outcome
+    }
+
+    /// The same for a key this phone names no more.
+    @discardableResult
+    static func end(server: String, token: String?, keyId: Int64?, accountToken: String?) async -> ServerClient.Revocation {
         var outcome = ServerClient.Revocation.unsupported
-        if let token = SharedKeychain.load(key).map({ String(decoding: $0, as: UTF8.self) }) {
-            outcome = await ServerClient(server: server, token: token).revokeSelf()
-        }
+        if let token { outcome = await ServerClient(server: server, token: token).revokeSelf() }
         if outcome != .revoked, let keyId, let accountToken {
             let other = await ServerClient(server: server, token: accountToken).revoke(id: keyId)
             if other == .revoked || outcome == .unsupported { outcome = other }
         }
-        SharedKeychain.delete(key)
+        if outcome != .revoked, token != nil || keyId != nil { AppGroup.log.error("a key was not ended on the server: \(outcome.rawValue, privacy: .public)") }
         return outcome
     }
 
+    /// A key that was made and is not wanted any more: with itself, else with the account's.
+    static func giveBack(_ key: (token: String, id: Int64?), _ session: FilexNativePlugin.Session) async {
+        await end(server: session.server, token: key.token, keyId: key.id, accountToken: session.token)
+    }
+
+    /// Writes down what a new key is for, unless the person signed out since: then the key goes back.
+    static func keep<T>(_ key: (token: String, id: Int64?), _ session: FilexNativePlugin.Session, since: Int, _ work: () throws -> T) async throws -> T {
+        do {
+            return try SignOuts.shared.keep(session.account, since: since, work)
+        } catch {
+            await giveBack(key, session)
+            throw error
+        }
+    }
+
     /// A key for each storage the server has now; those of storages that are gone end.
-    static func fit(_ place: ServerPlace, _ session: FilexNativePlugin.Session) async throws -> ServerPlace {
+    static func fit(_ place: ServerPlace, _ session: FilexNativePlugin.Session, since: Int) async throws -> ServerPlace {
         let client = ServerClient(server: session.server, token: session.token)
         let names = try await client.storages()
         if names == place.storages.map(\.name) { return place }
@@ -136,20 +252,25 @@ enum FolderDomains {
             let folder = name + "://"
             let key = try await client.mint(label: KeyLabel.make("files", device: device, folder: folder), verbs: "read,write,delete", folder: folder)
             let storage = ServerPlace.Storage(name: name, keyName: place.domain + "." + UUID().uuidString, keyId: key.id)
-            try SharedKeychain.save(Data(key.token.utf8), as: storage.keyName)
             place.storages.append(storage)
+            let now = place
             // After each one: a key that is written down can be ended.
-            try KeptFolders.shelf().change { $0.put(place) }
+            try await keep(key, session, since: since) {
+                try SharedKeychain.save(Data(key.token.utf8), as: storage.keyName)
+                try KeptFolders.shelf().change { $0.put(now) }
+            }
         }
         place.storages.sort { (names.firstIndex(of: $0.name) ?? 0) < (names.firstIndex(of: $1.name) ?? 0) }
-        try KeptFolders.shelf().change { $0.put(place) }
+        let now = place
+        try SignOuts.shared.keep(session.account, since: since) { try KeptFolders.shelf().change { $0.put(now) } }
         return place
     }
 
     static func remove(_ place: ServerPlace, accountToken: String?) async throws -> [ServerClient.Revocation] {
-        do {
-            _ = try await NSFileProviderManager.remove(domain(place, among: []), mode: .removeAll)
-        } catch let error as NSError where error.domain == NSFileProviderErrorDomain { /* It was not there. */ }
+        let domain = Self.domain(place, among: [])
+        care.leaves(domain.identifier, true)
+        defer { care.leaves(domain.identifier, false) }
+        try await takeAway(domain)
         var outcomes: [ServerClient.Revocation] = []
         for storage in place.storages {
             outcomes.append(await revoke(server: place.server, key: storage.keyName, keyId: storage.keyId, accountToken: accountToken))
@@ -161,9 +282,10 @@ enum FolderDomains {
 
     static func remove(_ folder: KeptFolder, accountToken: String?) async throws -> ServerClient.Revocation {
         await FolderFiller.shared.stop(folder.pinId)
-        do {
-            _ = try await NSFileProviderManager.remove(domain(folder, among: []), mode: .removeAll)
-        } catch let error as NSError where error.domain == NSFileProviderErrorDomain { /* It was not there. */ }
+        let domain = Self.domain(folder, among: [])
+        care.leaves(domain.identifier, true)
+        defer { care.leaves(domain.identifier, false) }
+        try await takeAway(domain)
         let outcome = await revoke(server: folder.server, key: folder.keyName, keyId: folder.keyId, accountToken: accountToken)
         try KeptFolders.shelf().change { $0.drop(folder.pinId) }
         try? FolderSession.shelf(folder.pinId).remove()
@@ -201,47 +323,56 @@ extension FilexNativePlugin {
     @objc func keepFolder(_ call: CAPPluginCall) {
         answer(call) { [self] in
             let session = try session(call)
+            let since = SignOuts.shared.count(session.account)
             guard let path = ServerPath.clean(call.getString("path") ?? "") else { throw CocoaError(.fileNoSuchFile) }
             if Self.isLocked(session.account), !(await agreesToOpenFolder()) { throw CancellationError() }
-            guard !(try await ServerClient(server: session.server, token: session.token).look(path).encrypted) else {
-                throw ServerError.because("encrypted")
-            }
-            let shelf = try KeptFolders.shelf()
-            switch try shelf.change({ $0.keep(account: session.account, server: session.server, path: path) }) {
-            case .already(let pin):
-                if let folder = try shelf.read().folders.first(where: { $0.pinId == pin }), await FolderDomains.isOff(folder) { askToTurnOn(folder) }
-                return ["outcome": "already", "pinId": pin]
-            case .covered(let parent): return ["outcome": "covered", "parent": parent]
-            case .kept(let folder, let absorbed):
-                do {
-                    try await mint(folder, session)
-                    try await FolderDomains.add(FolderDomains.domain(folder, among: shelf.read().folders))
-                } catch {
-                    _ = try? await FolderDomains.remove(folder, accountToken: session.token)
-                    throw error
-                }
-                for inner in absorbed { _ = try? await FolderDomains.remove(inner, accountToken: session.token) }
-                await FolderDomains.wake(folder)
-                // Fetched when the app is opened again, with the place turned on.
-                if await FolderDomains.isOff(folder) {
-                    askToTurnOn(folder)
-                    return ["outcome": "kept", "pinId": folder.pinId]
-                }
-                if !KeepGoing.start(title: AppGroup.say("keep_title", "Keeping {folder} on this phone", "{folder} bu telefona indiriliyor", ["folder": folder.name]),
-                                    subtitle: AppGroup.say("keep_text", "Fetching its files", "Dosyaları alınıyor"),
-                                    work: { await FolderFiller.shared.fill(folder, $0).value },
-                                    stop: { await FolderFiller.shared.stop(folder.pinId) }) { await FolderFiller.shared.fill(folder, nil) }
-                return ["outcome": "kept", "pinId": folder.pinId]
-            }
+            return try await keep(path, session, since: since)
         }
     }
 
-    private func mint(_ folder: KeptFolder, _ session: Session) async throws {
+    func keep(_ path: String, _ session: Session, since: Int) async throws -> [String: Any] {
+        guard !(try await ServerClient(server: session.server, token: session.token).look(path).encrypted) else {
+            throw ServerError.because("encrypted")
+        }
+        let shelf = try KeptFolders.shelf()
+        switch try SignOuts.shared.keep(session.account, since: since, { try shelf.change({ $0.keep(account: session.account, server: session.server, path: path) }) }) {
+        case .already(let pin):
+            if let folder = try shelf.read().folders.first(where: { $0.pinId == pin }), await FolderDomains.isOff(folder) { askToTurnOn(folder) }
+            return ["outcome": "already", "pinId": pin]
+        case .covered(let parent): return ["outcome": "covered", "parent": parent]
+        case .kept(let folder, let absorbed):
+            do {
+                try await mint(folder, session, since: since)
+                try await FolderDomains.add(FolderDomains.domain(folder, among: shelf.read().folders))
+                // Signed out while iOS added it: it goes again.
+                try SignOuts.shared.keep(session.account, since: since) {}
+            } catch {
+                _ = try? await FolderDomains.remove(folder, accountToken: session.token)
+                throw error
+            }
+            for inner in absorbed { _ = try? await FolderDomains.remove(inner, accountToken: session.token) }
+            await FolderDomains.wake(folder)
+            // Fetched when the app is opened again, with the place turned on.
+            if await FolderDomains.isOff(folder) {
+                askToTurnOn(folder)
+                return ["outcome": "kept", "pinId": folder.pinId]
+            }
+            if !KeepGoing.start(title: AppGroup.say("keep_title", "Keeping {folder} on this phone", "{folder} bu telefona indiriliyor", ["folder": folder.name]),
+                                subtitle: AppGroup.say("keep_text", "Fetching its files", "Dosyaları alınıyor"),
+                                work: { await FolderFiller.shared.fill(folder, $0).value },
+                                stop: { await FolderFiller.shared.stop(folder.pinId) }) { await FolderFiller.shared.fill(folder, nil) }
+            return ["outcome": "kept", "pinId": folder.pinId]
+        }
+    }
+
+    private func mint(_ folder: KeptFolder, _ session: Session, since: Int) async throws {
         let device = await MainActor.run { Self.deviceName }
         let key = try await ServerClient(server: session.server, token: session.token)
             .mint(label: KeyLabel.make("sync", device: device, folder: folder.path), verbs: "read,write,delete", folder: folder.path)
-        try SharedKeychain.save(Data(key.token.utf8), as: folder.keyName)
-        try KeptFolders.shelf().change { $0.edit(folder.pinId) { $0.keyId = key.id; $0.status = "queued" } }
+        try await FolderDomains.keep(key, session, since: since) {
+            try SharedKeychain.save(Data(key.token.utf8), as: folder.keyName)
+            try KeptFolders.shelf().change { $0.edit(folder.pinId) { $0.keyId = key.id; $0.status = "queued" } }
+        }
     }
 
     /// The lock covers the app. iOS has no way to take a folder out of the
@@ -265,7 +396,7 @@ extension FilexNativePlugin {
 
     /// ⚠ Not for an account behind the lock: iOS has no way to hide a place for a while.
     private func filesApp(_ account: String) throws -> [String: Any] {
-        ["supported": !Self.isLocked(account), "enabled": try KeptFolders.shelf().read().places.contains { $0.account == account }]
+        ["supported": !Self.isLocked(account), "enabled": try KeptFolders.shelf().current().places.contains { $0.account == account }]
     }
 
     @objc func getFilesApp(_ call: CAPPluginCall) {
@@ -275,39 +406,52 @@ extension FilexNativePlugin {
     @objc func setFilesApp(_ call: CAPPluginCall) {
         answer(call) { [self] in
             let session = try session(call)
+            let since = SignOuts.shared.count(session.account)
             let shelf = try KeptFolders.shelf()
             if call.getBool("enabled") != true {
-                for place in shelf.read().places where place.account == session.account { _ = try await FolderDomains.remove(place, accountToken: session.token) }
+                for place in try shelf.current().places where place.account == session.account { _ = try await FolderDomains.remove(place, accountToken: session.token) }
                 return try filesApp(session.account)
             }
             if Self.isLocked(session.account) { throw ServerError.because("locked") }
-            let place = try shelf.change { $0.place(account: session.account, server: session.server) }
-            let domain = FolderDomains.domain(place, among: shelf.read().places)
-            do {
-                _ = try await FolderDomains.fit(place, session)
-                try await FolderDomains.add(domain)
-            } catch {
-                let made = shelf.read().places.first { $0.number == place.number } ?? place
-                _ = try? await FolderDomains.remove(made, accountToken: session.token)
-                throw error
-            }
-            if await FolderDomains.isOff(domain) { askToTurnOn(domain.displayName, fetched: false) }
-            return try filesApp(session.account)
+            return try await showServer(session, since: since)
         }
+    }
+
+    func showServer(_ session: Session, since: Int) async throws -> [String: Any] {
+        let shelf = try KeptFolders.shelf()
+        let place = try shelf.change { $0.place(account: session.account, server: session.server) }
+        let domain = FolderDomains.domain(place, among: shelf.read().places)
+        do {
+            _ = try await FolderDomains.fit(place, session, since: since)
+            try await FolderDomains.add(domain)
+            try SignOuts.shared.keep(session.account, since: since) {}
+        } catch {
+            let made = shelf.read().places.first { $0.number == place.number } ?? place
+            _ = try? await FolderDomains.remove(made, accountToken: session.token)
+            throw error
+        }
+        if await FolderDomains.isOff(domain) { askToTurnOn(domain.displayName, fetched: false) }
+        return try filesApp(session.account)
     }
 
     /// The account was opened: its place follows the server's storages, and
     /// goes when the account is behind the lock now.
     func renewServerPlace() {
         guard let session else { return }
+        let since = SignOuts.shared.count(session.account)
         Task {
             guard let place = try? KeptFolders.shelf().read().places.first(where: { $0.account == session.account }) else { return }
             if Self.isLocked(session.account) { _ = try? await FolderDomains.remove(place, accountToken: session.token); return }
-            if let now = try? await FolderDomains.fit(place, session), now != place { await FolderDomains.wake(now) }
+            if let now = try? await FolderDomains.fit(place, session, since: since), now != place { await FolderDomains.wake(now) }
         }
     }
 
     private func askToTurnOn(_ folder: KeptFolder) { askToTurnOn(folder.name, fetched: true) }
+
+    @objc func placeIsBack(_ note: Notification) {
+        guard let name = note.userInfo?["name"] as? String else { return }
+        askToTurnOn(name, fetched: note.userInfo?["fetched"] as? Bool ?? false)
+    }
 
     /// Only the person can turn a place on, and only in the Files app.
     private func askToTurnOn(_ name: String, fetched: Bool) {
@@ -376,13 +520,18 @@ extension FilexNativePlugin {
 
     @objc func resumeFolder(_ call: CAPPluginCall) {
         answer(call) { [self] in
-            let folder = try kept(call)
-            try await mint(folder, session(call))
-            let manager = FolderDomains.manager(folder)
-            try? await manager?.signalErrorResolved(NSFileProviderError(.notAuthenticated))
-            await FolderDomains.wake(folder)
+            let session = try session(call)
+            let since = SignOuts.shared.count(session.account)
+            try await renew(try kept(call), session, since: since)
             return [:]
         }
+    }
+
+    /// A new key for a folder whose key the server no longer accepts.
+    func renew(_ folder: KeptFolder, _ session: Session, since: Int) async throws {
+        try await mint(folder, session, since: since)
+        try? await FolderDomains.manager(folder)?.signalErrorResolved(NSFileProviderError(.notAuthenticated))
+        await FolderDomains.wake(folder)
     }
 
     // Android holds a pass that would delete a lot; here the Files app deletes only what the person deleted in it.
@@ -391,24 +540,38 @@ extension FilexNativePlugin {
     @objc func forgetFolders(_ call: CAPPluginCall) {
         answer(call) { [self] in
             guard let account = call.getString("account") else { throw CocoaError(.fileNoSuchFile) }
-            var revoked = 0, left = 0
-            for folder in try KeptFolders.shelf().read().folders where folder.account == account {
-                if try await FolderDomains.remove(folder, accountToken: call.getString("token")) == .revoked { revoked += 1 } else { left += 1 }
-            }
-            for place in try KeptFolders.shelf().read().places where place.account == account {
-                for outcome in try await FolderDomains.remove(place, accountToken: call.getString("token")) {
-                    if outcome == .revoked { revoked += 1 } else { left += 1 }
-                }
-            }
-            if let outcome = await BackupRunner.shared.forget(account, token: call.getString("token")) {
-                if outcome == .revoked { revoked += 1 } else { left += 1 }
-            }
-            for outcome in await UploadRunner.shared.forget(account, token: call.getString("token")) {
-                if outcome == .revoked { revoked += 1 } else { left += 1 }
-            }
-            await forgetPush(account, token: call.getString("token"))
-            return ["revoked": revoked, "left": left]
+            let done = await signOut(account, token: call.getString("token"))
+            return ["revoked": done.revoked, "left": done.left]
         }
+    }
+
+    func signOut(_ account: String, token: String?) async -> (revoked: Int, left: Int) {
+        // From here on nothing that is still being made for the account is written down.
+        SignOuts.shared.begin(account)
+        defer { SignOuts.shared.end(account) }
+        var outcomes: [ServerClient.Revocation] = []
+        let book = try? KeptFolders.shelf().written()
+        // What cannot be taken away does not keep the rest: its keys end all the same, and it counts as left.
+        if book == nil { outcomes.append(.failed) }
+        for folder in book?.folders ?? [] where folder.account == account {
+            do { outcomes.append(try await FolderDomains.remove(folder, accountToken: token)) } catch {
+                AppGroup.log.error("folder: not taken away: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+                _ = await FolderDomains.revoke(server: folder.server, key: folder.keyName, keyId: folder.keyId, accountToken: token)
+                outcomes.append(.failed)
+            }
+        }
+        for place in book?.places ?? [] where place.account == account {
+            do { outcomes += try await FolderDomains.remove(place, accountToken: token) } catch {
+                AppGroup.log.error("server: not taken away: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+                for storage in place.storages { _ = await FolderDomains.revoke(server: place.server, key: storage.keyName, keyId: storage.keyId, accountToken: token) }
+                outcomes.append(.failed)
+            }
+        }
+        if let outcome = await BackupRunner.shared.forget(account, token: token) { outcomes.append(outcome) }
+        outcomes += await UploadRunner.shared.forget(account, token: token)
+        await forgetPush(account, token: token)
+        let revoked = outcomes.filter { $0 == .revoked }.count
+        return (revoked, outcomes.count - revoked)
     }
 
     /// The page locked the account: its key and its fetched copies leave memory
