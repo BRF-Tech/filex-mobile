@@ -120,3 +120,19 @@ export function keepLanguage(account: string, language: Language | null): void {
   } catch { /* No room: spoken now, asked for again next time. */ }
   localStorage.removeItem(KEPT + account);
 }
+
+/**
+ * What the native side answers, asked again when nothing comes: the first
+ * answer after the page loaded again can be lost, and a screen that waits for
+ * it stays empty. `none` when it does not answer at all, or refuses.
+ */
+export async function askedAgain<T>(ask: () => Promise<T>, none: T, tries = 4, wait = 400): Promise<T> {
+  const answers: Promise<T>[] = [];
+  for (let i = 0; i < tries; i++) {
+    answers.push(ask().catch(() => none));
+    const late = Symbol();
+    const said = await Promise.race([...answers, new Promise<typeof late>((resolve) => setTimeout(resolve, wait, late))]);
+    if (said !== late) return said as T;
+  }
+  return none;
+}

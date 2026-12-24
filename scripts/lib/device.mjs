@@ -44,6 +44,8 @@ export function device(serial, adbPath, { pin } = {}) {
 
   /** The screen's nodes: text, description, id (the HTML id for the app's own controls), class, centre. */
   function screen() {
+    // A dump that fails leaves the file as it was: the screen before would pass for this one.
+    sh('rm', '-f', '/sdcard/fx-smoke-ui.xml');
     sh('uiautomator', 'dump', '/sdcard/fx-smoke-ui.xml');
     const xml = adb('exec-out', 'cat', '/sdcard/fx-smoke-ui.xml').out;
     const nodes = [];

@@ -11,6 +11,7 @@
 //   OFFLINE   no network at the next start: the app still speaks German
 //   LOCKED    so does a locked account's prompt and its lock screen
 //   TURKISH   an account set to Turkish, on an English phone
+//   RELOADS   the page loaded again thirty times: the files are there each time
 //   RTL       an account in a right-to-left language (pictures, light and dark)
 //   FORGOTTEN no account left: the phone's language again
 //   DEFAULT   a phone in a language nobody has: the server's default
@@ -30,7 +31,7 @@ import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep,
 } from './lib/device.mjs';
 import { arabicPack, germanPack, installPack } from './lib/language-packs.mjs';
-import { webview } from './lib/webview.mjs';
+import { spot, webview } from './lib/webview.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 for (const need of ['serial', 'server', 'host-server', 'admin-email', 'admin-password-file', 'apk', 'test-apk', 'container', 'out']) {
@@ -269,6 +270,25 @@ await step('ACCOUNT', async () => {
     same('the menu button', (await inPage((page) => page.evaluate("document.querySelector('#menu-button').getAttribute('aria-label')"))), DE['mobile.menu'])]);
 }, 'PREPARE');
 
+/** The first native answer after a reload can be lost (6 of 43 times on Android 16): the app must not wait for it with an empty screen. */
+await step('RELOADS', async () => {
+  let slowest = 0;
+  for (let i = 1; i <= 30; i++) {
+    await inPage(async (page) => {
+      await page.send('Page.enable');
+      await page.evaluate('window.beforeReload = true');
+      await page.send('Page.reload');
+      const t0 = Date.now();
+      while (!(await page.evaluate("!window.beforeReload && Boolean(document.querySelector('[data-fe-path]'))").catch(() => false))) {
+        if (Date.now() - t0 > 30_000) throw new Error(`reload ${i}: no file list, on the screen: ${(await page.evaluate(LOOK)).view}`);
+        await sleep(200);
+      }
+      slowest = Math.max(slowest, Date.now() - t0);
+    });
+  }
+  return `slowest=${slowest}ms`;
+}, 'ACCOUNT');
+
 await step('EMPTY', async () => {
   const connect = await fresh('de-DE', who.nothing);
   picture('de-empty');
@@ -362,7 +382,8 @@ await step('RTL', async () => {
   await sleep(700);
   picture('rtl-menu');
   tap(await until('the settings', visible('menu-settings'), 10));
-  await until('the settings', visible('settings-close'), 20);
+  // Of the page: Android's own tree of it can stay on the screen before.
+  await inPage((page) => spot(dev, page, '#settings-close', 20));
   sh('cmd', 'uimode', 'night', 'yes');
   await sleep(2000);
   picture('rtl-settings-dark');

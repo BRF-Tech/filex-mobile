@@ -248,6 +248,18 @@ test('English and Turkish name the same things, and both native sides know the c
   }
 });
 
+test('a native answer that is lost is asked for again, and none at all does not hold the screen', async () => {
+  const { askedAgain } = locale();
+  const never = new Promise(() => {});
+  let asked = 0;
+  assert.equal(await askedAgain(() => (++asked === 1 ? never : Promise.resolve('de')), '', 4, 5), 'de');
+  assert.equal(asked, 2);
+  // Late, but it comes: the first answer counts.
+  assert.equal(await askedAgain(() => new Promise(resolve => setTimeout(resolve, 12, 'late')), '', 4, 5), 'late');
+  assert.equal(await askedAgain(() => never, 'none', 3, 5), 'none');
+  assert.equal(await askedAgain(() => Promise.reject(new Error('no')), 'none', 3, 5), 'none');
+});
+
 test('no page text follows the phone past the account: one place reads the phone\'s languages', () => {
   for (const file of ['main', 'offline', 'settings', 'share', 'local-network', 'locale']) {
     assert.doesNotMatch(read(`src/${file}.ts`), /navigator\.language/, file);

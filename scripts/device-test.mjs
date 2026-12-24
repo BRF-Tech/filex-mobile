@@ -323,7 +323,10 @@ async function reloaded(page, name) {
   await page.evaluate('window.beforeReload = true');
   await page.send('Page.reload');
   for (const t0 = Date.now(); !(await page.evaluate(`!window.beforeReload && Boolean(document.querySelector('[data-fe-path="Files://${name}"]'))`).catch(() => false)); await sleep(500)) {
-    if (Date.now() - t0 > 60_000) throw new Error(`${name} is not in the list after the reload`);
+    if (Date.now() - t0 > 60_000) {
+      const view = await page.evaluate("document.querySelector('#shell').hidden ? 'explorer' : document.querySelector('#shell').dataset.view").catch((err) => String(err));
+      throw new Error(`${name} is not in the list after the reload (on the screen: ${view})`);
+    }
   }
   await sleep(3000);
 }

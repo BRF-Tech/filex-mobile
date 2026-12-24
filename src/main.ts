@@ -8,7 +8,7 @@ import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
 import { mountOfflineTools, supportsFolders, supportsPins, waitingSaves, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
-import { keepLanguage, keptLanguage, readLanguage } from './locale';
+import { askedAgain, keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
 import { baseName, installSavePicker } from './save';
 import { initShare, sayShareAgain } from './share';
@@ -1273,7 +1273,7 @@ function uploadNews(state: UploadState): void {
  */
 async function readPhoneLanguages(): Promise<void> {
   if (!hasNative()) return;
-  const { languages } = await FilexNative.phoneLanguages().catch(() => ({ languages: [] as string[] }));
+  const languages = await askedAgain(async () => (await FilexNative.phoneLanguages()).languages, []);
   if (!languages.length) return;
   Object.defineProperty(navigator, 'languages', { configurable: true, get: () => languages });
 }
