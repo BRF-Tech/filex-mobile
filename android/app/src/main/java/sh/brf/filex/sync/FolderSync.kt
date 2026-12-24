@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
+import sh.brf.filex.FilexNativePlugin
 import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.push.PushCenter
 import sh.brf.filex.transfer.BackgroundOptions
@@ -63,6 +64,8 @@ class FolderSync private constructor(context: Context) {
             .writeTimeout(120, TimeUnit.SECONDS)
             .build()
     }
+    /** The rest of the server in the Files app. */
+    val files: ServerFiles by lazy { ServerFiles(this) }
     internal val credentials by lazy { FolderCredentials(http, userAgent) }
     private val registry = PrefsStore(this.context, REGISTRY)
 
@@ -74,6 +77,36 @@ class FolderSync private constructor(context: Context) {
     fun accountKey(id: AccountId): String? = registry.get("a.${id.value}")
 
     fun server(id: AccountId): String? = registry.get("s.${id.value}")
+
+    /**
+     * An account the page has opened: the Files app can list it from now on
+     * (FolderDocumentsProvider), without a folder kept. Its row in the
+     * engine's database comes with the first one ([ensureAccount]).
+     */
+    fun know(account: String, server: String) {
+        if (accountId(account) == null) {
+            val id = UUID.nameUUIDFromBytes(account.toByteArray(Charsets.UTF_8)).toString().lowercase(Locale.ROOT)
+            registry.put(mapOf("id." + digest(account) to id, "a.$id" to account, "s.$id" to server))
+        }
+        files.resume()
+    }
+
+    fun knownAccounts(): List<AccountId> =
+        registry.keys().filter { it.startsWith("a.") }.mapNotNull { runCatching { AccountId(it.removePrefix("a.")) }.getOrNull() }
+
+    /** Whether the Files app shows the account's whole server, not only its kept folders. */
+    fun showsServer(id: AccountId): Boolean =
+        registry.get("noserver.${id.value}") == null && accountKey(id)?.let { FilexNativePlugin.hasKey(context, it) } == true
+
+    fun filesApp(account: String): JSObject =
+        JSObject().put("supported", true).put("enabled", accountId(account)?.let { registry.get("noserver.${it.value}") } == null)
+
+    fun setFilesApp(account: String, on: Boolean): JSObject {
+        val id = accountId(account) ?: throw FolderSyncException("failed", "unknown account")
+        registry.put(mapOf("noserver.${id.value}" to if (on) null else "1"))
+        rootsChanged()
+        return filesApp(account)
+    }
 
     /** Every account with something of its own here, as the page names it. */
     fun accountKeys(): List<String> = registry.keys().filter { it.startsWith("a.") }.mapNotNull { registry.get(it) }
@@ -95,8 +128,10 @@ class FolderSync private constructor(context: Context) {
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
         val dao = database.accountDao()
-        val id = known ?: dao.getByServerAndUser(server, me.userId)?.id
+        // One person has one row for a server, also when their address there changed since.
+        val id = dao.getByServerAndUser(server, me.userId)?.id ?: known
             ?: AccountId(UUID.nameUUIDFromBytes(account.toByteArray(Charsets.UTF_8)).toString().lowercase(Locale.ROOT))
+        if (known != null && known != id) registry.put(mapOf("a.${known.value}" to null, "s.${known.value}" to null))
         val now = System.currentTimeMillis()
         dao.upsert(
             AccountRow(
@@ -118,7 +153,7 @@ class FolderSync private constructor(context: Context) {
     }
 
     /** Whether the account is behind the app's lock: its key is sealed with the fingerprint key. */
-    fun isLocked(id: AccountId): Boolean = accountKey(id)?.let { sh.brf.filex.FilexNativePlugin.sealedWithLock(context, it) } ?: false
+    fun isLocked(id: AccountId): Boolean = accountKey(id)?.let { FilexNativePlugin.sealedWithLock(context, it) } ?: false
 
     /** Whether the Files app may show the account now (LockState). */
     fun shows(id: AccountId): Boolean {
@@ -292,9 +327,10 @@ class FolderSync private constructor(context: Context) {
         for (pinId in all) {
             if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
         }
+        files.forget(id)
         database.accountDao().delete(id)
         File(File(syncDir, "pins"), id.value).deleteRecursively()
-        registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null))
+        registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null))
         lock.closed(account)
         FolderSchedule.ensurePeriodic(context, wanted = anyFolders())
         rootsChanged()
@@ -315,6 +351,11 @@ class FolderSync private constructor(context: Context) {
     fun clearDeleteHold(pinId: Long) = registry.put(mapOf(holdName(pinId) to null, approvedName(pinId) to null))
 
     fun localRoot(pin: PinRow): File = SyncRunner.localRoot(syncDir, pin.accountId, RemotePath.parse(pin.remotePath), pin.kind == PinKind.FILE)
+
+    /** What the Files app fetched of accounts that are behind their lock now goes. */
+    fun sweepLocked() {
+        for (id in knownAccounts()) if (!shows(id)) files.locked(id)
+    }
 
     /** The Files app reads the roots again (an account was locked, unlocked or a folder kept or let go). */
     fun rootsChanged() {

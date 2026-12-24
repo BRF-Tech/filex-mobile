@@ -83,6 +83,13 @@ export interface SyncOptions {
   wifiOnly: boolean;
 }
 
+/** The account's whole server in the phone's Files app, beside its kept folders. */
+export interface FilesAppState {
+  /** False while the account is behind the lock on iOS, which cannot take a place out of the Files app for a while. */
+  supported: boolean;
+  enabled: boolean;
+}
+
 /** The uploads going on in the background, of every account together. */
 export interface UploadState {
   active: boolean;
@@ -220,6 +227,9 @@ export interface FilexNativePlugin {
   addListener(event: 'backupState', fn: (state: BackupState) => void): Promise<PluginListenerHandle>;
   getSyncOptions(): Promise<SyncOptions>;
   setSyncOptions(options: SyncOptions): Promise<SyncOptions>;
+  getFilesApp(options: { account: string }): Promise<FilesAppState>;
+  /** On iOS it mints a key per storage and says how to turn the place on; code `locked`, `refused`, `forbidden` or `unreachable`. */
+  setFilesApp(options: { account: string; enabled: boolean }): Promise<FilesAppState>;
   getPush(options: { accountId: string }): Promise<PushState>;
   /** Registers this phone with the account's server, or takes it off there. */
   setPush(options: { accountId: string; enabled: boolean }): Promise<PushState>;

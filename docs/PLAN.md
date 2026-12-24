@@ -337,6 +337,28 @@ In 1.0 on both platforms (decided).
   photo gets a number. An edited photo goes as the original and, beside it,
   `IMG_E1234`, as the phone names it; a Live Photo's film goes when videos do.
 
+### The whole server in the Files app
+
+- **Android** (`sync/ServerFiles.kt`, `sync/Edits.kt`): the provider lists the
+  account's storages beside its kept folders, as they are browsed. A listing
+  gives up after 14 seconds (the Files app ends a provider that keeps it
+  waiting for 20) and says so in the list. A file is fetched whole when it is
+  opened, since apps seek in it; 30 seconds without a byte end the fetch, a
+  notification shows a long one, and closing the asking app cancels it. A save
+  is written to the app's own storage first and sent when the writing app
+  closes the file, by WorkManager, so it outlives the process and a dead
+  connection. When the file changed on the server meanwhile, the kept folders'
+  rule holds: this phone's version keeps the name, the server's is put beside
+  it as "(server copy ...)". A kept folder met on the way is the kept one.
+- **Keys.** No new key and no other way of keeping one: Android uses the
+  account's key where it can be had without asking the person, which for an
+  account behind the lock is only while it is open in the app. iOS runs its
+  extension apart from the app, so it gets keys of the kind kept folders have
+  (held to one storage each, in the same Keychain group).
+- **The lock.** Android hides the account as it hides kept folders and deletes
+  the fetched copies. iOS has no way to hide a place for a while, so an account
+  behind the lock is not offered there, and one that gets the lock loses it.
+
 ### What iOS does differently
 
 - **A new place starts turned off.** iOS adds a File Provider place to the

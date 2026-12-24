@@ -56,9 +56,11 @@ server. Uninstalling the app deletes everything it kept.
   is, not what it says. Which server carries them is that app's choice, and
   its own privacy policy applies to it.
 - When you share or open a file in another app, that file goes to the app you
-  picked. Kept folders are in the Files app: another app reads one of their
-  files only when you pick it there. A locked account's folders are there only
-  while the account is open in the app.
+  picked. Your server's folders are in the Files app: another app reads one of
+  their files only when you pick it there. A locked account's folders are there
+  only while the account is open in the app (on iPhone, only the folders you
+  kept). A file fetched that way stays in the app's cache until room is needed
+  or the account locks; you can turn this off in the app's settings.
 - What a document or your server points at. Pictures a Markdown file or a book
   takes from the web load only when you say so. Office files and diagrams open
   with the ONLYOFFICE or draw.io address your server's administrator set.

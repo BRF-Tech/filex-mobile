@@ -1,0 +1,199 @@
+package sh.brf.filex.device
+
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
+import io.github.mgarmash.filex.model.RemotePath
+import java.io.FileNotFoundException
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import sh.brf.filex.MainActivity
+
+/** The whole server in the Files app: folders nobody kept on this phone. */
+@RunWith(AndroidJUnit4::class)
+class ServerFilesTest {
+    @Before
+    fun setUp() = DeviceEnv.requireServer()
+
+    private val resolver get() = DeviceEnv.context.contentResolver
+
+    private fun Person.folder(name: String, files: Map<String, ByteArray>): RemotePath {
+        val folder = RemotePath(storage, name)
+        runBlocking { api.mkdir(folder) }
+        for ((file, bytes) in files) upload(folder, file, bytes)
+        return folder
+    }
+
+    private fun Person.shown(folder: RemotePath): Docs.DocRow {
+        val root = requireNotNull(Docs.root(this)) { "no root for $email" }
+        val storage = Docs.children(root.documentId).first { it.name == folder.storage }
+        return requireNotNull(Docs.child(storage, folder.name)) { "$folder is not listed" }
+    }
+
+    private fun write(documentId: String, bytes: ByteArray, mode: String = "wt") =
+        requireNotNull(resolver.openOutputStream(Docs.uri(documentId), mode)).use { it.write(bytes) }
+
+    @Test
+    fun aFolderNobodyKeptIsListedReadAndWritten() {
+        val person = Person.create("server")
+        try {
+            val folder = person.folder(unique("dt-server"), mapOf("a: report.txt" to text("one"), "old.txt" to text("old")))
+            assertNull("before the account is on this phone", Docs.root(person))
+            person.signedInHere()
+
+            val shown = person.shown(folder)
+            assertTrue(shown.isDir)
+            val report = requireNotNull(Docs.child(shown, "a: report.txt"))
+            assertEquals(3L, report.size)
+            assertArrayEquals(text("one"), Docs.read(report.documentId))
+
+            write(report.documentId, text("two, longer"))
+            assertArrayEquals("what was saved is what opens, sent or not", text("two, longer"), eventually("the save here") { Docs.read(report.documentId).takeIf { it.size > 3 } })
+            eventually("the save on the server") { true.takeIf { person.read(folder.child("a: report.txt")).contentEquals(text("two, longer")) } }
+
+            val made = Docs.create(shown, "new.txt", "text/plain", text("made here"))
+            eventually("the new file on the server") { true.takeIf { person.read(folder.child("new.txt")).contentEquals(text("made here")) } }
+            assertArrayEquals(text("made here"), Docs.read(DocumentsContract.getDocumentId(made)))
+            val second = requireNotNull(DocumentsContract.createDocument(resolver, Docs.uri(shown.documentId), "text/plain", "new.txt"))
+            assertEquals("a taken name is not written over", "new (1).txt", Docs.children(shown.documentId).first { it.documentId == DocumentsContract.getDocumentId(second) }.name)
+
+            Docs.rename(requireNotNull(Docs.child(shown, "old.txt")), "renamed.txt")
+            Docs.delete(requireNotNull(Docs.child(shown, "new (1).txt")))
+            requireNotNull(DocumentsContract.createDocument(resolver, Docs.uri(shown.documentId), Document.MIME_TYPE_DIR, "sub"))
+            assertEquals(setOf("a: report.txt", "new.txt", "renamed.txt", "sub"), person.names(folder))
+        } finally {
+            person.forgetHere()
+        }
+        assertNull("signed out: gone", Docs.root(person))
+    }
+
+    /** The rule of the kept folders: this phone's version keeps the name, the server's stays beside it. */
+    @Test
+    fun aFileChangedOnBothSidesKeepsBoth() {
+        val person = Person.create("both")
+        try {
+            val folder = person.folder(unique("dt-both"), mapOf("plan.txt" to text("first")))
+            person.signedInHere()
+            val plan = requireNotNull(Docs.child(person.shown(folder), "plan.txt"))
+            requireNotNull(resolver.openOutputStream(Docs.uri(plan.documentId), "wt")).use { out ->
+                out.write(text("from the phone"))
+                person.upload(folder, "plan.txt", text("from the server, meanwhile"))
+            }
+            val beside = eventually("the server's copy beside it") { person.names(folder).firstOrNull { it.startsWith("plan (server copy") } }
+            assertArrayEquals(text("from the server, meanwhile"), person.read(folder.child(beside)))
+            eventually("the phone's under the name") { true.takeIf { person.read(folder.child("plan.txt")).contentEquals(text("from the phone")) } }
+            assertEquals(2, person.names(folder).size)
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** A kept folder met on the way through the server is the kept one: its copy, its rules. */
+    @Test
+    fun aKeptFolderIsTheSameOneInItsPlace() {
+        val person = Person.create("place")
+        try {
+            val kept = person.keep(unique("dt-place"), mapOf("k.txt" to text("kept")))
+            person.signedInHere()
+            assertEquals(Docs.folder(kept).documentId, person.shown(kept.folder).documentId)
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    @Test
+    fun aLockedAccountShowsNothingAndLeavesNoCopies() {
+        val person = Person.create("lockedserver")
+        try {
+            val folder = person.folder(unique("dt-locked"), mapOf("secret.txt" to text("secret")))
+            person.signedInHere()
+            val secret = requireNotNull(Docs.child(person.shown(folder), "secret.txt"))
+            assertArrayEquals(text("secret"), Docs.read(secret.documentId))
+            val id = requireNotNull(DeviceEnv.sync.accountId(person.account))
+            val copies = DeviceEnv.context.cacheDir.resolve("server-files/${id.value}")
+            assertTrue("a fetched copy", copies.list().orEmpty().isNotEmpty())
+
+            markLocked(person)
+            assertNull("locked: no root", Docs.root(person))
+            assertThrows(FileNotFoundException::class.java) { Docs.read(secret.documentId) }
+            assertThrows(Exception::class.java) { write(secret.documentId, text("x")) }
+            DeviceEnv.sync.sweepLocked()
+            assertFalse("no copy stays", copies.exists())
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    @Test
+    fun turnedOffOnlyKeptFoldersAreShown() {
+        val person = Person.create("off")
+        try {
+            val kept = person.keep(unique("dt-off"), mapOf("k.txt" to text("kept")))
+            person.signedInHere()
+            val root = requireNotNull(Docs.root(person))
+            assertEquals(setOf(kept.name, person.storage), Docs.children(root.documentId).map { it.name }.toSet())
+            DeviceEnv.sync.setFilesApp(person.account, false)
+            assertEquals(setOf(kept.name), Docs.children(root.documentId).map { it.name }.toSet())
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /**
+     * The acceptance: an app asks for a file through the system's own picker,
+     * the person goes to a folder that is not on this phone, the app reads the
+     * file and saves it.
+     */
+    @Test
+    fun theSystemPickerOpensAFileOfTheServerAndTheAppSavesIt() {
+        val person = Person.create("pickserver")
+        try {
+            val folder = person.folder(unique("dt-pick"), mapOf("attach.txt" to text("not on this phone")))
+            person.signedInHere()
+            assertNotNull(Docs.root(person))
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            val picked = ArrayBlockingQueue<Uri>(1)
+            val rootTitle = By.text(Pattern.compile("filex .*" + Pattern.quote(requireNotNull(Uri.parse(DeviceEnv.server).host)) + ".*"))
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.activityResultRegistry
+                        .register("device-test-server", ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) picked.offer(uri) }
+                        .launch(arrayOf("*/*"))
+                }
+                eventually("attach.txt chosen in the system picker", 90, 700) {
+                    if (picked.isNotEmpty()) return@eventually true
+                    val next: UiObject2? = listOf(By.text("attach.txt"), By.text(folder.name), By.text(person.storage), By.text(person.email), rootTitle, By.desc("Show roots"))
+                        .firstNotNullOfOrNull { device.findObject(it) }
+                    next?.click()
+                    null
+                }
+                val uri = picked.poll(30, TimeUnit.SECONDS) ?: throw AssertionError("the picker gave no document")
+                assertEquals(Docs.authority, uri.authority)
+                assertArrayEquals(text("not on this phone"), requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() })
+                requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(text("saved by the app")) }
+                eventually("the save on the server") { true.takeIf { person.read(folder.child("attach.txt")).contentEquals(text("saved by the app")) } }
+            }
+        } finally {
+            person.forgetHere()
+        }
+    }
+}

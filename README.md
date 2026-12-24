@@ -53,6 +53,11 @@ dark theme.</sub>
   (an account behind the lock only while it is open in the app). Many
   deletions made on the phone at once wait for you before they reach the
   server. Notifications show a long sync and say when a folder needs you.
+- **The whole server in the Files app**: attach any file of yours from any app
+  without keeping it on the phone first, and save back to it. It is listed as
+  you browse and fetched when you open it. On iPhone you turn it on in the
+  app's settings and then in Files; an account behind the lock is shown on
+  Android only while it is open in the app, and on iPhone not at all.
 - **Camera backup**: new photos (and videos, if you want) go to a folder on
   your server by themselves, on Wi-Fi by default, also while the account is
   locked. Nothing is deleted there and no file is replaced. A photo already in
@@ -297,6 +302,7 @@ accepts only commits that passed both:
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
 | The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
+| The whole server in the Files app: a folder nobody kept is listed, its files open and are saved, also through the system file picker; changed on both sides, both versions stay; a locked account shows nothing and leaves no fetched copy; turned off, only kept folders are shown | `ServerFilesTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
 | 25 deletions, or half a folder from 5 files, wait for the person; "bring back" restores, "delete there too" deletes; fewer go through | `DeleteGuardTest` |

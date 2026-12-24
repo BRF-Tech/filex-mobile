@@ -63,8 +63,8 @@
 //   NO_BACKUP      with --without-backup-apk: the build without the camera
 //                  backup, over the full one: its settings do not have it
 //   then the instrumented test classes (src/androidTest), each in a process
-//   of its own: DocumentsProviderTest, TwoWaySyncTest, NotificationsTest,
-//   DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
+//   of its own: DocumentsProviderTest, ServerFilesTest, TwoWaySyncTest,
+//   NotificationsTest, DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
 //   LockTest and LockAfterRestartTest
 //
 // A step whose earlier step failed is not run, and is a failure that says so.
@@ -88,7 +88,7 @@ import { spot, webview } from './lib/webview.mjs';
 import { pushServer, sealPush } from './lib/push-server.mjs';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
+  'DocumentsProviderTest', 'ServerFilesTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;

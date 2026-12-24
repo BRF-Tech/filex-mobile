@@ -13,6 +13,17 @@
     <string name="live_insecure">Connection not encrypted</string>
     <string name="live_stay">Stay</string>
     <string name="live_confirm_refresh">Reload this page? Active transfers may stop.</string>
+    <!-- The server in the Files app (sync/ServerFiles, sync/FolderDocumentsProvider). -->
+    <string name="files_unreachable">The server did not answer. Check the connection and try again.</string>
+    <string name="files_refused">The server no longer accepts this phone’s sign-in. Open filex and sign in again.</string>
+    <string name="files_forbidden">Your account may not do that there.</string>
+    <string name="files_missing">It is no longer on the server.</string>
+    <string name="files_encrypted">This folder is end-to-end encrypted. Open it in filex.</string>
+    <string name="files_opening">Opening %1$s</string>
+    <string name="files_public_progress">Fetching a file</string>
+    <string name="files_public_problem">A saved file needs you</string>
+    <string name="files_save_failed">The server did not take the file you saved. It is kept on this phone, and filex tries again.</string>
+
     <!-- Folder sync notifications (sync/SyncNotifier). -->
     <string name="sync_channel_progress">Folder sync</string>
     <string name="sync_channel_problems">Folder sync problems</string>

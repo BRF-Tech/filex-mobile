@@ -11,6 +11,15 @@
     <string name="live_stay">Vazgeç</string>
     <string name="live_confirm_refresh">Sayfa yenilensin mi? Aktarımlar durabilir.</string>
     <!-- Klasör eşitleme bildirimleri (sync/SyncNotifier). -->
+    <string name="files_unreachable">Sunucu yanıt vermedi. Bağlantıyı denetleyip yeniden dene.</string>
+    <string name="files_refused">Sunucu bu telefonun oturumunu artık kabul etmiyor. filex\'i açıp yeniden giriş yap.</string>
+    <string name="files_forbidden">Hesabının orada buna izni yok.</string>
+    <string name="files_missing">Artık sunucuda değil.</string>
+    <string name="files_encrypted">Bu klasör uçtan uca şifreli. Onu filex\'te aç.</string>
+    <string name="files_opening">%1$s açılıyor</string>
+    <string name="files_public_progress">Bir dosya alınıyor</string>
+    <string name="files_public_problem">Kaydedilen bir dosya seni bekliyor</string>
+    <string name="files_save_failed">Sunucu kaydettiğin dosyayı almadı. Dosya bu telefonda duruyor, filex yeniden deneyecek.</string>
     <string name="sync_channel_progress">Klasör eşitleme</string>
     <string name="sync_channel_problems">Klasör eşitleme sorunları</string>
     <string name="sync_progress_title">%1$s eşitleniyor</string>

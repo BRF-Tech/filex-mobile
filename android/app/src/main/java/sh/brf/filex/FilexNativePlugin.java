@@ -493,6 +493,15 @@ public class FilexNativePlugin extends Plugin {
         }
     }
 
+    /** Whether the phone keeps a key of the account, behind the lock or not. */
+    public static boolean hasKey(Context context, String account) {
+        try {
+            return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).contains(prefKey(account));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** The open account's key outside this class's instance, for push/PushCenter (an address can come at any time). */
     private static volatile Open held;
 
@@ -632,6 +641,7 @@ public class FilexNativePlugin extends Plugin {
                 push().opened(account, base, token);
                 uploads().opened(account, token);
                 offline.activate(account);
+                folders().know(account, base);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
                 call.resolve();
@@ -684,6 +694,7 @@ public class FilexNativePlugin extends Plugin {
                 push().opened(account, base, token);
                 uploads().opened(account, token);
                 offline.activate(account);
+                folders().know(account, base);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
                 call.resolve(ret);
@@ -1059,6 +1070,7 @@ public class FilexNativePlugin extends Plugin {
         if (was != null && was.account().equals(call.getString("account"))) held = open = null;
         folders().getLock().closed(call.getString("account"));
         folders().rootsChanged();
+        folderWork.execute(() -> folders().sweepLocked());
         call.resolve();
     }
 
@@ -1309,6 +1321,22 @@ public class FilexNativePlugin extends Plugin {
         folderCall(call, "options failed", () -> { folders().setWifiOnly(wifi); return syncOptions(); });
     }
 
+    /** The account's whole server in the Files app (sync/ServerFiles), or only its kept folders. */
+    @PluginMethod
+    public void getFilesApp(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "options unavailable", () -> folders().filesApp(account));
+    }
+
+    @PluginMethod
+    public void setFilesApp(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        boolean on = call.getBoolean("enabled", false);
+        folderCall(call, "options failed", () -> folders().setFilesApp(account, on));
+    }
+
     private JSObject syncOptions() {
         JSObject options = new JSObject();
         options.put("wifiOnly", BackgroundOptions.INSTANCE.wifiOnly(getContext()));
@@ -1316,7 +1344,10 @@ public class FilexNativePlugin extends Plugin {
     }
 
     /** The app's own relock (src/main.ts RELOCK_AFTER_MS) also takes a locked account's folders out of the Files app. */
-    private final Runnable relock = () -> folders().rootsChanged();
+    private final Runnable relock = () -> {
+        folders().rootsChanged();
+        folderWork.execute(() -> folders().sweepLocked());
+    };
 
     @Override protected void handleOnPause() {
         folders().getLock().background();
@@ -1331,7 +1362,7 @@ public class FilexNativePlugin extends Plugin {
         folders().getLock().foreground();
         uploads().setVisible(true);
         // What a restart of the phone or a stopped app left behind goes on.
-        folderWork.execute(() -> uploads().resume());
+        folderWork.execute(() -> { uploads().resume(); folders().sweepLocked(); });
         folders().rootsChanged();
         super.handleOnResume();
     }
