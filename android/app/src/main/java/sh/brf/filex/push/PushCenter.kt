@@ -141,10 +141,18 @@ class PushCenter private constructor(private val context: Context) {
         }
     }
 
-    /** Off here first: an answer that is still on its way finds it off, and gives its subscription back. */
-    fun turnOff(account: String, server: String?, token: String?) {
+    /** The person turns it off in the settings. */
+    fun turnOff(account: String, server: String?, token: String?) =
+        letGo(account, sync.ifSignedIn(account, sync.signOuts(account)) { clear(account) }, server, token)
+
+    /** Off here first: an answer that is still on its way finds it off, and gives its subscription back. Answers the one there was. */
+    private fun clear(account: String): String? {
         val subscription = prefs.get("sub|$account")
         prefs.put(prefs.keys().filter { it.endsWith("|$account") }.associateWith { null })
+        return subscription
+    }
+
+    private fun letGo(account: String, subscription: String?, server: String?, token: String?) {
         wake()
         sync.accountId(account)?.let { UnifiedPush.unregister(context, it.value) }
         if (subscription != null && server != null && token != null) giveBack(subscription, server, token)
@@ -154,7 +162,8 @@ class PushCenter private constructor(private val context: Context) {
     fun forget(account: String, token: String?) {
         if (prefs.keys().none { it.endsWith("|$account") }) return
         val id = sync.accountId(account)
-        turnOff(account, id?.let { sync.server(it) }, token)
+        // Not under the account's lock: while it is signed out nothing else writes for it.
+        letGo(account, clear(account), id?.let { sync.server(it) }, token)
         if (id != null) {
             for (shown in manager.activeNotifications) {
                 if (shown.tag?.startsWith("push-${id.value}-") == true) manager.cancel(shown.tag, shown.id)

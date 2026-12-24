@@ -440,29 +440,36 @@ extension FilexNativePlugin {
     @objc func forgetFolders(_ call: CAPPluginCall) {
         answer(call) { [self] in
             guard let account = call.getString("account") else { throw CocoaError(.fileNoSuchFile) }
-            let done = try await signOut(account, token: call.getString("token"))
+            let done = await signOut(account, token: call.getString("token"))
             return ["revoked": done.revoked, "left": done.left]
         }
     }
 
-    func signOut(_ account: String, token: String?) async throws -> (revoked: Int, left: Int) {
+    func signOut(_ account: String, token: String?) async -> (revoked: Int, left: Int) {
         // From here on nothing that is still being made for the account is written down.
         SignOuts.shared.begin(account)
         defer { SignOuts.shared.end(account) }
         var outcomes: [ServerClient.Revocation] = []
-        var failed: Error?
-        let book = try KeptFolders.shelf().read()
-        // One that cannot be taken away does not keep the rest.
-        for folder in book.folders where folder.account == account {
-            do { outcomes.append(try await FolderDomains.remove(folder, accountToken: token)) } catch { failed = error }
+        let book = try? KeptFolders.shelf().read()
+        // What cannot be taken away does not keep the rest: its keys end all the same, and it counts as left.
+        if book == nil { outcomes.append(.failed) }
+        for folder in book?.folders ?? [] where folder.account == account {
+            do { outcomes.append(try await FolderDomains.remove(folder, accountToken: token)) } catch {
+                AppGroup.log.error("folder: not taken away: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+                _ = await FolderDomains.revoke(server: folder.server, key: folder.keyName, keyId: folder.keyId, accountToken: token)
+                outcomes.append(.failed)
+            }
         }
-        for place in book.places where place.account == account {
-            do { outcomes += try await FolderDomains.remove(place, accountToken: token) } catch { failed = error }
+        for place in book?.places ?? [] where place.account == account {
+            do { outcomes += try await FolderDomains.remove(place, accountToken: token) } catch {
+                AppGroup.log.error("server: not taken away: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+                for storage in place.storages { _ = await FolderDomains.revoke(server: place.server, key: storage.keyName, keyId: storage.keyId, accountToken: token) }
+                outcomes.append(.failed)
+            }
         }
         if let outcome = await BackupRunner.shared.forget(account, token: token) { outcomes.append(outcome) }
         outcomes += await UploadRunner.shared.forget(account, token: token)
         await forgetPush(account, token: token)
-        if let failed { throw failed }
         let revoked = outcomes.filter { $0 == .revoked }.count
         return (revoked, outcomes.count - revoked)
     }

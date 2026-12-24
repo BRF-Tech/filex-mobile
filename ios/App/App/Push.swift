@@ -47,6 +47,24 @@ final class PushRegistrar: NSObject {
     }
 }
 
+/// An account's subscriptions are told to the server one after another: the
+/// server has one row for this phone, so an earlier answer that comes late
+/// would end or overwrite what a later call was given.
+private actor PushTurns {
+    static let shared = PushTurns()
+    private var last: [String: Task<Void, Error>] = [:]
+
+    func take(_ account: String, _ work: @escaping () async throws -> Void) async throws {
+        let before = last[account]
+        let task = Task {
+            _ = await before?.result
+            try await work()
+        }
+        last[account] = task
+        try await task.value
+    }
+}
+
 /// Capacitor owns the notification centre's delegate and hands both calls on.
 final class PushTaps: NSObject, NotificationHandlerProtocol {
     var opened: (String, Int64?) -> Void = { _, _ in }
@@ -131,10 +149,17 @@ extension FilexNativePlugin {
 
     /// `since`: the sign-outs when it was asked for. Throws `SignOuts.Gone`, with nothing left
     /// here or on the server, when the person signed out or turned it off meanwhile.
-    func subscribe(_ session: Session, device: String, since: Int) async throws {
+    /// `renewing`: only while it is on.
+    func subscribe(_ session: Session, device: String, since: Int, renewing: Bool = false) async throws {
+        try await PushTurns.shared.take(session.account) { [self] in try await tell(session, device: device, since: since, renewing: renewing) }
+    }
+
+    private func tell(_ session: Session, device: String, since: Int, renewing: Bool) async throws {
         let account = session.account
         var keys = try SignOuts.shared.keep(account, since: since) {
-            let keys = PushKeys.load(account) ?? .new(account: account)
+            let there = PushKeys.load(account)
+            if renewing, there == nil { throw SignOuts.Gone() }
+            let keys = there ?? .new(account: account)
             // Kept before the server has it: a message may come at once.
             try keys.save()
             try PushAccounts.shelf().change { if !$0.accounts.contains(account) { $0.accounts.append(account) } }
@@ -184,10 +209,14 @@ extension FilexNativePlugin {
     }
 
     func forgetPush(_ account: String, token: String?) async {
-        guard let keys = PushKeys.load(account) else { return }
         // Without the server's agreement the key still goes: what comes then shows as a plain "filex" line.
         // It goes first: an answer that is still on its way finds it gone, and gives its subscription back.
-        drop(account)
+        let was = SignOuts.shared.alone {
+            let was = PushKeys.load(account)
+            if was != nil { drop(account) }
+            return was
+        }
+        guard let keys = was else { return }
         if let id = keys.subscription, let token, let server = account.range(of: "|", options: .backwards).map({ String(account[..<$0.lowerBound]) }) {
             await end(id, ServerClient(server: server, token: token))
         }
@@ -198,6 +227,6 @@ extension FilexNativePlugin {
         guard let session else { return }
         let since = SignOuts.shared.count(session.account)
         guard let keys = PushKeys.load(session.account), let device = PushRegistrar.latest, keys.device != device else { return }
-        Task { try? await subscribe(session, device: device, since: since) }
+        Task { try? await subscribe(session, device: device, since: since, renewing: true) }
     }
 }

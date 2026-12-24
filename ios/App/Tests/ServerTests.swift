@@ -374,14 +374,12 @@ final class SignOutRaceTests: XCTestCase {
     /// What the test and the answers share.
     private final class Notes: @unchecked Sendable {
         private let lock = NSLock()
-        private struct Kept { var key: String?; var asked = false, released = false, seen: [String] = [] }
+        private struct Kept { var key: String?; var asked = false, released = false }
         private var kept = Kept()
         var key: String? { read { $0.key } }
         var asked: Bool { read { $0.asked } }
         var released: Bool { read { $0.released } }
-        var seen: [String] { read { $0.seen } }
         private func read<T>(_ work: (Kept) -> T) -> T { lock.lock(); defer { lock.unlock() }; return work(kept) }
-        func see(_ line: String) { lock.lock(); kept.seen.append(line); lock.unlock() }
         func release() { lock.lock(); kept.released = true; lock.unlock() }
         /// True for the first that asks.
         func take(_ key: String?) -> Bool { lock.lock(); defer { lock.unlock() }; if kept.asked { return false }; kept.asked = true; kept.key = key; return true }
@@ -435,7 +433,7 @@ final class SignOutRaceTests: XCTestCase {
         let key = try XCTUnwrap(notes.key)
         let before = try await status(key)
         XCTAssertEqual(before, 200, "the key works")
-        _ = try await plugin.signOut(session.account, token: Self.token)
+        _ = await plugin.signOut(session.account, token: Self.token)
         try await again?(session)
         notes.release()
         do {
@@ -449,7 +447,7 @@ final class SignOutRaceTests: XCTestCase {
         XCTAssertFalse(book.folders.contains { $0.account == session.account })
         XCTAssertFalse(book.places.contains { $0.account == session.account })
         try check(session)
-        _ = try await plugin.signOut(session.account, token: Self.token)
+        _ = await plugin.signOut(session.account, token: Self.token)
     }
 
     func testKeepingAFolder() async throws {
@@ -525,36 +523,98 @@ final class SignOutRaceTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
     }
 
-    /// The published server knows no APNs subscriptions yet: a stand-in answers.
-    private func push(again: Bool) async throws {
-        let notes = Notes()
+    /// The published server knows no APNs subscriptions yet: a stand-in with its rules
+    /// (filex backend/internal/db/push_sql.go). A phone has one row, whoever tells of it
+    /// last holds it, and only the key that holds it ends it.
+    private final class PushRows: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [String: (id: Int, holder: String, p256dh: String)] = [:]
+        private var held = false
+
+        func save(_ ask: Between.Ask) -> Int {
+            let body = (try? JSONSerialization.jsonObject(with: ask.body)) as? [String: Any]
+            let device = body?["device_token"] as? String ?? "", keys = body?["keys"] as? [String: String]
+            lock.lock()
+            defer { lock.unlock() }
+            let id = rows[device]?.id ?? 40
+            rows[device] = (id, ask.headers["authorization"] ?? "", keys?["p256dh"] ?? "")
+            return id
+        }
+
+        func end(_ ask: Between.Ask) -> Int {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let row = rows.first(where: { ask.path.hasSuffix("/\($0.value.id)") && $0.value.holder == ask.headers["authorization"] }) else { return 404 }
+            rows[row.key] = nil
+            return 204
+        }
+
+        func keys(_ device: String) -> String? { lock.lock(); defer { lock.unlock() }; return rows[device]?.p256dh }
+        /// The next subscription's answer waits.
+        func hold() { lock.lock(); held = true; lock.unlock() }
+        func isHeld() -> Bool { lock.lock(); defer { lock.unlock() }; let was = held; held = false; return was }
+    }
+
+    private let device = String(repeating: "ab", count: 32)
+
+    /// While the server answers, `leave` ends the account's notifications; then they are
+    /// turned on again for the same phone with `again`'s key, or not. The late answer changes nothing.
+    private func push(before: Bool = false, again: String?, leave: (Session) async -> Void) async throws {
+        let notes = Notes(), rows = PushRows()
         let between = try await Between(Self.server) { ask, _ in
-            notes.see(ask.method + " " + ask.path)
-            guard ask.method == "POST" else { return .init(status: 204, body: Data()) }
-            guard notes.take(nil) else { return .init(status: 201, body: Data(#"{"id":32}"#.utf8)) }
-            for _ in 0..<500 where !notes.released { try await Task.sleep(nanoseconds: 100_000_000) }
-            return .init(status: 201, body: Data(#"{"id":31}"#.utf8))
+            guard ask.method == "POST" else { return .init(status: rows.end(ask), body: Data()) }
+            let id = rows.save(ask)
+            if rows.isHeld(), notes.take(nil) {
+                for _ in 0..<500 where !notes.released { try await Task.sleep(nanoseconds: 100_000_000) }
+            }
+            return .init(status: 201, body: Data("{\"id\":\(id)}".utf8))
         }
         defer { between.stop() }
-        let session = Session(account: between.address + "|" + UUID().uuidString, server: between.address, token: "fx_open")
+        let device = self.device
+        let session = Session(account: between.address + "|" + UUID().uuidString, server: between.address, token: "fx_one")
         let since = SignOuts.shared.count(session.account)
-        let working = Task { [plugin] in try await plugin!.subscribe(session, device: String(repeating: "ab", count: 32), since: since) }
+        if before { try await plugin.subscribe(session, device: device, since: since) }
+        rows.hold()
+        let working = Task { [plugin] in try await plugin!.subscribe(session, device: device, since: since, renewing: before) }
         try await until("the server is asked") { notes.asked }
-        _ = try await plugin.signOut(session.account, token: session.token)
+        await leave(session)
         XCTAssertNil(PushKeys.load(session.account))
-        if again { try await plugin.subscribe(session, device: String(repeating: "cd", count: 32), since: SignOuts.shared.count(session.account)) }
+        var second: Task<Void, Error>?
+        if let again {
+            let next = Session(account: session.account, server: session.server, token: again), now = SignOuts.shared.count(session.account)
+            second = Task { [plugin] in try await plugin!.subscribe(next, device: device, since: now) }
+            // Time to be through before the late answer, if it does not wait for it.
+            try await Task.sleep(nanoseconds: 2_000_000_000)
+        }
         notes.release()
         do {
             try await working.value
             XCTFail("it says that it worked")
         } catch { XCTAssertTrue(error is SignOuts.Gone, "\(error)") }
-        XCTAssertEqual(notes.seen.filter { $0.hasPrefix("DELETE") }, ["DELETE /api/notifications/push/subscriptions/31"], "it goes back")
-        XCTAssertEqual(PushKeys.load(session.account)?.subscription, again ? 32 : nil)
-        XCTAssertEqual(try PushAccounts.shelf().read().accounts.contains(session.account), again)
-        await plugin.forgetPush(session.account, token: session.token)
+        try await second?.value
+        let mine = PushKeys.load(session.account)
+        XCTAssertEqual(mine?.subscription, again == nil ? nil : 40)
+        XCTAssertEqual(rows.keys(device), mine.map { WebPush.encode(base64url: $0.publicKey) }, "the server encrypts for the keys this phone has, or not at all")
+        XCTAssertEqual(try PushAccounts.shelf().read().accounts.contains(session.account), again != nil)
+        await plugin.forgetPush(session.account, token: again ?? session.token)
         XCTAssertNil(PushKeys.load(session.account))
+        XCTAssertNil(rows.keys(device))
     }
 
-    func testNotifications() async throws { try await push(again: false) }
-    func testNotificationsAndSignedInAgain() async throws { try await push(again: true) }
+    func testNotifications() async throws {
+        try await push(again: nil) { [plugin] in _ = await plugin!.signOut($0.account, token: $0.token) }
+    }
+
+    func testNotificationsAndSignedInAgain() async throws {
+        try await push(again: "fx_two") { [plugin] in _ = await plugin!.signOut($0.account, token: $0.token) }
+    }
+
+    /// The same sign-in, so the late answer's key could end the new row.
+    func testNotificationsTurnedOffAndOnAgain() async throws {
+        try await push(before: true, again: "fx_one") { [plugin] in await plugin!.forgetPush($0.account, token: $0.token) }
+    }
+
+    func testNotificationsTurnedOff() async throws {
+        try await push(before: true, again: nil) { [plugin] in await plugin!.forgetPush($0.account, token: $0.token) }
+    }
 }

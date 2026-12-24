@@ -262,15 +262,21 @@ extension FilexNativePlugin {
         let old: String?
         do {
             old = try SignOuts.shared.keep(account, since: since) {
-                var was: String?
+                var was: Data?
                 if let key {
                     // Another folder has none of the photos yet.
                     if !before.folder.isEmpty { try BackupLedger().forget(account) }
-                    was = SharedKeychain.load(now.keyName).map { String(decoding: $0, as: UTF8.self) }
+                    was = SharedKeychain.load(now.keyName)
                     try SharedKeychain.save(Data(key.token.utf8), as: now.keyName)
                 }
-                try shelf.change { $0.put(now) }
-                return was
+                do { try shelf.change { $0.put(now) } } catch {
+                    // The list still names the earlier key.
+                    if key != nil {
+                        if let was { try? SharedKeychain.save(was, as: now.keyName) } else { SharedKeychain.delete(now.keyName) }
+                    }
+                    throw error
+                }
+                return was.map { String(decoding: $0, as: UTF8.self) }
             }
         } catch {
             if let key { await FolderDomains.giveBack(key, session) }

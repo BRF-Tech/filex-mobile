@@ -145,6 +145,13 @@ final class SignOuts: @unchecked Sendable {
         leaving[account, default: 0] -= 1
     }
 
+    /// Takes something away while no `keep` writes.
+    func alone<T>(_ work: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try work()
+    }
+
     /// Throws `Gone`, with `work` not done, when the person signed out since. A sign-out waits for `work`.
     func keep<T>(_ account: String, since: Int, _ work: () throws -> T) throws -> T {
         lock.lock()
