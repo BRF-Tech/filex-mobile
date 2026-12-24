@@ -16,6 +16,13 @@ DOSYALARINIZ YANINIZDA OLSUN
 • Bir klasörün tamamını telefonda tutun: arka planda iki yönlü eşitlenir ve Android'in Dosyalar uygulamasında görünür.
 • Telefonda tutulan bir klasörden aynı anda çok sayıda dosya silinirse uygulama, sunucudan silmeden önce size sorar.
 
+FOTOĞRAFLARINIZI YEDEKLEYİN
+• Yeni fotoğrafları arka planda kendi sunucunuzdaki bir klasöre kopyalayın. Siz açana kadar kapalıdır.
+• Yalnız Wi-Fi'da, yalnız şarjda ve videolar dahil seçenekleri sizde.
+
+BİLDİRİMLER
+• Dosyalarınızla ilgili olaylardan, seçtiğiniz bir UnifiedPush uygulamasıyla haberdar olun. Sunucu sürümü 0.74.0 veya üstü gerekir.
+
 HESAPLARINIZ
 • Birden fazla sunucu ya da kullanıcı ekleyin.
 • Telefonunuzun tarayıcısında, sunucunuzun kendi sayfasında oturum açın.

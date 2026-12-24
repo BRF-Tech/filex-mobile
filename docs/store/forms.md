@@ -1,18 +1,34 @@
 # Store forms: answers to give
 
 Drafts for the owner to check and submit. Official pages read again on
-2026-12-23. **Every answer describes the build being submitted**: compare it
-with that build's manifest and privacy manifest first. Rows marked
-*when released* belong to the camera backup, notifications and iOS, which are
-not in a release yet.
+2026-12-24, each named where its rule is used. **Every answer describes the
+build being submitted**: compare it with that build's manifest and privacy
+manifest first. The Google Play part describes the first release after
+0.2.0-beta.2, which adds the camera backup and notifications.
 
 ## Needed in the build
 
 **The app's own copy of pdf.js's worker.** In 0.2.0-beta.1 and beta.2 a page
 that draws a PDF (signing) takes it from `cdn.jsdelivr.net`, so "nothing to a third party" is not
 true of them, and Apple 2.5.2 forbids running a downloaded script. The camera
-backup's branch puts the worker in the package, with a test that drawing a
+backup's branch put the worker in the package, with a test that drawing a
 PDF asks no other address. Submit only a build that has it, to either store.
+
+**The privacy policy inside the app.** Google's
+[User Data policy](https://support.google.com/googleplay/android-developer/answer/10144311)
+wants the policy's link in Play Console **and** in the app. "Privacy policy" on
+the Connect screen (`#privacy` in `index.html`) opens
+https://docs.filex.sh/MOBILE-PRIVACY. 0.2.0-beta.2 does not have it. The page
+has to be live before a build with the link is released.
+
+**Local network, open.** The app targets Android 17 (API 37) and does not ask
+for `ACCESS_LOCAL_NETWORK`. On an Android 17 phone the system then blocks
+[every connection to a local address](https://developer.android.com/privacy-and-security/local-network-permission),
+so a server at home is out of reach by its local address, while the listing
+says such a server works. Either ask for the permission when the address
+typed is a local one, or take that line out of the listing. The permission
+has a [declaration of its own](https://support.google.com/googleplay/android-developer/answer/16909972)
+in Play Console. Not measured on an Android 17 phone yet.
 
 ## Two builds
 
@@ -21,9 +37,11 @@ The same app, package name and signature (decided 2026-12-23):
 | | Full | Without the camera backup |
 | --- | --- | --- |
 | Where | GitHub Releases, F-Droid; Play first | Play, only if Google refuses the photo and video declaration |
-| Photo and video permissions, `ACCESS_MEDIA_LOCATION` | yes | none in the merged manifest: check with `aapt2 dump permissions` |
+| Built with | `gradlew bundleRelease` | the same with `-PcameraBackup=false` |
+| Version code | even | the full one's plus 1 |
+| Photo and video permissions, `ACCESS_MEDIA_LOCATION` | yes | none in the merged manifest. `scripts/build-android.sh` builds both and checks both APKs and both bundles on every push (`PHOTO_PERMISSIONS=yes`, `=no`) |
 | Declaration | the one below | none |
-| Listing | with "BACK UP YOUR PHOTOS" | without it, and without screenshot 7 |
+| Listing | `fastlane/metadata/android` | `node scripts/store/check.mjs --without-camera-backup OUT` makes it: no "BACK UP YOUR PHOTOS", no camera backup screenshot |
 | Data safety | **No**; fallback as below | **No**; Photos and videos leaves the fallback list |
 | Review note | with the backup step | without it |
 
@@ -42,27 +60,58 @@ The same app, package name and signature (decided 2026-12-23):
 
 | Question | Answer |
 | --- | --- |
-| Does your app collect or share any of the required user data types? | **No** |
-| Privacy policy | the page in [privacy-page.md](privacy-page.md), once it is live |
+| Does your app collect or share any of the required user data types? | **No** (decided) |
+| Privacy policy | https://docs.filex.sh/MOBILE-PRIVACY ([text](privacy-page.md)), once it is live |
 
-Why: "collect" is data sent off the device to the developer or for them. Files,
-the account name and the key go only to the server the person typed in, which we
-do not run and cannot reach. The help page does not name self-hosted servers
-(unverified); if Play disagrees, the fallback is to declare Files and docs,
-Photos and videos (full build), and Name as collected, optional, for app functionality,
-encrypted in transit **No** (http is allowed on a home network).
+What this rests on: files, the account's name and its key go only to the server
+the person typed in, which we do not run and cannot reach.
+
+**The risk in it.** [Google's page](https://support.google.com/googleplay/android-developer/answer/10787469)
+says "collect" means "transmitting data from your app off a user's device",
+"irrespective of whether data is transmitted to you or a third-party server",
+and does not name self-hosted servers. Similar apps answer both ways
+(their Play pages, 2026-12-24): Nextcloud and Jellyfin "No data collected";
+Immich declares photos, videos and device IDs, ownCloud also shares. If Google
+disagrees, or the owner prefers the letter of the page, answer **Yes** and give
+these:
+
+| Data type | Collected | Shared | Ephemeral | Required or optional | Purpose |
+| --- | --- | --- | --- | --- | --- |
+| Files and docs | Yes | No | No | Optional | App functionality |
+| Photos, Videos *(full build: the backup; both builds: uploads a person starts)* | Yes | No | No | Optional | App functionality |
+| User IDs (the account's name on the server) | Yes | No | No | Required | App functionality, Account management |
+| Device or other IDs (the address the UnifiedPush app gives for this phone) | Yes | No | No | Optional | App functionality |
+
+| Security practice | Answer |
+| --- | --- |
+| Encrypted in transit? | **No**: a person may choose plain http for a server at home |
+| Account creation | The app does not let people create an account |
+| Can people ask for their data to be deleted? | No: we hold none. The server's owner deletes accounts and files |
+
+#### The proof behind the answers
+
+| Claim | Where to see it |
+| --- | --- |
+| No Firebase, Google Play Services, analytics or crash service | `scripts/build-android.sh` lists every library of the release build (`LIBRARY`) and fails on one (`LIBRARIES_EXIT=0`); `android/app/build.gradle`, `package.json` |
+| The explorer asks no address but the server's | `tests/explorer-addresses.test.mjs` |
+| The server is the one the person types | `src/signin.ts`, `src/main.ts`; no address of ours is in either |
+| Keys are in the Android Keystore | `android/app/src/main/java/sh/brf/filex/` (the vault and the sync key), [PRIVACY.md](../../PRIVACY.md) |
+| Signing out revokes the key | `src/main.ts`, tested on an emulator (`scripts/device-test.mjs`) |
+| No foreground service | `android/app/src/main/AndroidManifest.xml` removes `FOREGROUND_SERVICE` and WorkManager's service |
+| Uploads run as a user-initiated job | `RUN_USER_INITIATED_JOBS` and `UploadJob` in the same manifest |
 
 ### Permissions
 
 | Permission | Declaration |
 | --- | --- |
 | Internet, biometrics, notifications, WorkManager's network state, wake lock and boot | none |
-| `RUN_USER_INITIATED_JOBS` *(when released)* | none that Google's page names: its form covers foreground service types, and the app declares none |
-| `ACCESS_MEDIA_LOCATION` *(when released)* | none; it keeps the place in a backed-up photo |
-| `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` up to Android 12L *(when released)* | **Photo and video permissions declaration**, below |
+| `RUN_USER_INITIATED_JOBS` | none that [Google's page](https://support.google.com/googleplay/android-developer/answer/13392821) names: its form covers foreground service types, and the app declares none |
+| `ACCESS_MEDIA_LOCATION` *(full build)* | none; it keeps the place in a backed-up photo |
+| `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` up to Android 12L *(full build)* | **Photo and video permissions declaration**, below |
 
-**Photo and video permissions declaration** *(when released; compared with the
-camera backup's manifest and PRIVACY.md on 2026-12-23)*. One answer for both:
+**Photo and video permissions declaration** *(full build only)*. The rule:
+[Photo and Video Permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180).
+One answer for both:
 
 > filex backs up the camera roll to the user's own file server. Automatic
 > backup is a core feature: the user turns it on, picks a folder on the server
@@ -93,11 +142,35 @@ Where the data goes, for either:
 
 ⚠ Google's page names gallery apps as the main example and does not mention
 photo backup apps, so a refusal is possible: then the
-[other build](#two-builds). Record a short video of turning the
-backup on (the switch, the permission question, the folder, a new photo
-arriving), in case the reviewer asks.
+[other build](#two-builds).
+
+**The demo video**, in case the form or the reviewer asks for one. A phone or
+an emulator with Android 14 or later, English, no personal photos, the review
+server, about two minutes, no cuts, no music. Upload it unlisted, without ads
+or an age limit.
+
+1. The home screen; open filex. The file list of the review server shows.
+2. Open an empty folder for the backup, then Menu, "Backup, sync and
+   notifications". Show "Camera backup" switched off and the text under it.
+3. "Use the open folder".
+4. Turn on "Back up the camera roll". The system asks for photos **now**, not
+   before: hold for two seconds, then "Allow all".
+5. Show "Back up only on Wi-Fi", "Back up only while charging" and the separate
+   switch "Videos too".
+6. Leave the app with the Home button. Take a photo with the camera app.
+7. Do not open filex. The phone starts the backup by itself 10 seconds to 5
+   minutes after a new photo; keep recording and speed that part up if it is
+   long, saying so on the screen. Then open the server's page in the browser
+   and show the new photo in the folder. This is the step the photo picker
+   cannot do.
+8. Back in filex, turn the backup off.
+
+A second take answers "what if they refuse?": step 4 with "Don't allow", the
+backup stays off and the rest of the app works.
 
 ### Content rating (IARC)
+
+How it works: [Content ratings](https://support.google.com/googleplay/android-developer/answer/9859655).
 
 Category: **Utility, Productivity, Communication, or Other**.
 
@@ -117,11 +190,17 @@ Category: **Utility, Productivity, Communication, or Other**.
 | Ads | No ads |
 | App access | Restricted: [review access](#review-access) |
 | Target audience | 13 and over; not designed for children |
-| News, government, financial, health | No |
-| Advertising ID | Not used |
-| Account deletion | The app creates no accounts: they are made and deleted on the person's own server. The listing says so |
+| News, government apps | No |
+| Financial features | "My app doesn't provide any financial features" |
+| Health | "My app does not have any health features": every app has to answer |
+| Advertising ID | No: `com.google.android.gms.permission.AD_ID` is not in the manifest |
+| AI-generated content in the pictures | Not declared: the screenshots are the app's own screens, the icon and the feature graphic are drawn by a script. The [form](https://support.google.com/googleplay/android-developer/answer/17262077) asks per picture |
+| Account deletion | The app creates no accounts: they are made and deleted on the person's own server. The listing says so. If a web address is asked for: the privacy page, "Your data and your rights" |
 | Category and tags | Productivity; file manager, cloud storage |
-| Contact | security@brf.sh, https://filex.sh |
+| Contact | security@brf.sh, https://filex.sh, and the organization's phone from the account |
+
+Where these are: [App content](https://support.google.com/googleplay/android-developer/answer/9859455). Google wants the
+review details [always usable, in English, without a second factor](https://support.google.com/googleplay/android-developer/answer/15748846).
 
 ## App Store *(all of it when released)*
 
@@ -201,34 +280,48 @@ password go **only** into the stores' private fields. Text for both:
 > The server is reset every night at about 02:40 UTC: uploads disappear and the
 > phone is signed out. Sign in again if that happens.
 
-*When released, full build only:* add "Menu, camera backup: choose a folder and tap Back up now".
+*Full build only:* add "Menu, camera backup: choose a folder and tap Back up now".
 Check the names in steps 3 and 4 against the server on the day.
 
 ## Screenshots
 
-Take them with `scripts/look-android.mjs` on an emulator against the review
-server over https, so no screen says "Connection not encrypted" and no real
-name or address shows. The ones in `docs/screenshots` are 432 x 960 and show
-that line: do not upload them. Android and iOS sets are separate; an Android
-frame in the App Store is refused.
+### Google Play
 
-| # | Screen | Caption EN | Caption TR |
-| --- | --- | --- | --- |
-| 1 | File list with folders and pictures, light | Your files, on your server | Dosyalarınız, kendi sunucunuzda |
-| 2 | A picture open in the preview | Open without downloading | İndirmeden açın |
-| 3 | Sharing from another app into a folder | Send from any app | Her uygulamadan gönderin |
-| 4 | Offline files with a kept folder | With you when you are offline | Bağlantı yokken de yanınızda |
-| 5 | The lock screen, dark | Locked with your fingerprint or face | Parmak iziniz ya da yüzünüzle kilitli |
-| 6 | Connect with two saved accounts | More than one server | Birden fazla sunucu |
-| 7 | Camera backup settings *(when released; full build only)* | Back up your photos | Fotoğraflarınızı yedekleyin |
-| 8 | A filex notification *(when released)* | Know when something changes | Değişiklikten haberiniz olsun |
+Made on GitHub Actions by `.github/workflows/store-screens.yml`: the release build
+on an emulator, against two example servers with drawn sample files
+(`scripts/store`). To make them again, run the workflow by hand, download its
+artifact `store-screens`, **look at every picture**, and copy the folders over
+`fastlane/metadata/android`. The names in them are examples (`example.com`).
+
+Play shows them in the order of the file names, without captions. The line is
+the alternative text for Play Console (at most 140 characters); fastlane does
+not upload it.
+
+| File | Alternative text EN | Alternative text TR |
+| --- | --- | --- |
+| `01_files` | The file list of a filex server, with folders and files | Bir filex sunucusunun klasör ve dosyalarının listesi |
+| `02_photos` | A folder of pictures shown as a gallery | Galeri olarak gösterilen bir resim klasörü |
+| `03_preview` | A picture open in the preview | Önizlemede açılmış bir resim |
+| `04_offline` | A folder and a file kept on the phone for offline use | Çevrimdışı kullanım için telefonda tutulan bir klasör ve bir dosya |
+| `05_share` | A photo shared from another app, ready to upload to the open folder | Başka bir uygulamadan paylaşılan, açık klasöre yüklenmeye hazır bir fotoğraf |
+| `06_lock` | The app locked, waiting for a fingerprint, face or screen lock | Kilitli uygulama: parmak izi, yüz ya da ekran kilidi bekliyor |
+| `07_accounts` | The Connect screen with two saved servers | İki kayıtlı sunucunun göründüğü bağlanma ekranı |
+| `08_camera_backup` *(full build only)* | The camera backup's settings, everything backed up | Kamera yedeği ayarları, her şey yedeklenmiş |
+
+A phone has all eight, a tablet 01 to 04 and 08.
+
+| Play wants ([source](https://support.google.com/googleplay/android-developer/answer/9866151)) | We have |
+| --- | --- |
+| phone: 2 to 8, no alpha, 320 to 3840 px a side; at least 4 of 1080 px to be recommended | 1080 x 1920 |
+| 7 and 10 inch tablet: at least 4 each, 1080 to 7680 px, 16:9 or 9:16 | 1080 x 1920 and 2560 x 1440 |
+| icon 512 x 512 PNG with alpha, up to 1024 KB; feature graphic 1024 x 500 without alpha | `scripts/store/graphics.py` |
+
+### App Store *(when released)*
+
+An Android frame in the App Store is refused: its set is made on iOS. The same
+screens, one set per language.
 
 | Store | Needed |
 | --- | --- |
-| Play, phone | 2 to 8, PNG or JPEG without alpha, 320 to 3840 px a side, long side at most 2.3 times the short one. Take 1080 x 2400 |
-| Play, 7 and 10 inch tablet | at least 4 each, 1080 to 7680 px, 16:9 or 9:16 |
-| Play, graphics | icon 512 x 512 PNG, feature graphic 1024 x 500 without alpha (not drawn yet) |
-| App Store, iPhone | 1 to 10, no alpha: 1206 x 2622 or 1179 x 2556 (required size) and 1320 x 2868 |
-| App Store, iPad 13 inch | 1 to 10, 2064 x 2752: required, the app runs on iPad |
-
-One set per language: English and Turkish.
+| iPhone | 1 to 10, no alpha: 1206 x 2622 or 1179 x 2556 (required size) and 1320 x 2868 |
+| iPad 13 inch | 1 to 10, 2064 x 2752: required, the app runs on iPad |

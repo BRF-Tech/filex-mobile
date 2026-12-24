@@ -41,10 +41,10 @@ Read all of them again on the day of the request.
 - [ ] filex's source as a git submodule at `third_party/filex`, moved with every
   change of the `@brftech/filex` pin (F-Droid prefers submodules to srclibs;
   `build-explorer.mjs` refuses a source that is not the pinned version).
-- [ ] The Android listing moved from `docs/store/listing/android` to
-  `fastlane/metadata/android`, with the icon and screenshots under `images/`
-  and a changelog per version code: F-Droid reads it only from there. Change
-  the path in `tests/store-listing.test.mjs` too.
+- [x] The Android listing is in `fastlane/metadata/android`, with the icon and
+  screenshots under `images/`: F-Droid reads it only from there.
+- [ ] A changelog per version code in its `changelogs/` (`default.txt` is what
+  Google Play gets for any version).
 - [ ] Automatic updates. The version code is computed in `build.gradle`, which
   F-Droid's update check cannot read: write it as a number in a file next to
   the version, and set `UpdateCheckMode: Tags` with `UpdateCheckData`.

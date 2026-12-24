@@ -54,6 +54,8 @@ jobs:
           cache: gradle
       - name: Android SDK
         run: sh scripts/ci/android-sdk.sh
+      - name: Google Play takes the listing
+        run: node scripts/store/check.mjs
       - name: Build and check
         run: sh scripts/build-android.sh all
         env:

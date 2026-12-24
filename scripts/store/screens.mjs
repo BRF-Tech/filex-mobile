@@ -82,9 +82,19 @@ async function prepare() {
   const users = '/data/misc/user/0/cacerts-added';
   sh(`su 0 sh -c 'mkdir -p ${users} && cp /data/local/tmp/ca.pem ${users}/${hash}.0 && chown -R system:system ${users} && chmod 755 ${users} && chmod 644 ${users}/${hash}.0 && restorecon -R ${users}'`);
   if (!sh(`su 0 ls ${users}`).includes(hash)) throw new Error('the CA was not installed');
-  for (const { server } of Object.values(LANGS)) {
-    const answer = sh('ping', '-c', '1', '-W', '2', server);
-    if (!answer.includes('(10.0.2.2)')) throw new Error(`the emulator does not find ${server}: ${answer.trim()}`);
+  // The servers' names, in a hosts file laid over the system's where its resolver looks (init's mounts).
+  const names = Object.values(LANGS).flatMap((l) => [l.server, l.second]);
+  const hosts = join(args.out, 'hosts');
+  writeFileSync(hosts, ['127.0.0.1 localhost', '::1 ip6-localhost', ...names.map((n) => `10.0.2.2 ${n}`), ''].join('\n'));
+  adb('push', hosts, '/data/local/tmp/hosts');
+  sh("su 0 sh -c 'chmod 644 /data/local/tmp/hosts && chcon u:object_r:system_file:s0 /data/local/tmp/hosts && nsenter -t 1 -m -- mount -o bind /data/local/tmp/hosts /system/etc/hosts'");
+  for (const name of names) {
+    let answer = '';
+    for (let tries = 0; tries < 15 && !answer.includes('(10.0.2.2)'); tries += 1) {
+      answer = sh(`ping -c 1 -W 2 ${name} 2>&1`);
+      if (!answer.includes('(10.0.2.2)')) await sleep(2000);
+    }
+    if (!answer.includes('(10.0.2.2)')) throw new Error(`the emulator does not find ${name}: ${answer.trim()}; hosts: ${sh('su 0 nsenter -t 1 -m -- cat /system/etc/hosts 2>&1').trim()}`);
   }
 
   install(args.apk);
@@ -359,6 +369,7 @@ try {
 } catch (err) {
   ok = false;
   console.log(`SCREEN=${where} fail reason=${JSON.stringify(String(err?.message ?? err))}`);
+  writeFileSync(join(args.out, `fail-${where}.png`), dev.screenshot());
 } finally {
   demo('command', 'exit');
   sh('wm', 'size', 'reset');

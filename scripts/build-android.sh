@@ -10,7 +10,8 @@
 #           backup, for a Play that refuses the photo permissions         points at it)
 #
 # The manifests of all four are checked: the photo permissions are in the full
-# build and in no other.
+# build and in no other. The libraries in the release build are listed, and one of
+# Google Play Services, Firebase or an analytics or crash service fails the run.
 #
 # BUNDLETOOL, when set, is bundletool's all-in-one jar: the bundle is then
 # checked with `bundletool validate`.
@@ -142,6 +143,27 @@ photo_permissions() {
   done
 }
 
+# Every library in the release build, one line each: the proof behind "no Firebase, no
+# Google Play Services, no analytics" in docs/store/forms.md.
+libraries() {
+  list=$($gradle -q :app:dependencies --configuration releaseRuntimeClasspath) || return 1
+  names=$(echo "$list" | grep -oE '[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[^ ]+( -> [^ ]+)?' \
+    | sed -E 's/^([^:]+:[^:]+):.* -> (.*:)?([^:]+)$/\1:\3/' | sort -u)
+  echo "$names" | grep -q '^androidx\.webkit:' || { echo "the list of libraries was not read"; return 1; }
+  echo "$names" | sed 's/^/LIBRARY /'
+  bad=$(echo "$names" | grep -iE 'com\.google\.(firebase|android\.gms|android\.play)|analytics|crashlytics|sentry|bugsnag|appsflyer|com\.facebook')
+  [ -z "$bad" ] || { echo "not allowed in the app: $bad"; return 1; }
+}
+
+# Google Play wants native libraries laid out for 16 KB memory pages.
+page_size() {
+  bt=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+  for apk in "$@"; do
+    unzip -l "$apk" | grep -oE 'lib/[^ ]+\.so' | sed 's/^/NATIVE /'
+    "$bt/zipalign" -c -P 16 4 "$apk" || { echo "$apk: not aligned to 16 KB"; return 1; }
+  done
+}
+
 # The release build's outputs, out of the way of the next one's and named for what they are.
 keep_without_backup() {
   for dir in apk bundle; do
@@ -181,6 +203,7 @@ phase_gradle() {
   step PHOTO_PERMISSIONS_FULL photo_permissions yes app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab
   step PHOTO_PERMISSIONS_WITHOUT photo_permissions no \
     app/build/outputs/apk/without-camera-backup/*.apk app/build/outputs/bundle/without-camera-backup/*.aab
+  step LIBRARIES libraries
   if [ -n "${BUNDLETOOL:-}" ]; then
     for aab in app/build/outputs/bundle/*/*.aab; do
       [ -f "$aab" ] || continue

@@ -1,0 +1,6 @@
+The first version on Google Play.
+• Browse, preview and upload files on your own filex server.
+• Send files from any app's share menu.
+• Keep files and whole folders on the phone.
+• Lock an account with your fingerprint, face or screen lock.
+Found a problem? https://github.com/BRF-Tech/filex-mobile/issues

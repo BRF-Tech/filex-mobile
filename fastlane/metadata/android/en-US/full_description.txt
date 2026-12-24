@@ -16,6 +16,13 @@ KEEP FILES WITH YOU
 • Keep a whole folder on the phone: it syncs both ways in the background and appears in Android's Files app.
 • When many files are deleted from a kept folder at once, the app asks you before it deletes them on the server.
 
+BACK UP YOUR PHOTOS
+• Copy new photos to a folder on your own server, in the background. Off until you turn it on.
+• Choose Wi-Fi only, charging only, and whether videos are included.
+
+NOTIFICATIONS
+• Hear about what happens to your files through a UnifiedPush app you choose, with a server of version 0.74.0 or later.
+
 YOUR ACCOUNTS
 • Add more than one server or user.
 • Sign in through your phone's browser, on your server's own page.

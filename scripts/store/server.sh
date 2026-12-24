@@ -10,8 +10,7 @@
 # reserved for examples (RFC 2606):
 #   en  files.example.com, home.example.com       api http://127.0.0.1:5221
 #   tr  dosyalar.example.com, ev.example.com      api http://127.0.0.1:5222
-# The names point at 10.0.2.2, this machine as an emulator sees it: the
-# emulator asks this machine's resolver, which reads /etc/hosts.
+# screens.mjs points the names at 10.0.2.2, this machine as an emulator sees it.
 # FILEX_IMAGE overrides the image (default ghcr.io/brf-tech/filex:latest).
 set -eu
 DIR=${1:?usage: scripts/store/server.sh DIR}
@@ -78,8 +77,6 @@ https://dosyalar.example.com, https://ev.example.com {
 CADDY
 docker run -d --name filex-store-tls --network filex-store -p 127.0.0.1:443:443 \
   -v "$DIR/tls:/tls:ro" caddy:2 caddy run --config /tls/Caddyfile --adapter caddyfile >/dev/null
-
-for n in $NAMES; do echo "10.0.2.2 $n"; done | sudo tee -a /etc/hosts >/dev/null
 
 for check in en:5221:files.example.com tr:5222:dosyalar.example.com; do
   port=${check#*:}
