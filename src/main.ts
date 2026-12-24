@@ -22,7 +22,7 @@ import {
   savePending,
   type PendingSignIn,
 } from './signin';
-import { claim, collect, confirm, ConnectError, leave, parseConnectLink, type Claimed, type ConnectLink } from './qr-connect';
+import { claim, collect, confirmOrEnd, ConnectError, leave, parseConnectLink, shownEmail, type Claimed, type ConnectLink } from './qr-connect';
 import { CameraError, scan } from './qr-scan';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
@@ -608,6 +608,7 @@ function connectWords(err: unknown, server: string): string {
     case 'refused': return s.connectRefused;
     case 'busy': return s.connectBusy;
     case 'moved': return s.connectMoved(serverLabel(server).text);
+    case 'slow': return s.connectSlow(serverLabel(server).text);
     case 'unsure': return s.connectUnsure;
     case 'unreachable': return s.connectUnreachable(serverLabel(server).text);
     default: return `${s.failed}: ${String((err as Error)?.message ?? err)}`;
@@ -630,7 +631,9 @@ async function askToConnect(link: ConnectLink): Promise<void> {
   // itself stands under it as that: it can say anything.
   $('#consent-title').textContent = s.consentTitle(new URL(about.server).host);
   $('#consent-server').textContent = label.text;
-  $('#consent-email').textContent = about.email;
+  const email = shownEmail(about.email);
+  $('#consent-email').textContent = email;
+  $('#consent-account').hidden = !email;
   $('#consent-name bdi').textContent = about.instance;
   $('#consent-name').hidden = !about.instance;
   const here = listAccounts();
@@ -674,17 +677,7 @@ async function connectAsked(): Promise<void> {
     const { token, email } = await collect(about, mine.waiting.signal);
     // Turned back in the moment it came: unconfirmed, it is no key.
     if (asked !== mine) return;
-    try {
-      await confirm(about);
-    } catch (err) {
-      // No answer: the server may have made the key all the same. Ended there
-      // if it can be reached now; otherwise the person is told where to.
-      if (err instanceof ConnectError && err.kind === 'unsure') {
-        await leave(about);
-        if ((await revokeToken(about.server, token)) === 'revoked') throw new ConnectError('unreachable');
-      }
-      throw err;
-    }
+    await confirmOrEnd(about, () => revokeToken(about.server, token));
     if (asked !== mine) {
       // Turned back while it was confirmed: it is not kept anywhere.
       await revokeToken(about.server, token).catch(() => undefined);

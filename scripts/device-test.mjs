@@ -886,7 +886,29 @@ if (wants('upgrade')) {
       await said(page, '#consent-other', /Not the account on this phone|başka bir hesap/);
       if ((await said(page, '#consent-email', /./)) !== sixth.email) throw new Error('the question names another account');
       await said(page, '#consent-insecure', /./);
+      await sleep(1000);
       evidence('qr-question');
+      // An address made long so that its end, the part that counts, is cut off.
+      const measured = await page.evaluate(`(async () => {
+        const host = 'files.firma.com.' + 'a-very-long-part-of-the-name'.repeat(4) + '.evil.example';
+        const title = document.querySelector('#consent-title'), line = document.querySelector('#consent-server'), was = [title.textContent, line.textContent];
+        title.textContent = title.textContent.replace(${JSON.stringify(at.host)}, host);
+        line.textContent = host;
+        const wide = [document.documentElement, title, line].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.id || 'page');
+        const reached = ['#consent-yes', '#consent-no'].filter((id) => {
+          const el = document.querySelector(id);
+          el.scrollIntoView({ block: 'nearest' });
+          const r = el.getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
+        }).length;
+        title.scrollIntoView({ block: 'start' });
+        await new Promise((done) => setTimeout(done, 1000));
+        window.unlong = () => { [title.textContent, line.textContent] = was; };
+        return { width: innerWidth, wide, reached, shown: title.textContent.includes(host) };
+      })()`);
+      evidence('qr-long-address');
+      await page.evaluate('window.unlong()');
+      if (measured.width > 360 || measured.wide.length || measured.reached !== 2 || !measured.shown) throw new Error(`a long address: ${JSON.stringify(measured)}`);
       if (await page.evaluate('window.cameraStopped') !== 2) throw new Error('the camera was left on');
       if (qr.newest().state !== 'claimed') throw new Error(`the server says ${qr.newest().state}`);
       tap(await spot(dev, page, '#consent-yes'));

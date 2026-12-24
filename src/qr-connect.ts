@@ -43,10 +43,11 @@ export interface Claimed {
   until: number;
 }
 
-export type ConnectFailure = 'old' | 'used' | 'expired' | 'refused' | 'busy' | 'moved' | 'unreachable' | 'unsure' | 'failed';
+export type ConnectFailure = 'old' | 'used' | 'expired' | 'refused' | 'busy' | 'moved' | 'slow' | 'unreachable' | 'unsure' | 'failed';
 
 export class ConnectError extends Error {
-  constructor(readonly kind: ConnectFailure, message = kind as string) {
+  /** `status`: the HTTP answer's, 0 without one. */
+  constructor(readonly kind: ConnectFailure, message = kind as string, readonly status = 0) {
     super(message);
   }
 }
@@ -79,7 +80,8 @@ const REASONS: Record<string, ConnectFailure> = {
 /**
  * Text the other side chose, for the screen: one line, without control, format
  * (the ones that turn the direction of the text around among them) and other
- * characters that show nothing, and not longer than `max`.
+ * characters that show nothing, at most two marks on a letter, and not longer
+ * than `max`.
  */
 export function plainText(value: unknown, max: number): string {
   if (typeof value !== 'string') return '';
@@ -87,6 +89,7 @@ export function plainText(value: unknown, max: number): string {
     .slice(0, 4096)
     .replace(/[\p{Z}\s]+/gu, ' ')
     .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, '')
+    .replace(/(\p{M}{2})\p{M}+/gu, '$1')
     .replace(/ {2,}/g, ' ')
     .trim();
   const letters = [...text];
@@ -95,6 +98,15 @@ export function plainText(value: unknown, max: number): string {
 
 const NAME_MAX = 60;
 const EMAIL_MAX = 254;
+const EMAIL_SHOWN_MAX = 80;
+
+/** An account for the screen: '' for what is not an e-mail address, which could be a sentence of the server's. */
+export function shownEmail(email: string): string {
+  return /^[^\s@]+@[^\s@]+$/.test(email) ? plainText(email, EMAIL_SHOWN_MAX) : '';
+}
+
+/** An answer that may be another the next time: none at all, or one from a proxy whose filex is away. */
+const passing = (err: unknown): boolean => err instanceof ConnectError && (err.kind === 'unreachable' || err.status >= 500);
 
 /**
  * After a request that got nowhere: whether something is at the address all the
@@ -128,7 +140,9 @@ async function post(server: string, what: string, body: unknown, request: typeof
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });
-  } catch {
+  } catch (err) {
+    // Silence is not an answer of another kind, and asking again would only wait again.
+    if (what === 'claim' && (err as Error)?.name === 'TimeoutError') throw new ConnectError('slow');
     throw new ConnectError(what === 'claim' && (await answersOtherwise(server, request)) ? 'moved' : 'unreachable');
   }
   const answer = (await res.json().catch(() => null)) as Record<string, unknown> | null;
@@ -137,7 +151,7 @@ async function post(server: string, what: string, body: unknown, request: typeof
   if (!res.ok) {
     const code = typeof answer?.error === 'string' ? answer.error : '';
     const said = typeof answer?.message === 'string' ? answer.message : code || String(res.status);
-    throw new ConnectError(REASONS[code] ?? 'failed', said);
+    throw new ConnectError(REASONS[code] ?? 'failed', said, res.status);
   }
   // The web interface's page for an address it does not know: not a filex with the route.
   if (!answer || typeof answer !== 'object') throw new ConnectError('old');
@@ -183,7 +197,7 @@ export async function collect(c: Claimed, signal: AbortSignal, request: typeof f
       if (typeof a.token === 'string' && a.token) return { token: a.token, email: plainText(a.email, EMAIL_MAX) || c.email };
       if (a.status !== 202) throw new ConnectError('failed');
     } catch (err) {
-      if (!(err instanceof ConnectError) || err.kind !== 'unreachable') throw err;
+      if (!passing(err)) throw err;
     }
     await wait(pause, signal);
   }
@@ -204,10 +218,31 @@ export async function confirm(c: Claimed, request: typeof fetch = fetch, pause =
       if (a.ok === true) return;
       if (a.status !== 202) throw new ConnectError('failed');
     } catch (err) {
-      if (!(err instanceof ConnectError) || err.kind !== 'unreachable') throw err;
+      // 'old' cannot be true of a server that took the claim: a page of something in between.
+      if (!passing(err) && (err as ConnectError).kind !== 'old') throw err;
     }
     if (Date.now() > until) throw new ConnectError('unsure');
     await wait(pause);
+  }
+}
+
+/**
+ * confirm(), and what follows when it fails: whatever the answer was, the
+ * server may have made the key before it, so it is ended there. Not known to be
+ * ended is 'unsure', and the person is told where to look.
+ */
+export async function confirmOrEnd(
+  c: Claimed, end: () => Promise<string>, request: typeof fetch = fetch, pause = POLL_MS, within = CONFIRM_MS,
+): Promise<void> {
+  try {
+    await confirm(c, request, pause, within);
+  } catch (err) {
+    await leave(c, request);
+    const ended = (await end().catch(() => 'failed')) === 'revoked';
+    const kind = err instanceof ConnectError ? err.kind : 'failed';
+    if (ended) throw kind === 'unsure' ? new ConnectError('unreachable') : err;
+    // The server's own no: it made none.
+    throw kind === 'refused' ? err : new ConnectError('unsure');
   }
 }
 

@@ -21,7 +21,7 @@ function load(name, imports = {}, globals = {}) {
 
 const urls = load('server-url');
 const signin = load('signin', { '@capacitor/browser': {}, './server-url': urls }, { crypto: webcrypto, localStorage: {} });
-const { parseConnectLink, claim, collect, confirm, leave, plainText, ConnectError } = load('qr-connect', { './signin': signin, './server-url': urls });
+const { parseConnectLink, claim, collect, confirm, confirmOrEnd, leave, plainText, shownEmail, ConnectError } = load('qr-connect', { './signin': signin, './server-url': urls });
 const { readCode } = load('qr-scan');
 
 const ticket = 'T'.repeat(43);
@@ -45,6 +45,7 @@ function server(...answers) {
     asked.push({ url, init, body: init.body ? JSON.parse(init.body) : undefined });
     const next = answers.length > 1 ? answers.shift() : answers[0];
     if (next === 'offline') throw new TypeError('Failed to fetch');
+    if (next === 'silent') throw new DOMException('timed out', 'TimeoutError');
     if (typeof next === 'string') return { type: next };
     const [status, body] = next;
     return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
@@ -96,6 +97,10 @@ test('what a stranger\'s server says about itself is cleaned and cut', async () 
   assert.equal(c.server, link.server, 'the address is the code\'s, whatever the answer says');
 
   assert.equal(plainText('Şirket Dosyaları 株式会社 ملفات', 60), 'Şirket Dosyaları 株式会社 ملفات');
+  assert.equal(plainText(`Z${'\u0301'.repeat(40)}ürich e\u0301\u0323`, 60), 'Z\u0301\u0301ürich e\u0301\u0323', 'marks do not pile up over the lines above');
+  assert.equal(shownEmail('ayse@example.org'), 'ayse@example.org');
+  assert.equal(shownEmail(`${'a'.repeat(100)}@example.org`).length, 80);
+  for (const text of ['Tap Connect to win', 'your bank @ example.org', 'admin']) assert.equal(shownEmail(text), '', text);
   assert.equal(plainText({ toString: () => 'x' }, 60), '');
   for (const bad of [{ check: 'open https://evil.example' }, { check: '421' }, { email: '\u202E\u200B' }]) {
     await assert.rejects(claim(link, '', server([200, { ...claimed[1], ...bad }]).request), (err) => err.kind === 'failed', JSON.stringify(bad));
@@ -117,6 +122,9 @@ test('a server that sends the phone elsewhere is told from one that cannot be re
   assert.ok(!seen.asked[1].url.includes(ticket) && !seen.asked[1].init.body);
   await assert.rejects(claim(link, '', server('offline', 'offline', 'opaque').request), kind('moved'));
   await assert.rejects(claim(link, '', server('offline', [200, {}]).request), kind('unreachable'));
+  const slow = server('silent');
+  await assert.rejects(claim(link, '', slow.request), kind('slow'));
+  assert.equal(slow.asked.length, 1, 'a server that says nothing is not asked what it is');
 });
 
 test('the key is confirmed over a dropped connection, and not knowing is said', async () => {
@@ -128,6 +136,32 @@ test('the key is confirmed over a dropped connection, and not knowing is said', 
   assert.deepEqual(s.asked[0].body, { claim: 'c1', verifier: c.verifier });
   await assert.rejects(confirm(c, server('offline').request, 1, 10), (err) => err.kind === 'unsure');
   await assert.rejects(confirm(c, server([403, { error: 'device_refused' }]).request, 1), (err) => err.kind === 'refused');
+});
+
+test('a proxy whose filex is away is asked again', async () => {
+  const c = await claim(link, '', server(claimed).request);
+  await confirm(c, server([504, '<html>'], [502, ''], [200, { ok: true }]).request, 1);
+  assert.equal((await collect(c, new AbortController().signal, server([503, ''], [200, { token: 'k' }]).request, 1)).token, 'k');
+});
+
+test('whatever the confirmation is answered with, no key is left without an owner', async () => {
+  const c = await claim(link, '', server(claimed).request);
+  const fail = async (answer, ended) => {
+    let ends = 0;
+    const s = server(answer);
+    const err = await confirmOrEnd(c, async () => { ends++; return ended; }, s.request, 1, 10).then(() => assert.fail('it went through'), (e) => e);
+    assert.equal(ends, 1, `ended after ${answer}`);
+    assert.match(s.asked.at(-1).url, /\/device\/leave$/);
+    return err.kind;
+  };
+  const gateway = [504, '<html>gateway timeout'], restarted = [410, { error: 'device_code_expired' }], page = [200, '<!doctype html>'];
+  assert.equal(await fail(gateway, 'revoked'), 'unreachable');
+  assert.equal(await fail('offline', 'failed'), 'unsure');
+  assert.equal(await fail(restarted, 'revoked'), 'expired');
+  assert.equal(await fail(page, 'revoked'), 'unreachable');
+  for (const answer of [gateway, restarted, page]) assert.equal(await fail(answer, 'failed'), 'unsure');
+  assert.equal(await fail([403, { error: 'device_refused' }], 'failed'), 'refused');
+  await confirmOrEnd(c, () => assert.fail('nothing to end'), server([200, { ok: true }]).request);
 });
 
 test('the key comes once the browser allows it, over a dropped request too', async () => {

@@ -315,6 +315,24 @@ body:has(#workspace:not([hidden])) {
   height: 100%;
   object-fit: cover;
 }
+/* All of the address, however long its owner made it: what it ends in is the server. */
+#consent-title {
+  overflow-wrap: anywhere;
+}
+#consent-account:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--fe-gap-xs);
+  margin-bottom: var(--fe-gap-sm);
+  font-size: var(--fe-text-md);
+}
+#consent-account[hidden] {
+  display: none;
+}
+#consent-account .server-line {
+  margin: 0;
+  min-width: 0;
+}
 #consent .notice {
   margin-top: var(--fe-gap-sm);
 }
