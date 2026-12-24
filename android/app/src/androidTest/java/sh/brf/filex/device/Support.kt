@@ -6,12 +6,17 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.service.notification.StatusBarNotification
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
 import sh.brf.filex.FilexNativePlugin
 import sh.brf.filex.sync.FolderSchedule
 
@@ -69,3 +74,37 @@ fun shell(command: String): String =
     InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command).let { fd ->
         ParcelFileDescriptor.AutoCloseInputStream(fd).use { it.readBytes().toString(Charsets.UTF_8) }
     }
+
+/** The account saved on this phone without the lock, as the plugin's saveToken stores its key, and opened once. */
+fun Person.signedInHere() = signedInHere(account, token)
+
+fun signedInHere(account: String, token: String, server: String = DeviceEnv.server) {
+    val alias = "filex.token.v1"
+    val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val key = (store.getEntry(alias, null) as KeyStore.SecretKeyEntry?)?.secretKey
+        ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+        }.generateKey()
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+        init(Cipher.ENCRYPT_MODE, key)
+        updateAAD("$account\n$server".toByteArray(Charsets.UTF_8))
+    }
+    val sealed = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
+    val b64 = Base64.getEncoder()
+    val name = "t." + Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(MessageDigest.getInstance("SHA-256").digest(account.toByteArray(Charsets.UTF_8)))
+    check(
+        DeviceEnv.context.getSharedPreferences("filex.tokens", Context.MODE_PRIVATE).edit()
+            .putString(name, "v2:${b64.encodeToString(cipher.iv)}:${b64.encodeToString(sealed)}")
+            .putString("$name.url", server)
+            .commit(),
+    )
+    check(FilexNativePlugin.tokenAtHand(DeviceEnv.context, account) == token) { "the stored key does not open" }
+    DeviceEnv.sync.know(account, server)
+}

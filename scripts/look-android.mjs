@@ -39,7 +39,7 @@ const prefix = args.prefix ?? '';
 const only = new Set((args.only ?? 'start,live,waiting,files,share,saved,offline,signedout,lock').split(',').map((s) => s.trim()));
 mkdirSync(args.out, { recursive: true });
 const dev = device(args.serial, args.adb);
-const { sh, screen, tap, longPress, fill, until, keyboardDown, focus } = dev;
+const { sh, screen, tap, longPress, fill, until, keyboardDown, focus, lower } = dev;
 const address = args.server.replace(/\/$/, '');
 const emulator = sh('getprop', 'ro.kernel.qemu').trim() === '1';
 let failures = 0;
@@ -104,6 +104,20 @@ async function typeAddress(value) {
   await keyboardDown();
   await clearSelection();
 }
+/** Two saves of other apps, as sync/Edits.kt keeps them, for the picture. They reach the server later: into Docs, where they move nothing in the list. */
+function waitingSaves() {
+  if (!emulator) return;
+  const home = `/data/data/${APP}`;
+  const id = sh('su', '0', 'cat', `${home}/shared_prefs/filex.sync.xml`).match(/name="a\.([0-9a-f-]{36})"/)?.[1];
+  if (!id) return console.log('NOTE=no account for the waiting saves');
+  const edits = `${home}/files/sync/edits`;
+  [['Budget 2027 with every department and its notes.ods', {}], ['Minutes.odt', { doubt: true }]].forEach(([name, over], n) => {
+    const at = `${edits}/00000000-0000-4000-8000-00000000000${n}`;
+    const about = Buffer.from(JSON.stringify({ account: id, path: `Files://Docs/${name}`, base: '1:1', made: Date.now(), open: false, ...over })).toString('base64');
+    sh(`su 0 sh -c 'mkdir -p ${at} && echo ${about} | base64 -d > ${at}/about.json && echo x > ${at}/content'`);
+  });
+  sh(`su 0 sh -c 'chown -R $(stat -c %u:%g ${home}) ${edits} && restorecon -RF ${home}/files/sync'`);
+}
 /** The file view, its first-run tour skipped. */
 async function fileView() {
   await until('the file list', (nodes) => nodes.some((n) => n.pkg === APP && n.text === 'readme.txt') && nodes, 40, async (nodes) => {
@@ -155,7 +169,7 @@ try {
     await shot('connect');
     // An address nobody answers: the waiting state, then the error under the form.
     await typeAddress('10.255.255.1:5212');
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await sleep(1800);
     await shot('loading');
     await until('the error after the address timed out', connectShown, 45);
@@ -188,7 +202,7 @@ try {
     if (emulator) sh('pm', 'clear', 'com.android.chrome');
     if (!byId('pair')(screen())) { fresh(); await toConnect(); }
     await typeAddress(address);
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await until('the browser', () => !focus().startsWith(`${APP}/`) && focus().includes('/'), 30);
     await sleep(1500);
     sh('input', 'keyevent', '4');
@@ -208,7 +222,7 @@ try {
     await typeAddress(address);
     const lock = byId('biometric')(screen());
     if (lock?.checked) tap(lock);
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await signInThroughBrowser(dev, { email: args.email, password });
     await fileView();
     await shot('explorer');
@@ -237,6 +251,7 @@ try {
     await until('the status line', (nodes) => { const n = byId('transfer')(nodes); return shown(n) && n; }, 20);
     await shot('toast');
     await sleep(5500);
+    waitingSaves();
     await menu('menu-offline');
     // Shot either way, so the phases after this one start from the file view.
     const listed = await until('the saved file', (nodes) => nodes.some((n) => n.pkg === APP && n.text.includes('readme.txt') && n.cls === 'Button'), 10)
@@ -345,7 +360,7 @@ try {
     await typeAddress(address);
     const lock = await until('the lock choice', byId('biometric'), 10);
     if (!lock.checked) tap(lock);
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await signInThroughBrowser(dev, { email: args.email, password, unlock: enterPin });
     await fileView();
     // A new start opens the account behind its lock; the prompt is turned away.

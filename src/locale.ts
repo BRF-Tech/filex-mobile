@@ -1,3 +1,4 @@
+import { languageTag, packTexts } from './pack-texts';
 import { serverUrl } from './server-url';
 import type { Language } from './strings';
 
@@ -9,12 +10,13 @@ import type { Language } from './strings';
  * language is never written to the account: it stays free to follow the phone.
  *
  * The server's language packs carry the app's texts beside the file view's
- * (`mobile.*`). The last language is kept on the phone, so the app also speaks
- * it without a connection, on the lock screen and in a notification.
+ * (`mobile.*`, as far as src/pack-texts.ts lets them). The last language of
+ * each account is kept on the phone, so the app also speaks it without a
+ * connection, on the lock screen and in a notification; it goes with the account.
  */
 
 const BUILT_IN = ['en', 'tr'];
-const KEPT = 'filex.mobile.language';
+const KEPT = 'filex.mobile.language|';
 
 /** users.locale out of `GET /api/auth/me`; '' when the account holds none. */
 export function accountLocaleOf(me: unknown): string {
@@ -88,8 +90,8 @@ export async function readLanguage(
   ]);
   if (!me || !branding) return null;
   const packs = (Array.isArray(branding.ui_locales) ? branding.ui_locales as { code?: unknown; rtl?: unknown }[] : [])
-    .filter((row) => typeof row?.code === 'string')
-    .map((row) => ({ code: String(row.code).toLowerCase(), rtl: row.rtl === true }));
+    .map((row) => ({ code: languageTag(row?.code), rtl: row?.rtl === true }))
+    .filter((row) => row.code);
   const fallback = typeof capabilities?.default_locale === 'string' ? capabilities.default_locale : '';
   const code = chooseLocale([picked.now, accountLocaleOf(me), picked.before], phone, { packs, fallback });
   const pack = packs.find((one) => one.code === code);
@@ -97,30 +99,24 @@ export async function readLanguage(
   const answer = await read(server, `/api/public/ui-locales/${encodeURIComponent(code)}`, request);
   // Not a word of the pack: better the texts of the last time than English for one lost request.
   if (!answer) return null;
-  return { code, rtl: pack.rtl, strings: ownTexts(answer.strings) };
+  return { code, rtl: pack.rtl, strings: packTexts(answer.strings) };
 }
 
-/** The app's own texts in a pack; an empty one is not translated yet. */
-function ownTexts(all: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, text] of Object.entries((all ?? {}) as Record<string, unknown>)) {
-    if (/^mobile\.[\w.]+$/.test(key) && typeof text === 'string' && text.trim()) out[key] = text;
-  }
-  return out;
-}
-
-/** The language of the last time; null when there is none. */
-export function keptLanguage(): Language | null {
+/** The language this account (src/account.ts keyOf) was last spoken to in; null when there is none. */
+export function keptLanguage(account: string): Language | null {
   try {
-    const kept = JSON.parse(localStorage.getItem(KEPT) ?? 'null') as Partial<Language> | null;
-    if (!kept || typeof kept.code !== 'string' || !kept.code) return null;
-    return { code: kept.code, rtl: kept.rtl === true, strings: ownTexts(kept.strings) };
+    const kept = JSON.parse(localStorage.getItem(KEPT + account) ?? 'null') as Partial<Language> | null;
+    const code = languageTag(kept?.code);
+    return code ? { code, rtl: kept?.rtl === true, strings: packTexts(kept?.strings) } : null;
   } catch {
     return null;
   }
 }
 
-export function keepLanguage(language: Language | null): void {
-  if (language) localStorage.setItem(KEPT, JSON.stringify(language));
-  else localStorage.removeItem(KEPT);
+/** null forgets it. */
+export function keepLanguage(account: string, language: Language | null): void {
+  try {
+    if (language) return localStorage.setItem(KEPT + account, JSON.stringify(language));
+  } catch { /* No room: spoken now, asked for again next time. */ }
+  localStorage.removeItem(KEPT + account);
 }

@@ -39,13 +39,17 @@ advertising, no advertising ID, no tracking and no crash reporting service.
   Your server's own web interface, when you open it in the app, loads what that
   server tells it to, as in a browser.
 - **To apps you choose:** a file you share with or open in another app goes to
-  that app.
+  that app. Your server's folders are in the phone's Files app: another app
+  reads one of their files only when you pick it there. You can turn this off in
+  the app's settings, and signing out takes back what apps were given.
 - **To your browser:** signing in opens your server's own page in your phone's
   browser.
 
 ## What stays on the phone
 
 - The address of each server you add and the account's name.
+- The language each account speaks and, from your server's language pack, the
+  app's texts in it.
 - The account's key, in the Android Keystore. You can lock it behind your
   fingerprint, face or screen lock.
 - Files you save offline and folders you keep on the phone.
@@ -53,6 +57,9 @@ advertising, no advertising ID, no tracking and no crash reporting service.
   background, a key of its own that opens that folder only. These work while
   the account is locked, so they are kept without the lock.
 - A copy of a file you upload in the background, until the server has it.
+- A file you open through the Files app, until room is needed or the account
+  locks. A file another app saves there, until the server has it, also while the
+  account is locked; the app does not encrypt that copy itself.
 
 They stay until you remove them. Removing an account deletes them from the
 phone and revokes its keys on servers that support this. Uninstalling the app
@@ -86,6 +93,9 @@ policy applies.
   settings): only when your server is on your local network, asked before the
   app connects to it. The app connects to your server and does not look for
   other devices.
+- **Camera:** only when you tap Scan a code to connect the phone to your filex.
+  The picture is looked at on the phone and is neither kept nor sent. You can
+  type the server's address instead.
 - **Photos and videos**, and the place stored in a photo: only for the camera
   backup, asked when you turn it on.
 - Granted at install: internet and network state, and what background work needs
@@ -133,13 +143,17 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
   draw.io adresiyle açılır. Sunucunuzun kendi web arayüzünü uygulamada açarsanız
   o arayüz, tarayıcıda olduğu gibi sunucunuzun belirlediği şeyleri yükler.
 - **Seçtiğiniz uygulamalara:** başka bir uygulamayla paylaştığınız ya da orada
-  açtığınız dosya o uygulamaya gider.
+  açtığınız dosya o uygulamaya gider. Sunucunuzun klasörleri telefonun Dosyalar
+  uygulamasında görünür: başka bir uygulama oradaki bir dosyayı yalnız siz
+  seçince okur. Bunu uygulamanın ayarlarından kapatabilirsiniz; hesaptan çıkınca
+  uygulamalara verilen izinler geri alınır.
 - **Tarayıcınıza:** oturum açarken sunucunuzun kendi sayfası telefonunuzun
   tarayıcısında açılır.
 
 ## Telefonda kalanlar
 
 - Eklediğiniz her sunucunun adresi ve hesabın adı.
+- Her hesabın dili ve sunucunuzun dil paketinden uygulamanın o dildeki metinleri.
 - Hesabın anahtarı, Android Keystore'da. İsterseniz parmak izi, yüz ya da ekran
   kilidiyle kilitlersiniz.
 - Çevrimdışı sakladığınız dosyalar ve telefonda tuttuğunuz klasörler.
@@ -147,6 +161,9 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
   yalnız o klasörü açan ayrı bir anahtar. Bunlar hesap kilitliyken de çalışır,
   bu yüzden kilitsiz saklanır.
 - Arka planda yüklediğiniz dosyanın, sunucuya ulaşana kadar bir kopyası.
+- Dosyalar uygulamasından açtığınız dosya, yer gerekene ya da hesap kilitlenene
+  kadar. Başka bir uygulamanın oraya kaydettiği dosya, hesap kilitliyken de,
+  sunucuya ulaşana kadar; uygulama bu kopyayı ayrıca şifrelemez.
 
 Siz kaldırana kadar dururlar. Hesabı kaldırınca telefondan silinir, anahtarları
 da bunu destekleyen sunucularda iptal edilir. Uygulamayı silmek hepsini siler.
@@ -180,6 +197,9 @@ kendi gizlilik politikası geçerlidir.
 - **Yerel ağ** (Android 17 ve sonrası; telefonun ayarlarında "Yakındaki
   cihazlar"): yalnız sunucunuz yerel ağınızdaysa, uygulama ona bağlanmadan önce
   sorulur. Uygulama sunucunuza bağlanır, başka cihaz aramaz.
+- **Kamera:** yalnız telefonu filex'inize bağlamak için Kod okut'a dokunduğunuzda.
+  Görüntü telefonda incelenir; saklanmaz, gönderilmez. Kod okutmak yerine
+  sunucunun adresini yazabilirsiniz.
 - **Fotoğraflar ve videolar** ile fotoğrafın içindeki konum: yalnız kamera yedeği
   için, siz yedeği açarken sorulur.
 - Kurulumda verilenler: internet ve ağ durumu, bir de arka plan işlerinin
@@ -215,9 +235,16 @@ part with the running relay's logs first.
   asks for `https://www.apple.com`. No photo and nothing about you goes there. /
   iOS'ta kamera yedeği internete erişilip erişilmediğini anlamak için
   `https://www.apple.com` adresine sorar. Oraya fotoğraf ya da size ait bilgi gitmez.
-- Permissions: Face ID, only to unlock an account you chose to lock; camera, only
-  when you take a photo to upload. / Face ID, yalnız kilitlemeyi seçtiğiniz hesabı
-  açmak için; kamera, yalnız yüklemek üzere fotoğraf çekerken.
+- The Files app on iPhone: the whole server is there only after you turn it on in
+  the app and in Files, and not for an account behind the lock; folders you keep
+  are there also while the account is locked. / iPhone'da Dosyalar uygulaması:
+  sunucunun tamamı yalnız siz hem uygulamada hem Dosyalar'da açınca görünür,
+  kilitli hesapta görünmez; telefonda tuttuğunuz klasörler hesap kilitliyken de
+  oradadır.
+- Permissions: Face ID, only to unlock an account you chose to lock; camera, also
+  when you take a photo or video to upload, which goes to your server. / Face ID,
+  yalnız kilitlemeyi seçtiğiniz hesabı açmak için; kamera, ayrıca yüklemek üzere
+  fotoğraf veya video çekerken; çektiğiniz dosya sunucunuza gider.
 - Notifications:
 
 - **iPhone and iPad:** Apple delivers notifications only from the app's

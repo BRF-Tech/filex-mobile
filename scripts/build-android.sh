@@ -126,6 +126,7 @@ unit_dir() {
 # until it is named here, in PRIVACY.md and in docs/store/forms.md.
 PERMISSIONS='android.permission.ACCESS_LOCAL_NETWORK
 android.permission.ACCESS_NETWORK_STATE
+android.permission.CAMERA
 android.permission.INTERNET
 android.permission.POST_NOTIFICATIONS
 android.permission.RECEIVE_BOOT_COMPLETED

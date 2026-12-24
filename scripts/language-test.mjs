@@ -136,10 +136,14 @@ function englishView(seen) {
 const fixture = (code) => JSON.parse(readFileSync(new URL(`../tests/fixtures/mobile-${code}.json`, import.meta.url), 'utf8'));
 const DE = fixture('de');
 const AR = fixture('ar');
+/** The questions of the lock and of signing out: the app's own words, whatever a pack has (src/own-words.ts). */
+const OWN = { prompt: 'Unlock filex', unlock: 'Unlock', title: 'filex is locked', signOut: 'Sign out of this account on this phone? Where the server allows it, the phone’s key there is revoked too.' };
 /** The shell in a pack's words, and in English where the pack has none. */
 const shellIn = (seen, pack) => [
-  ...['uploadBackground', 'offline', 'switchAccount', 'signOut'].map((key) => same(`the app's ${key}`, seen.shell[key], pack[`mobile.${key}`])),
+  ...['uploadBackground', 'offline', 'switchAccount'].map((key) => same(`the app's ${key}`, seen.shell[key], pack[`mobile.${key}`])),
   same('a text the pack lacks', seen.shell.savedAccounts, 'Saved accounts'),
+  // The packs have these too: the app keeps its own.
+  same('the app’s own word', seen.shell.signOut, 'Sign out'), same('the answer no', seen.shell.cancel, 'Cancel'),
 ];
 
 const people = [];
@@ -330,15 +334,15 @@ await step('LOCKED', async () => {
   await fresh('en-US', who.locked, { lock: true });
   stop();
   start();
-  const prompt = await until('the lock', (nodes) => nodes.find((n) => n.pkg !== APP && [DE['mobile.android.unlock'], 'Unlock filex'].includes(n.text)), 40);
+  const prompt = await until('the lock', (nodes) => nodes.find((n) => n.pkg !== APP && [OWN.prompt, DE['mobile.android.unlock']].includes(n.text)), 40);
   picture('de-lock-prompt');
   sh('input', 'keyevent', '4');
   const unlock = await until('the lock screen', visible('unlock'), 20);
   await sleep(500);
   picture('de-locked');
   const seen = await look();
-  all([same('the prompt', prompt.text, DE['mobile.android.unlock']), same('the button', unlock.text, DE['mobile.unlock']),
-    same('the title', seen.shell.lockedTitle, DE['mobile.lockedTitle'])]);
+  all([same('the prompt', prompt.text, OWN.prompt), same('the button', unlock.text, OWN.unlock),
+    same('the title', seen.shell.lockedTitle, OWN.title), same('the other way', seen.shell.otherAccount, DE['mobile.otherAccount'])]);
 }, 'PREPARE');
 sh('locksettings', 'clear', '--old', pin);
 
@@ -374,13 +378,48 @@ await step('FORGOTTEN', async () => {
   await files();
   tap(await until('the menu', visible('menu-button'), 10));
   tap(await until('sign out', visible('workspace-signout'), 10));
-  tap(await until('the question', visible('ask-yes'), 10));
+  const yes = await until('the question', visible('ask-yes'), 10);
+  picture('rtl-question');
+  const asked = await inPage((page) => page.evaluate("document.querySelector('#ask-text').textContent + '|' + document.querySelector('#ask-no').textContent"));
+  tap(yes);
   await until('Connect', visible('server'), 40);
   await sleep(500);
   picture('en-forgotten');
   const seen = await look();
-  all([same('the app', seen.shell.title, 'Connect to your filex'), same('lang', seen.lang, 'en'), same('the direction', seen.dir, 'ltr')]);
+  all([same('the question', asked, `${OWN.signOut}|Cancel`), same('its answer', yes.text, 'Sign out'),
+    same('the app', seen.shell.title, 'Connect to your filex'), same('lang', seen.lang, 'en'), same('the direction', seen.dir, 'ltr')]);
 }, 'RTL');
+
+/** Out of the file view, to the accounts and Connect. */
+async function toAccounts() {
+  tap(await until('the menu', visible('menu-button'), 10));
+  tap(await until('the accounts', visible('switch-account'), 10));
+  tap(await until('the question', visible('ask-yes'), 10));
+  await until('Connect', visible('server'), 30);
+  await sleep(500);
+}
+await step('TWO', async () => {
+  await fresh('en-US', who.arabic);
+  await toAccounts();
+  await signIn(who.german);
+  const second = await look();
+  // The second account goes: its words with it, the first one keeps its own.
+  tap(await until('the menu', visible('menu-button'), 10));
+  tap(await until('sign out', visible('workspace-signout'), 10));
+  tap(await until('the question', visible('ask-yes'), 10));
+  await until('Connect', visible('server'), 40);
+  await sleep(500);
+  const between = await look();
+  picture('two-between');
+  const row = screen().find((n) => n.pkg === APP && n.text.includes(who.arabic.email));
+  if (!row) throw new Error('the first account is not listed');
+  tap(row);
+  await files();
+  const first = await look();
+  picture('two-first');
+  all([...shellIn(second, DE), same('lang', second.lang, 'de'), same('after signing out', between.shell.offline, 'Offline files'), same('lang', between.lang, 'en'),
+    same('the direction', between.dir, 'ltr'), ...shellIn(first, AR), same('lang', first.lang, 'ar'), same('the direction', first.dir, 'rtl')]);
+}, 'PREPARE');
 
 await step('DEFAULT', async () => {
   const set = await api.call('PATCH', '/api/admin/instance-settings', { cookie: admin, body: { 'instance.default_locale': 'de' } });

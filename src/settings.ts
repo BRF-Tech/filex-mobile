@@ -6,7 +6,7 @@
  * answered, never what was only asked for.
  */
 import { Capacitor } from '@capacitor/core';
-import { FilexNative, hasNative, type BackupState, type PushState, type SyncOptions } from './native';
+import { FilexNative, hasNative, type BackupState, type FilesAppState, type PushState, type SyncOptions } from './native';
 import { s, spokenCode } from './strings';
 
 interface Host {
@@ -57,6 +57,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   let backup: BackupState | null = null;
   let push: PushState | null = null;
   let sync: SyncOptions | null = null;
+  let files: FilesAppState | null = null;
   let busy = false;
   let wired = false;
 
@@ -64,7 +65,8 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   function title(): void {
     const without = !!backup && !backup.supported;
     const words = without ? s.settingsNoBackup : s.settings;
-    $('set-wifi-hint').textContent = without ? s.setWifiHintNoBackup : s.setWifiHint;
+    // On iOS the system decides when such a save goes.
+    $('set-wifi-hint').textContent = [without ? s.setWifiHintNoBackup : s.setWifiHint, Capacitor.getPlatform() === 'ios' ? '' : s.setWifiSaves].join(' ').trim();
     // Android copies the camera folder, iOS the whole photo library (BackupPhotos.swift).
     $('set-backup-hint').textContent = Capacitor.getPlatform() === 'ios' ? s.setBackupHintIos : s.setBackupHint;
     $('settings-title').textContent = words;
@@ -83,6 +85,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     $('set-backup').hidden = !backup?.supported;
     $('set-push').hidden = !push?.supported;
     $('set-sync').hidden = !sync;
+    $('set-files').hidden = !files;
     if (backup) {
       box('set-backup-on').checked = backup.enabled;
       $('set-folder').textContent = backup.folder;
@@ -103,6 +106,11 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     if (sync) box('set-wifi').checked = sync.wifiOnly;
     for (const control of $('settings-body').querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) control.disabled = busy;
     if (sync?.wifiOnly) box('set-backup-wifi').disabled = true;
+    if (files) {
+      box('set-files-on').checked = files.enabled;
+      box('set-files-on').disabled = busy || !files.supported;
+      $('set-files-hint').textContent = files.supported ? s.setFilesHint : s.setFilesLocked;
+    }
   }
 
   /** One change at a time; a refusal is said and the switches go back to what holds. */
@@ -154,6 +162,9 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
       // Why it did not turn on stands under the switch, below the screen's edge on a small phone.
       if (!$('set-push-why').hidden) $('set-push-why').scrollIntoView({ block: 'nearest' });
     }));
+    on('set-files-on', (enabled) => void change(async (account) => {
+      files = await FilexNative.setFilesApp({ account, enabled });
+    }));
     on('set-wifi', (wifiOnly) => void change(async (accountId) => {
       sync = await FilexNative.setSyncOptions({ wifiOnly });
       backup = await FilexNative.getBackup({ accountId }).catch(() => backup);
@@ -174,10 +185,11 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     if (!wired) wire();
     $('settings-error').textContent = '';
     // A build without one of them refuses the call: that part stays hidden.
-    [backup, push, sync] = await Promise.all([
+    [backup, push, sync, files] = await Promise.all([
       FilexNative.getBackup({ accountId }).catch(() => null),
       FilexNative.getPush({ accountId }).catch(() => null),
       FilexNative.getSyncOptions().catch(() => null),
+      FilexNative.getFilesApp({ account: accountId }).catch(() => null),
     ]);
     if (host.account() !== accountId) return;
     paint();

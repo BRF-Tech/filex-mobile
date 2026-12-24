@@ -161,7 +161,16 @@ export function device(serial, adbPath, { pin } = {}) {
 
   const screenshot = () => adb('exec-out', 'screencap', '-p').raw;
 
-  return { adb, sh, screen, tap, longPress, keyboardDown, type, fill, until, focus, screenshot, lockScreen, unlockScreen };
+  /** Moves Connect down or up, as `until`'s `act`: with a few accounts saved the address, and on a small screen the buttons, are past its edge. */
+  const scrollConnect = (from, to) => async (nodes) => {
+    if (!['accounts', 'scan-open', 'server', 'pair', 'consent-email'].some((id) => shown(byId(id)(nodes)))) return;
+    const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
+    sh('input', 'swipe', ...[width / 2, height * from, width / 2, height * to, 400].map((n) => String(Math.round(n))));
+  };
+  const lower = scrollConnect(0.8, 0.35);
+  const upper = scrollConnect(0.35, 0.8);
+
+  return { adb, sh, screen, tap, longPress, keyboardDown, type, fill, until, focus, screenshot, lockScreen, unlockScreen, lower, upper };
 }
 
 /**

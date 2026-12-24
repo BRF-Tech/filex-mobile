@@ -35,7 +35,7 @@ const password = args['password-file'] ? readFileSync(args['password-file'], 'ut
 if (args.out) mkdirSync(args.out, { recursive: true });
 let failed = false;
 const dev = device(args.serial, args.adb);
-const { adb, sh, screen, tap, fill, until, keyboardDown } = dev;
+const { adb, sh, screen, tap, fill, until, keyboardDown, lower } = dev;
 
 /** Runs a step and saves its screenshot; INSTALL saves none, as the app is not in front yet. */
 async function step(name, fn, shot = true) {
@@ -96,7 +96,7 @@ if (ok) {
     fill(await until('the address field', byId('server'), 10), args.server);
     await sleep(500);
     await keyboardDown();
-    tap(await until('Continue in the browser', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
+    tap(await until('Continue in the browser', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     const started = Date.now();
     await signInThroughBrowser(dev, { email: args.email, password });
     return `return=${((Date.now() - started) / 1000).toFixed(1)}s`;

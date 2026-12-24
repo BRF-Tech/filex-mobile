@@ -86,6 +86,11 @@ class BackgroundNotifier(context: Context) {
 
     fun outcomeGone(tag: String) = manager.cancel(tag, OUTCOME_ID)
 
+    /** Every outcome whose tag begins with [start]. */
+    fun outcomesGone(start: String) {
+        for (shown in manager.activeNotifications) if (shown.id == OUTCOME_ID && shown.tag.orEmpty().startsWith(start)) outcomeGone(shown.tag)
+    }
+
     private fun builder(channel: String, title: String, text: String, publicText: Int): Notification.Builder {
         val icon = if (channel == PROGRESS) android.R.drawable.stat_sys_upload else android.R.drawable.stat_notify_error
         val public = Notification.Builder(context, channel)

@@ -29,5 +29,6 @@
   "mobile.android.upload_done_text": "{n} Dateien sind auf dem Server.",
   "mobile.android.upload_done_text_one": "{n} Datei ist auf dem Server.",
   "mobile.android.sync_channel_progress": "Ordnersynchronisierung",
-  "mobile.android.push_channel": "Mitteilungen von Ihrem Server"
+  "mobile.android.push_channel": "Mitteilungen von Ihrem Server",
+  "mobile.android.upload_failed_title": "Upload braucht Sie"
 }

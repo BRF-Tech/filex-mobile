@@ -8,12 +8,16 @@ import android.net.NetworkCapabilities
 import android.net.RouteInfo
 import android.os.Build
 import androidx.annotation.RequiresApi
+import java.io.IOException
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.URI
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import sh.brf.filex.transfer.BackgroundNotifier
+
+/** The server is on the local network, and Android keeps the app from it. */
+class LocalNetworkException : IOException("the local network is not allowed")
 
 /**
  * Android 17's local network permission, for a server at home or in the
@@ -39,8 +43,12 @@ object LocalNetwork {
     fun allowed(context: Context): Boolean =
         Build.VERSION.SDK_INT < 37 || context.checkSelfPermission(PERMISSION) == PackageManager.PERMISSION_GRANTED
 
-    /** Whether Android keeps the app from [server] now. Looks its name up: never on the main thread. */
-    fun blocked(context: Context, server: String): Boolean {
+    /**
+     * Whether Android keeps the app from [server] now. Looks its name up, for
+     * at most [seconds]: never on the main thread.
+     */
+    @JvmOverloads
+    fun blocked(context: Context, server: String, seconds: Long = LOOKUP_SECONDS): Boolean {
         if (Build.VERSION.SDK_INT < 37 || allowed(context)) return false
         val host = runCatching { URI(server).host }.getOrNull()?.trim('[', ']')?.trimEnd('.') ?: return false
         val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -49,7 +57,7 @@ object LocalNetwork {
         if (network == null && !hasLocalInterface()) return false
         val capabilities = network?.let(manager::getNetworkCapabilities)
         val link = network?.let(manager::getLinkProperties)
-        val addresses = lookUp(host)
+        val addresses = lookUp(host, seconds)
         // A .local name is found on the local network itself, which already takes the permission.
         if (addresses.isEmpty()) return host.endsWith(".local", ignoreCase = true)
         return addresses.any { staysLocal(it, capabilities, link) }
@@ -104,10 +112,10 @@ object LocalNetwork {
         return before
     }
 
-    private fun lookUp(host: String): List<InetAddress> {
+    private fun lookUp(host: String, seconds: Long): List<InetAddress> {
         val task = FutureTask { InetAddress.getAllByName(host).toList() }
         Thread(task, "filex-lookup").apply { isDaemon = true }.start()
-        return runCatching { task.get(LOOKUP_SECONDS, TimeUnit.SECONDS) }.getOrDefault(emptyList())
+        return runCatching { task.get(seconds, TimeUnit.SECONDS) }.getOrDefault(emptyList())
     }
 
     /**

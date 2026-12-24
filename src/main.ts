@@ -6,7 +6,7 @@ import { FilexNative, hasNative, type OpenedNotification, type UploadState } fro
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, waitingSaves, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
@@ -19,9 +19,12 @@ import {
   exchangeCode,
   loadPending,
   parseAuthLink,
+  s256,
   savePending,
   type PendingSignIn,
 } from './signin';
+import { claim, collect, confirmOrEnd, ConnectError, leave, parseConnectLink, shownEmail, type Claimed, type ConnectLink } from './qr-connect';
+import { CameraError, scan } from './qr-scan';
 import { storagePath } from './folder-path';
 import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
@@ -59,7 +62,7 @@ let current: { account: Account; token: string; tools: OfflineTools } | null = n
 /** The saved account the lock screen opens when no file view is behind it (after a restart). */
 let lockedFor: Account | null = null;
 
-type View = 'connect' | 'waiting' | 'explorer' | 'signedout' | 'loading' | 'locked';
+type View = 'connect' | 'scan' | 'consent' | 'waiting' | 'explorer' | 'signedout' | 'loading' | 'locked';
 let view: View = 'loading';
 
 function show(next: View): void {
@@ -71,7 +74,8 @@ function show(next: View): void {
     window.getSelection()?.removeAllRanges();
   }
   view = next;
-  for (const id of ['connect', 'waiting', 'signedout', 'loading', 'locked']) $(`#${id}`).hidden = id !== next;
+  if (next !== 'scan') scanning?.abort();
+  for (const id of ['connect', 'scan', 'consent', 'waiting', 'signedout', 'loading', 'locked']) $(`#${id}`).hidden = id !== next;
   $('#shell').hidden = next === 'explorer';
   $('#shell').dataset.view = next;
   // Locked keeps the file view (and its transfers) alive behind the lock screen.
@@ -209,9 +213,12 @@ function closeWorkspace(): void {
 /**
  * Sign out of an account on this phone: its key is revoked on the server when
  * the server can (filex 0.70 and later), then forgotten here with its offline
- * files. `token` is null when the server already refused it.
+ * files. `token` is null when the server already refused it. What another app
+ * saved and only this phone has would go too: that is asked about first.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
+  const unsent = await waitingSaves(keyOf(account));
+  if (unsent?.length !== 0 && !(await ask(unsent ? s.savesLost(unsent.length) : s.savesUnknown, s.signOutAnyway, 'danger'))) return;
   loading(s.loading, account.serverUrl);
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()
@@ -219,8 +226,9 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
     : { revoked: 0, left: 0 };
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
-  // Nobody's language any more: the phone's.
-  if (!listAccounts().length) adopt(null);
+  // Its server's words go with it.
+  if (speaking === keyOf(account)) speakFor(null);
+  keepLanguage(keyOf(account), null);
   if (current && current.account.serverUrl === account.serverUrl && current.account.email === account.email) closeWorkspace();
   sayError('connect', null);
   show('connect');
@@ -329,6 +337,7 @@ function fillStrings(): void {
   });
   $<HTMLInputElement>('#server').placeholder = s.serverPlaceholder;
   $('#biometric-choice').hidden = !hasNative();
+  $('#scan-open').hidden = !navigator.mediaDevices?.getUserMedia;
   $('#live').hidden = $('#live-hint').hidden = $('#or').hidden = !hasNative();
   $('#menu-offline').hidden = !supportsPins();
   $('#menu-upload').hidden = !supportsFolders();
@@ -340,13 +349,9 @@ function fillStrings(): void {
   document.documentElement.lang = spokenCode();
 }
 
-/**
- * The app speaks this language from now on, its notifications too, and still
- * does at the next start; null is the phone's own language.
- */
+/** The app speaks this language from now on, its notifications too; null is the phone's own language. */
 function adopt(language: Language | null): void {
   speak(language);
-  keepLanguage(language);
   document.documentElement.dir = language?.rtl ? 'rtl' : 'ltr';
   fillStrings();
   setAppBar(current?.account ?? null);
@@ -357,6 +362,25 @@ function adopt(language: Language | null): void {
   const strings = Object.fromEntries(Object.entries(language?.strings ?? {})
     .filter(([key]) => key.startsWith(own)).map(([key, text]) => [key.slice(own.length), text]));
   void FilexNative.setLanguage({ code: language?.code ?? '', strings }).catch(() => undefined);
+}
+
+/** Whose language the app speaks: an account's key, or '' for the phone's. */
+let speaking = '';
+/** Counts the changes: an answer that comes after a newer one is not used. */
+let languageTurn = 0;
+
+/** From now on this account's language, as it was the last time; nobody's is the phone's. */
+function speakFor(account: Account | null): void {
+  const key = account ? keyOf(account) : '';
+  if (key === speaking) return;
+  speaking = key;
+  languageTurn++;
+  adopt(account ? keptLanguage(key) : null);
+}
+
+/** A server that is only being connected to: another one's words have no say there. */
+function leaveLanguage(server: string): void {
+  if (!speaking.startsWith(`${server}|`)) speakFor(null);
 }
 
 /** Where the explorer keeps a language picked in its own menu: for every account on this phone, above the account's own. */
@@ -370,10 +394,12 @@ let forgetting = false;
  * is dropped, and counts only for an account that holds no language.
  */
 async function openLanguage(account: Account, token: string): Promise<void> {
+  const turn = ++languageTurn;
   const before = localStorage.getItem(PICKED) ?? '';
   const language = await readLanguage(account.serverUrl, token, phoneLanguages(), { before });
-  if (!language) return;
+  if (!language || turn !== languageTurn) return;
   adopt(language);
+  keepLanguage(keyOf(account), language);
   if (before && before !== language.code) {
     localStorage.removeItem(PICKED);
     forgetting = true;
@@ -386,8 +412,11 @@ async function openLanguage(account: Account, token: string): Promise<void> {
 async function followPick(code: string): Promise<void> {
   if (forgetting || !current) return;
   const { account, token } = current;
+  const turn = ++languageTurn;
   const language = await readLanguage(account.serverUrl, token, phoneLanguages(), { now: code });
-  if (language && current?.account === account) adopt(language);
+  if (!language || turn !== languageTurn || current?.account !== account) return;
+  adopt(language);
+  keepLanguage(keyOf(account), language);
 }
 
 // Only the bundled module may execute in the Capacitor bridge context.
@@ -418,6 +447,7 @@ async function listStorages(account: Account, token: string): Promise<Response |
 }
 
 async function openExplorer(account: Account, token: string): Promise<void> {
+  speakFor(account);
   // A saved server on the local network, not allowed: asked once, then only when the person tries again.
   if (!(askedBefore() ? await mayReach(account.serverUrl) : await askToReach(account.serverUrl, ask))) {
     return openUnreachable(account, token, true);
@@ -627,16 +657,7 @@ async function finish(state: string, code: string): Promise<void> {
     pending = null;
     savePending(null);
     await closeAuth().catch(() => undefined);
-    const account: Account = { serverUrl: p.serverUrl, email, biometric: p.biometric };
-    const home = await saveAccount(account, token).catch(async (err: unknown) => {
-      // The lock could not be set up (no screen lock now, or its prompt was
-      // turned away): the new key goes back to the server rather than stay
-      // valid with nothing holding it.
-      await revokeToken(p.serverUrl, token).catch(() => undefined);
-      throw err;
-    });
-    $('#memory-note').hidden = home !== 'memory';
-    await openExplorer(account, token);
+    await addAccount({ serverUrl: p.serverUrl, email, biometric: p.biometric }, token);
   } catch (err) {
     if (errorCode(err) === 'none-enrolled') return refuse(s.noBiometrics);
     if (lockWords(err)) return refuse(s.lockNotSaved);
@@ -647,6 +668,181 @@ async function finish(state: string, code: string): Promise<void> {
   } finally {
     exchanging = false;
   }
+}
+
+/** A new account's key, kept; then its files. Both ways in end here. */
+async function addAccount(account: Account, token: string): Promise<void> {
+  const home = await saveAccount(account, token).catch(async (err: unknown) => {
+    // The lock could not be set up (no screen lock now, or its prompt was
+    // turned away): the new key goes back to the server rather than stay
+    // valid with nothing holding it.
+    await revokeToken(account.serverUrl, token).catch(() => undefined);
+    throw err;
+  });
+  $('#memory-note').hidden = home !== 'memory';
+  await openExplorer(account, token);
+}
+
+/* ── connecting from a QR code (src/qr-connect.ts) ───────────────────── */
+
+let scanning: AbortController | null = null;
+/** What the question on the screen is about, and the wait for the browser's Allow. */
+let asked: { about: Claimed; waiting?: AbortController } | null = null;
+
+async function openScanner(): Promise<void> {
+  scanning?.abort();
+  const mine = (scanning = new AbortController());
+  sayError('scan', null);
+  $('#scan-note').hidden = $('#scan-again').hidden = true;
+  show('scan');
+  const read: ConnectLink[] = [];
+  try {
+    await scan($<HTMLVideoElement>('#scan-video'), (text) => {
+      const link = parseConnectLink(text);
+      if (link) read.push(link);
+      else {
+        $('#scan-note span').textContent = s.scanOther;
+        $('#scan-note').hidden = false;
+      }
+      return !!link;
+    }, mine.signal);
+  } catch (err) {
+    if (mine.signal.aborted) return;
+    $('#scan [data-error]').textContent = err instanceof CameraError && err.kind === 'denied' ? s.scanDenied : s.scanNoCamera;
+    $('#scan-again').hidden = false;
+    return;
+  }
+  if (read[0] && !mine.signal.aborted) await askToConnect(read[0]);
+}
+
+function connectWords(err: unknown, server: string): string {
+  switch (err instanceof ConnectError ? err.kind : 'failed') {
+    case 'old': return s.connectOld;
+    case 'used': return s.connectUsed;
+    case 'expired': return s.connectExpired;
+    case 'refused': return s.connectRefused;
+    case 'busy': return s.connectBusy;
+    case 'moved': return s.connectMoved(serverLabel(server).text);
+    case 'slow': return s.connectSlow(serverLabel(server).text);
+    case 'unsure': return s.connectUnsure;
+    case 'unreachable': return s.connectUnreachable(serverLabel(server).text);
+    default: return `${s.failed}: ${String((err as Error)?.message ?? err)}`;
+  }
+}
+
+/** The scanned code's server, account and number, and the person's yes or no. */
+async function askToConnect(link: ConnectLink): Promise<void> {
+  leaveLanguage(link.server);
+  loading(s.loading, link.server);
+  // Before the ticket is spent: without the permission the phone could not go on.
+  if (!(await mayConnect(link.server))) {
+    // Nor is the link spent: once allowed, the app opened with it asks again.
+    localStorage.removeItem(LINK_KEY);
+    return;
+  }
+  const client = hasNative() ? (await FilexNative.deviceLabel().catch(() => ({ label: '' }))).label : '';
+  let about: Claimed;
+  try {
+    about = await claim(link, client);
+  } catch (err) {
+    return refuse(connectWords(err, link.server));
+  }
+  asked = { about };
+  const label = serverLabel(about.server);
+  // The heading is the address the code led to. The server's own name for
+  // itself stands under it as that: it can say anything.
+  $('#consent-title').textContent = s.consentTitle(new URL(about.server).host);
+  $('#consent-server').textContent = label.text;
+  $('#consent-email').textContent = shownEmail(about.email) || s.consentNoAccount;
+  $('#consent-name bdi').textContent = about.instance;
+  $('#consent-name').hidden = !about.instance;
+  const here = listAccounts();
+  const another = here.length > 0 && !here.some((a) => a.serverUrl === about.server && a.email === about.email);
+  $('#consent-other span').textContent = another ? s.consentOther(here.length > 1 ? `${here[0].email}, +${here.length - 1}` : here[0].email) : '';
+  $('#consent-other').hidden = !another;
+  $('#consent-insecure').hidden = !label.insecure;
+  $('#consent-body').textContent = s.consentBody;
+  $('#consent-check').textContent = '';
+  $('#consent-biometric-choice').hidden = !hasNative();
+  $<HTMLInputElement>('#consent-biometric').checked = false;
+  $('#consent-yes').hidden = false;
+  sayError('consent', null);
+  show('consent');
+}
+
+async function connectAsked(): Promise<void> {
+  const mine = asked;
+  if (!mine || mine.waiting) return;
+  const { about } = mine;
+  const biometric = $<HTMLInputElement>('#consent-biometric').checked;
+  mine.waiting = new AbortController();
+  sayError('consent', null);
+  if (biometric && hasNative()) {
+    const { status } = await FilexNative.biometricStatus().catch(() => ({ status: 'unknown' as const }));
+    if (status === 'none-enrolled' || status === 'unavailable') {
+      mine.waiting = undefined;
+      $('#consent [data-error]').textContent = s.noBiometrics;
+      return;
+    }
+    if (asked !== mine) return;
+  }
+  // The number appears once the person said yes here: it is what the browser
+  // asks for, and lets this phone in.
+  $('#consent-body').textContent = `${s.consentCheck} ${s.consentWaiting}`;
+  $('#consent-check').textContent = about.check;
+  $('#consent-yes').hidden = $('#consent-biometric-choice').hidden = true;
+  // Answered: the number is what matters now, on a small screen too.
+  $('#consent-name').hidden = $('#consent-other').hidden = true;
+  try {
+    const { token, email } = await collect(about, mine.waiting.signal);
+    // Turned back in the moment it came: unconfirmed, it is no key.
+    if (asked !== mine) return;
+    await confirmOrEnd(about, () => revokeToken(about.server, token));
+    if (asked !== mine) {
+      // Turned back while it was confirmed: it is not kept anywhere.
+      if ((await revokeToken(about.server, token).catch(() => 'failed')) !== 'revoked') sayUnsure();
+      return;
+    }
+    asked = null;
+    loading(s.signingIn, about.server);
+    await addAccount({ serverUrl: about.server, email, biometric }, token);
+  } catch (err) {
+    if (mine.waiting.signal.aborted) {
+      if (err instanceof ConnectError && err.kind === 'unsure') sayUnsure();
+      return;
+    }
+    if (asked !== mine && asked) return;
+    asked = null;
+    if (errorCode(err) === 'none-enrolled') return refuse(s.noBiometrics);
+    if (lockWords(err)) return refuse(s.lockNotSaved);
+    refuse(connectWords(err, about.server));
+  }
+}
+
+/** After Cancel: a key may be left on the server. Said on Connect, where Cancel led, and not over anything opened since. */
+function sayUnsure(): void {
+  if (!$('#connect').hidden) refuse(s.connectUnsure);
+}
+
+/** Cancel, on the question or during the wait: the browser is told. */
+function turnBack(): void {
+  const was = asked;
+  asked = null;
+  was?.waiting?.abort();
+  if (was) void leave(was.about);
+  show('connect');
+}
+
+/**
+ * A code opened from outside: the phone's own camera app, or any page with
+ * such a link. Asked first, before this phone says a word to that server.
+ */
+async function connectFromLink(link: ConnectLink): Promise<void> {
+  if (exchanging || asked) return;
+  if (!(await ask(s.connectFromLink(serverLabel(link.server).text), s.continueLink))) return;
+  if (current) closeWorkspace();
+  lockedFor = null;
+  await askToConnect(link);
 }
 
 function renderAccounts(): void {
@@ -718,6 +914,7 @@ async function signOutSaved(account: Account): Promise<void> {
  */
 async function openSaved(account: Account): Promise<void> {
   selectAccount(account);
+  speakFor(account);
   loading(s.loading, account.serverUrl);
   let token: string | null | 'invalidated';
   try {
@@ -740,6 +937,7 @@ function closeAuth(): Promise<void> {
 }
 
 async function startSignIn(server: string, biometric = false): Promise<void> {
+  leaveLanguage(server);
   loading(s.loading, server);
   note('');
   sayError('waiting', null);
@@ -834,6 +1032,14 @@ function wire(): void {
     sayError('locked', null);
     show('connect');
   });
+  $('#scan-open').addEventListener('click', () => {
+    sayError('connect', null);
+    void openScanner();
+  });
+  $('#scan-again').addEventListener('click', () => void openScanner());
+  $('#scan-cancel').addEventListener('click', () => show('connect'));
+  $('#consent-yes').addEventListener('click', () => void connectAsked());
+  $('#consent-no').addEventListener('click', turnBack);
   $('#server').addEventListener('input', addressChanged);
   $('#privacy').addEventListener('click', () => void openBrowser(PRIVACY_URL).catch(() => undefined));
   $<HTMLFormElement>('#connect-form').addEventListener('submit', async (ev) => {
@@ -880,7 +1086,10 @@ function wire(): void {
   // filex://auth?state=…&code=… - the browser handing the code back.
   void App.addListener('appUrlOpen', ({ url }) => {
     const link = parseAuthLink(url);
-    if (link) void finish(link.state, link.code);
+    if (link) return void finish(link.state, link.code);
+    const code = parseConnectLink(url);
+    // The address the app was started with comes here too; boot() reads that one.
+    if (code && booted) void connectFromLink(code);
   });
   if (hasNative()) {
     void FilexNative.addListener('notificationOpened', (opened) => {
@@ -892,6 +1101,8 @@ function wire(): void {
   void App.addListener('appStateChange', ({ isActive }) => {
     if (!isActive) {
       leftAt = Date.now();
+      // The camera is not left on behind another app.
+      if (view === 'scan' && $<HTMLVideoElement>('#scan-video').srcObject) show('connect');
       return;
     }
     const away = leftAt ? Date.now() - leftAt : 0;
@@ -975,6 +1186,8 @@ async function back(): Promise<void> {
   switch (view) {
     case 'waiting': return $('#cancel').click();
     case 'signedout': return show('connect');
+    case 'scan': return show('connect');
+    case 'consent': return turnBack();
     case 'loading': return;
     case 'explorer': {
       if (closeShellLayer()) return;
@@ -1065,9 +1278,22 @@ async function readPhoneLanguages(): Promise<void> {
   Object.defineProperty(navigator, 'languages', { configurable: true, get: () => languages });
 }
 
+/** False until the app decided what to open first. */
+let booted = false;
+
+/** A launch address stays the launch address when the page loads again: each ticket is asked about once. Its digest is kept, not the ticket. */
+const LINK_KEY = 'filex.mobile.lastConnectLink';
+async function usedLink(ticket: string): Promise<boolean> {
+  const digest = await s256(ticket);
+  if (localStorage.getItem(LINK_KEY) === digest) return true;
+  localStorage.setItem(LINK_KEY, digest);
+  return false;
+}
+
 async function boot(): Promise<void> {
   await readPhoneLanguages();
-  adopt(listAccounts().length ? keptLanguage() : null);
+  adopt(null);
+  if (!pending) speakFor(loadAccount());
   followSystemTheme();
   show('loading');
   installSavePicker();
@@ -1090,6 +1316,13 @@ async function boot(): Promise<void> {
     const notice = await FilexNative.takeLiveNotice().catch(() => ({ stopped: false }));
     if (notice.stopped) return refuse(s.liveStopped);
   }
+  // Opened by a code the phone's own camera read.
+  const code = parseConnectLink((await App.getLaunchUrl().catch(() => undefined))?.url ?? '');
+  booted = true;
+  if (code && !(await usedLink(code.ticket))) {
+    show('connect');
+    return connectFromLink(code);
+  }
   // The account last used opens again, behind its lock when it has one; the
   // menu's "Switch or add account" leads to the others and to Connect.
   const account = loadAccount();
@@ -1099,7 +1332,7 @@ async function boot(): Promise<void> {
   show('connect');
 }
 
-void boot().catch((err) => {
+void boot().finally(() => { booted = true; }).catch((err) => {
   show('connect');
   sayError('connect', err);
 });

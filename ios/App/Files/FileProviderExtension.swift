@@ -1,7 +1,7 @@
 import FileProvider
 import UniformTypeIdentifiers
 
-/// The kept folders in the Files app, one domain each. iOS holds the copies
+/// The kept folders in the Files app, one domain each, and whole servers. iOS holds the copies
 /// and sends each change here; FolderSession takes it to the server.
 final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     private let domain: NSFileProviderDomain
@@ -13,7 +13,18 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         super.init()
     }
 
+    private var isServer: Bool { domain.identifier.rawValue.hasPrefix("server-") }
+
     private static func open(_ domain: NSFileProviderDomain) -> FolderSession? {
+        if let place = (try? KeptFolders.shelf())?.read().places.first(where: { $0.domain == domain.identifier.rawValue }) {
+            var clients: [String: ServerClient] = [:]
+            for storage in place.storages {
+                guard let key = SharedKeychain.load(storage.keyName) else { continue }
+                clients[storage.name] = ServerClient(server: place.server, token: String(decoding: key, as: UTF8.self))
+            }
+            if clients.isEmpty { AppGroup.log.error("server: its keys are gone"); return nil }
+            return try? FolderSession(place: place, clients: clients)
+        }
         guard let shelf = try? KeptFolders.shelf(), let folder = shelf.read().folder(domain: domain.identifier.rawValue) else {
             AppGroup.log.error("folder: not among the kept ones"); return nil
         }
@@ -60,7 +71,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     func item(for identifier: NSFileProviderItemIdentifier, request: NSFileProviderRequest,
               completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void) -> Progress {
         if identifier == .rootContainer {
-            completionHandler(RootItem(name: domain.displayName), nil)
+            completionHandler(RootItem(name: domain.displayName, takesItems: !isServer), nil)
             return Progress(totalUnitCount: 1)
         }
         if identifier == .trashContainer {
@@ -156,10 +167,11 @@ final class NoItems: NSObject, NSFileProviderEnumerator {
     func currentSyncAnchor(completionHandler: @escaping (NSFileProviderSyncAnchor?) -> Void) { completionHandler(NSFileProviderSyncAnchor(Data("0".utf8))) }
 }
 
-/// The kept folder itself.
+/// The kept folder itself, or the server with its storages.
 final class RootItem: NSObject, NSFileProviderItem {
     private let name: String
-    init(name: String) { self.name = name }
+    private let takesItems: Bool
+    init(name: String, takesItems: Bool) { self.name = name; self.takesItems = takesItems }
     var itemIdentifier: NSFileProviderItemIdentifier { .rootContainer }
     var parentItemIdentifier: NSFileProviderItemIdentifier { .rootContainer }
     var filename: String { name }
@@ -168,7 +180,9 @@ final class RootItem: NSObject, NSFileProviderItem {
     var itemVersion: NSFileProviderItemVersion {
         NSFileProviderItemVersion(contentVersion: Data("folder".utf8), metadataVersion: Data(name.utf8))
     }
-    var capabilities: NSFileProviderItemCapabilities { [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems] }
+    var capabilities: NSFileProviderItemCapabilities {
+        takesItems ? [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems] : [.allowsReading, .allowsContentEnumerating]
+    }
 }
 
 final class Item: NSObject, NSFileProviderItem {
@@ -184,6 +198,7 @@ final class Item: NSObject, NSFileProviderItem {
         item.isFolder ? .folder : UTType(filenameExtension: (item.name as NSString).pathExtension) ?? item.mime.flatMap { UTType(mimeType: $0) } ?? .data
     }
     var capabilities: NSFileProviderItemCapabilities {
+        if item.isStorage { return [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems] }
         let every: NSFileProviderItemCapabilities = [.allowsReading, .allowsRenaming, .allowsReparenting, .allowsDeleting]
         return item.isFolder ? every.union([.allowsContentEnumerating, .allowsAddingSubItems]) : every.union(.allowsWriting)
     }
@@ -217,7 +232,7 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
             do {
                 // The initial pages are opaque; the later ones are this enumerator's own numbers.
                 let start = Int(String(decoding: page.rawValue, as: UTF8.self)) ?? 0
-                if start == 0 { try await session.refresh() }
+                if start == 0 { try await session.open(container) }
                 let tree = await session.snapshot
                 let all = (container.map { tree.children(of: $0) } ?? tree.items.values.sorted { $0.id < $1.id })
                 let end = min(start + Self.page, all.count)
@@ -230,12 +245,16 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
     func enumerateChanges(for observer: NSFileProviderChangeObserver, from anchor: NSFileProviderSyncAnchor) {
         task = Task {
             do {
-                try await session.refresh()
+                // The working set is where a whole server's opened folders are looked at again.
+                // One storage without an answer: what the others changed is still told, and the error when there is nothing else.
+                var failed: Error?
+                if let container { try await session.open(container) } else { do { try await session.refresh() } catch { failed = error } }
                 let tree = await session.snapshot
                 guard let since = Int(String(decoding: anchor.rawValue, as: UTF8.self)), let changes = tree.changes(since: since) else {
                     observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired)); return
                 }
                 let updated = changes.updated.filter(mine)
+                if let failed, updated.isEmpty, changes.deleted.isEmpty { throw failed }
                 if !updated.isEmpty { observer.didUpdate(updated.map(Item.init)) }
                 if !changes.deleted.isEmpty { observer.didDeleteItems(withIdentifiers: changes.deleted.map { NSFileProviderItemIdentifier($0) }) }
                 observer.finishEnumeratingChanges(upTo: Self.anchor(tree), moreComing: false)

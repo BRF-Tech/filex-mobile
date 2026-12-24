@@ -20,6 +20,12 @@ final class BackupTests: XCTestCase {
         let german = Words(code: "de", strings: ["keep_title": "{folder} wird geladen"])
         XCTAssertEqual(say(german, phone: "tr-TR"), "Docs wird geladen")
         XCTAssertEqual(german.say("later", "Later", "Sonra", phone: "tr-TR"), "Later")
+        // A text without the name, or far longer than the English one, is not taken.
+        XCTAssertEqual(say(Words(code: "de", strings: ["keep_title": "Alles in Ordnung"]), phone: "de-DE"), "Keeping Docs")
+        let long = "{folder} " + String(repeating: "x", count: 300)
+        XCTAssertEqual(say(Words(code: "de", strings: ["keep_title": long]), phone: "de-DE"), "Keeping Docs")
+        let hebrew = Words(code: "he", strings: ["keep_title": "\u{5E9} {folder}"])
+        XCTAssertEqual(say(hebrew, phone: "en-US"), "\u{5E9} \u{2068}Docs\u{2069}")
     }
 
     func testAnotherPhotoNeverTakesAUsedName() {

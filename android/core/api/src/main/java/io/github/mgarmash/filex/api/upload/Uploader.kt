@@ -24,6 +24,9 @@ class Uploader(
 ) {
     private val baseUrl = FilexClient.normalizeBaseUrl(baseUrl)
 
+    /** Whether a file of [size] bytes goes in stages: the server lists it at once, and stores it afterwards. */
+    fun inStages(size: Long): Boolean = size >= stagedThreshold
+
     /** Uploads a local [File], pinning its bookmark key to the absolute file path. */
     suspend fun upload(
         dir: RemotePath,
@@ -62,7 +65,7 @@ class Uploader(
         require(!name.contains('/')) { "upload name must be one path segment" }
         val size = source.size
         require(size >= 0) { "upload source size must not be negative" }
-        if (size < stagedThreshold) {
+        if (!inStages(size)) {
             return api.uploadMultipart(dir, name, source, expect, progress)
         }
 

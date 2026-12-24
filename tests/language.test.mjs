@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import ts from 'typescript';
-import { source } from '../scripts/i18n-source.mjs';
+import { everyText, ownWords, source } from '../scripts/i18n-source.mjs';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -20,8 +20,9 @@ const shelf = () => {
   const kept = new Map();
   return { getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) };
 };
-const locale = (localStorage = shelf()) => load('locale', { './server-url': load('server-url') }, { localStorage });
 const strings = (...languages) => load('strings', {}, { navigator: { language: languages[0], languages } });
+const pack = load('pack-texts', { './own-words': load('own-words'), './strings': strings('en') });
+const locale = (localStorage = shelf()) => load('locale', { './server-url': load('server-url'), './pack-texts': pack }, { localStorage });
 
 const DE = { code: 'de', rtl: false };
 const base = 'https://files.example.org/team';
@@ -85,16 +86,112 @@ test('a server that did not answer changes nothing, one older than packs has non
   assert.equal((await readLanguage(base, 'key', ['de', 'tr'], {}, old.request)).code, 'tr');
 });
 
-test('the last language is kept, and only that', () => {
+test('each account keeps its own language, and takes it along when it goes', () => {
   const place = shelf();
   const { keepLanguage, keptLanguage } = locale(place);
-  assert.equal(keptLanguage(), null);
-  keepLanguage({ ...DE, strings: { 'mobile.offline': 'Offline-Dateien' } });
-  assert.deepEqual(locale(place).keptLanguage(), { ...DE, strings: { 'mobile.offline': 'Offline-Dateien' } });
-  keepLanguage(null);
-  assert.equal(keptLanguage(), null);
-  place.setItem('filex.mobile.language', '{"code":');
-  assert.equal(keptLanguage(), null);
+  const german = { ...DE, strings: { 'mobile.offline': 'Offline-Dateien' } };
+  const arabic = { code: 'ar', rtl: true, strings: { 'mobile.offline': 'ملفات بلا اتصال' } };
+  assert.equal(keptLanguage('a'), null);
+  keepLanguage('a', german);
+  keepLanguage('b', arabic);
+  assert.deepEqual(locale(place).keptLanguage('a'), german);
+  assert.deepEqual(locale(place).keptLanguage('b'), arabic);
+  keepLanguage('a', null);
+  assert.equal(keptLanguage('a'), null);
+  assert.deepEqual(keptLanguage('b'), arabic);
+  for (const bad of ['{"code":', '{"code":"d e"}', '7']) {
+    place.setItem('filex.mobile.language|a', bad);
+    assert.equal(keptLanguage('a'), null, bad);
+  }
+});
+
+test('a phone without room for the texts goes on, and does not keep older ones instead', () => {
+  const place = shelf();
+  const { keepLanguage, keptLanguage } = locale(place);
+  keepLanguage('a', { ...DE, strings: {} });
+  place.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+  keepLanguage('a', { code: 'ar', rtl: true, strings: {} });
+  assert.equal(keptLanguage('a'), null);
+});
+
+test('the shell asks for the language of the account it opens, and drops it with the account', () => {
+  const main = read('src/main.ts');
+  const body = name => main.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))?.[0] ?? assert.fail(name);
+  assert.match(body('openExplorer'), /speakFor\(account\)/);
+  assert.match(body('openSaved'), /speakFor\(account\)/);
+  assert.match(body('startSignIn'), /leaveLanguage\(server\)/);
+  assert.match(body('askToConnect'), /leaveLanguage\(link\.server\)/);
+  assert.match(body('signOut'), /forgetAccount[^]*speakFor\(null\)[^]*keepLanguage\(keyOf\(account\), null\)/);
+  // An answer that comes late is not used.
+  for (const name of ['openLanguage', 'followPick']) assert.match(body(name), /turn = \+\+languageTurn[^]*await readLanguage[^]*turn !== languageTurn[^]*adopt/, name);
+});
+
+const taken = strings => pack.packTexts(strings);
+
+test('a text without the names of the English one is not taken; "one file" may leave out the number', () => {
+  assert.deepEqual(taken({
+    'mobile.pinned': 'Alles gespeichert', 'mobile.uploading': 'Datei {of}', 'mobile.uploading_few': 'Datei {n}',
+    'mobile.uploaded_one': 'Eine Datei hochgeladen', 'mobile.uploaded_few': 'Einige Dateien', 'mobile.uploaded': '{n} Dateien',
+    'mobile.title_one': 'Verbinden', 'mobile.nothing': 'Nichts',
+  }), { 'mobile.uploaded_one': 'Eine Datei hochgeladen', 'mobile.uploaded': '{n} Dateien' });
+});
+
+test('a text far longer than the English one is not taken, nor a pack far larger than the app', () => {
+  const { en } = strings('en');
+  const most = en.offline.length * 4 + 100;
+  assert.deepEqual(Object.keys(taken({ 'mobile.offline': 'x'.repeat(most) })), ['mobile.offline']);
+  assert.deepEqual(taken({ 'mobile.offline': 'x'.repeat(most + 1), 'mobile.ios.later': 'x'.repeat(1201) }), {});
+  const many = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`mobile.android.k${i}`, 'x'.repeat(1000)]));
+  assert.deepEqual(taken(many), {});
+});
+
+test('no pack says what a person agrees to', () => {
+  const own = [...ownWords()];
+  assert.ok(own.length > 40);
+  assert.deepEqual(taken(Object.fromEntries(own.flatMap(key => [[key, 'OK'], [`${key}_one`, 'OK']]))), {});
+  const catalogue = source();
+  for (const key of own) assert.equal(key in catalogue.en || `${key}_one` in catalogue.en, false, key);
+  // The buttons and texts of the questions, as the code asks them.
+  const calls = ['main', 'offline'].flatMap(file => [...read(`src/${file}.ts`).matchAll(/\bask\((.*)/g)].map(m => m[1])).filter(call => call.includes('s.'));
+  assert.ok(calls.length >= 9);
+  for (const call of calls) {
+    for (const [, key] of call.matchAll(/\bs\.(\w+)/g)) assert.ok(own.includes(`mobile.${key}`) || LEAVING.includes(key), `ask(${key}): put it in src/own-words.ts`);
+  }
+});
+// Leaving the file view: nothing is agreed to.
+const LEAVING = ['confirmSwitch', 'continueAnyway'];
+
+test('a new text that asks, warns or deletes is decided on: a pack\'s, or the app\'s own', () => {
+  // Looked at, and a pack may say them: they report, or only leave a page.
+  const reports = ['confirmSwitch', 'unlockFailed', 'lockTurnedAway', 'lockRefused', 'lockNotSaved', 'setFilesLocked', 'connectUnsure', 'unavailable', 'serverUnreachable',
+    'connectOld', 'connectUsed', 'connectExpired', 'connectRefused', 'connectMoved', 'connectSlow', 'connectBusy', 'connectUnreachable',
+    'signedOutDone', 'signedOutTitle', 'signedOut', 'revokeUnsupported', 'revokeFailed', 'revokeSkipped', 'folderKeyLeft', 'folderKeysLeft', 'unpin', 'folderLocalGone', 'saveRefused',
+    'setBackupHint', 'setBackupHintIos',
+    'android.live_confirm', 'android.live_confirm_refresh', 'android.sync_deletes_title', 'android.sync_deletes_text', 'ios.live_confirm'].map(key => `mobile.${key}`);
+  const own = ownWords();
+  for (const [key, text] of Object.entries(everyText().en)) {
+    const base = key.replace(/_one$/, '');
+    if (!/\?|sign(ed|ing)? out|delete|remove|not encrypted|only if/i.test(text) && !/confirm|consent|connect[A-Z]|insecure|lock(?!al)|delete|remove|drop/i.test(base)) continue;
+    assert.ok(own.has(base) || reports.includes(base), `${key} ("${text}"): a question or a warning a person acts on goes into src/own-words.ts; anything else into this test's list`);
+  }
+});
+
+test('a language code that is none is left out, the others stay', async () => {
+  const { readLanguage } = locale();
+  const odd = german('', { '/api/public/branding': { ui_locales: [{ code: 'x y' }, { code: '' }, null, { code: 'de_DE_!' }, { code: 'DE' }] } });
+  assert.equal((await readLanguage(base, 'key', ['de'], {}, odd.request)).code, 'de');
+  assert.equal(pack.languageTag('pt_BR'), 'pt-br');
+});
+
+test('a name that reads the other way stays in one piece', () => {
+  const words = strings('en');
+  assert.equal(words.s.pinned('a.txt'), 'Saved a.txt for offline use');
+  assert.equal(words.s.pinned('\u05d0.txt'), 'Saved \u2068\u05d0.txt\u2069 for offline use');
+  // It cannot turn the text around it, nor end its piece early.
+  assert.equal(words.s.pinned('a\u202etxt.\u2069exe'), 'Saved \u2068atxt.exe\u2069 for offline use');
+  words.speak({ code: 'ar', rtl: true, strings: { 'mobile.pinned': 'حُفظ {name}', 'mobile.uploaded': 'رُفع {n}' } });
+  assert.equal(words.s.pinned('a.txt'), 'حُفظ \u2068a.txt\u2069');
+  assert.equal(words.s.uploaded(3), 'رُفع 3');
 });
 
 test('the app speaks a pack, and English where the pack has no text', () => {
@@ -144,7 +241,7 @@ test('without a language, the first of the phone\'s that the app has', () => {
 test('English and Turkish name the same things, and both native sides know the call', () => {
   const { en, tr } = strings('en');
   const names = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
-  for (const [key, text] of Object.entries(tr)) assert.deepEqual(names(text), names(en[key]), key);
+  for (const [key, text] of Object.entries(tr)) if (!key.endsWith('_one')) assert.deepEqual(names(text), names(en[key]), key);
   for (const call of ['setLanguage', 'phoneLanguages']) {
     assert.match(read('android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java'), new RegExp(`@PluginMethod\\s+public void ${call}\\(`));
     assert.match(read('ios/App/App/FilexNativePlugin.swift'), new RegExp(`@objc func ${call}\\(`));
@@ -159,10 +256,14 @@ test('no page text follows the phone past the account: one place reads the phone
 
 test('the native side says nothing in the phone\'s own language past Words', () => {
   const root = 'android/app/src/main/java/sh/brf/filex/';
-  for (const file of ['FilexNativePlugin.java', 'LiveSite.java', 'LocalNetwork.kt', 'backup/BackupWork.kt', 'push/PushCenter.kt',
-    'sync/SyncNotifier.kt', 'transfer/BackgroundNotifier.kt', 'transfer/UploadCenter.kt']) {
-    const left = [...read(root + file).matchAll(/get(?:Quantity)?String\((R\.\w+\.\w+)/g)].map(m => m[1]).filter(name => name !== 'R.string.app_name');
-    assert.deepEqual(left, [], file);
+  const files = readdirSync(new URL(`../${root}`, import.meta.url), { recursive: true }).filter(name => /\.(kt|java)$/.test(name) && name !== 'Words.kt');
+  assert.ok(files.length > 20);
+  for (const file of files) {
+    const code = read(root + file.replaceAll('\\', '/'));
+    // The app's name is the same everywhere; android.R is the system's own word.
+    const left = [...code.matchAll(/\bget(?:Quantity)?(?:String|Text)\(\s*(?:(?:when|if)\b[^]{0,200}?)?((?<!android\.)\bR\.(?:string|plurals)\.\w+)/g)]
+      .map(m => m[1]).filter(name => name !== 'R.string.app_name');
+    assert.deepEqual(left, [], `${file}: Words.text(context, ...)`);
   }
 });
 
@@ -173,6 +274,7 @@ test('the catalogue has every text of the three sides, in both languages', () =>
   assert.equal(tr['mobile.android.sync_conflict_text'].includes('\\'), false);
   // Read by Android from the manifest, in the phone's language.
   assert.equal('mobile.android.share_label' in en, false);
+  assert.equal(en['mobile.android.files_opening'], 'Opening {name}');
   const names = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
   for (const key of Object.keys(en)) {
     if (!key.endsWith('_one')) assert.ok(tr[key], `${key} has no Turkish`);
@@ -181,13 +283,14 @@ test('the catalogue has every text of the three sides, in both languages', () =>
   }
   for (const key of Object.keys(notes)) assert.ok(en[key], key);
   // The names in Android's texts are the ones the calls fill in.
-  const kotlin = ['sync/SyncNotifier.kt', 'transfer/BackgroundNotifier.kt', 'transfer/UploadCenter.kt'].map(file => read(`android/app/src/main/java/sh/brf/filex/${file}`)).join('');
+  const kotlin = ['sync/SyncNotifier.kt', 'transfer/BackgroundNotifier.kt', 'transfer/UploadCenter.kt', 'sync/ServerFiles.kt'].map(file => read(`android/app/src/main/java/sh/brf/filex/${file}`)).join('');
   for (const [key, text] of Object.entries(en)) {
     if (key.startsWith('mobile.android.')) for (const name of names(text)) assert.ok(name === 'n' || kotlin.includes(`"${name}" to`), `${key}: {${name}}`);
   }
   for (const code of ['de', 'ar']) {
     for (const key of Object.keys(JSON.parse(read(`tests/fixtures/mobile-${code}.json`))).filter(key => key.startsWith('mobile.'))) {
-      assert.ok(en[key] ?? en[key.replace(/_(zero|one|two|few|many)$/, '')], `${code}: ${key}`);
+      const plain = key.replace(/_(zero|one|two|few|many)$/, '');
+      assert.ok(en[key] ?? en[plain] ?? ownWords().has(plain), `${code}: ${key}`);
     }
   }
 });

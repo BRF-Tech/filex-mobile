@@ -11,6 +11,8 @@ sends goes to the filex server you connect to, and nowhere else.
 
 - The address of each server you add and the account's name, so the app can
   list your accounts.
+- The language each account speaks and, from your server's language pack, the
+  app's own texts in it. They go when you remove the account.
 - The account's key (an API key the server issues to this phone). It is kept
   in the Android Keystore, locked behind your fingerprint, face or screen lock
   when you tick the lock box, and never in web storage.
@@ -28,6 +30,10 @@ sends goes to the filex server you connect to, and nowhere else.
 - Files you upload in the background: a copy until the server has it, and a
   key for that folder, which is revoked when they are through (on an older
   server, the next time you open the account) and ends by itself after 30 days.
+- A file another app saves to your server through the Files app: a copy until
+  the server has it, also while the account is locked. The app does not encrypt
+  it itself. Offline files lists the ones that wait, and signing out asks
+  before it deletes them.
 - When you turn notifications on, the keys that decrypt them. The private one
   is sealed with the Android Keystore and never leaves the phone.
 
@@ -58,9 +64,12 @@ server. Uninstalling the app deletes everything it kept.
   is, not what it says. Which server carries them is that app's choice, and
   its own privacy policy applies to it.
 - When you share or open a file in another app, that file goes to the app you
-  picked. Kept folders are in the Files app: another app reads one of their
-  files only when you pick it there. A locked account's folders are there only
-  while the account is open in the app.
+  picked. Your server's folders are in the Files app: another app reads one of
+  their files only when you pick it there. A locked account's folders are there
+  only while the account is open in the app (on iPhone, only the folders you
+  kept). A file fetched that way stays in the app's cache until room is needed
+  or the account locks; you can turn this off in the app's settings. Signing
+  out takes back what other apps were given.
 - What a document or your server points at. Pictures a Markdown file or a book
   takes from the web load only when you say so. Office files and diagrams open
   with the ONLYOFFICE or draw.io address your server's administrator set.
@@ -104,8 +113,14 @@ IP address and the piece's version, not the file or its name. The next release c
   restart (`RECEIVE_BOOT_COMPLETED`), and finishing an upload you started after
   you leave the app (`RUN_USER_INITIATED_JOBS`).
 
+- **Camera** (`CAMERA`), asked only when you press **Scan a code** to connect
+  the phone to your filex. The camera's picture is looked at on the phone, by
+  code the app carries, and is not kept or sent. Without the camera you type
+  the server's address. On an iPhone you can also take a photo or video when
+  you choose files to upload; it goes to your own filex server.
+
 The app asks for nothing else: no contacts, no location of the phone, no
-camera or microphone.
+microphone.
 
 Questions: open an [issue](https://github.com/BRF-Tech/filex-mobile/issues) or
 email **security@brf.sh**.

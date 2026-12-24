@@ -49,6 +49,12 @@ object Docs {
         return children(root.documentId).first { it.name == kept.name }
     }
 
+    /** What the Files app shows over a folder it could not list. */
+    fun error(documentId: String): String? =
+        requireNotNull(resolver.query(DocumentsContract.buildChildDocumentsUri(authority, documentId), null, null, null, null)).use {
+            it.extras.getString(DocumentsContract.EXTRA_ERROR)
+        }
+
     fun child(parent: DocRow, name: String): DocRow? = children(parent.documentId).firstOrNull { it.name == name }
 
     fun uri(documentId: String): Uri = DocumentsContract.buildDocumentUri(authority, documentId)

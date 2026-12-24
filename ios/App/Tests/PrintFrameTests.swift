@@ -45,7 +45,7 @@ import XCTest
         return listener
     }
 
-    private func frames(_ ancestors: String, within seconds: Double, expected: Bool) async throws {
+    private func frames(_ ancestors: String, within seconds: Double) async throws -> Bool {
         let listener = try await server(ancestors)
         defer { listener.cancel() }
         let shell = Shell("http://127.0.0.1:\(try XCTUnwrap(listener.port).rawValue)/_print/")
@@ -54,18 +54,22 @@ import XCTest
         configuration.userContentController.add(shell, name: "heard")
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), configuration: configuration)
         let heard = expectation(description: "the frame ran")
-        heard.isInverted = !expected
         heard.assertForOverFulfill = false
         shell.heard = { heard.fulfill() }
         view.load(URLRequest(url: URL(string: "capacitor://localhost/")!))
-        await fulfillment(of: [heard], timeout: seconds)
+        return await XCTWaiter().fulfillment(of: [heard], timeout: seconds) == .completed
     }
 
     func testTheAppsPageMayFrameThePrintPage() async throws {
-        try await frames("'self' app://filex capacitor://localhost https://localhost", within: 60, expected: true)
+        // A busy machine can lose a page's first start: a new view is tried again.
+        for _ in 0..<3 {
+            if try await frames("'self' app://filex capacitor://localhost https://localhost", within: 40) { return }
+        }
+        XCTFail("the page was not framed")
     }
 
     func testAnotherListKeepsItOut() async throws {
-        try await frames("'self' https://home.example.com", within: 10, expected: false)
+        let framed = try await frames("'self' https://home.example.com", within: 10)
+        XCTAssertFalse(framed)
     }
 }

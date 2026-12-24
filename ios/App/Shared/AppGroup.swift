@@ -31,7 +31,9 @@ enum AppGroup {
 /// The page hands it over and the app group keeps it, so the extensions say the
 /// same with the app closed. English and Turkish stand beside each call; any
 /// other language comes from the server's language pack, under the call's key
-/// after "mobile.ios.", and what a pack lacks is said in English. Without a
+/// after "mobile.ios.", and what a pack lacks, leaves a name out of or says at
+/// far greater length is said in English; the texts no pack may change never
+/// reach this side (src/own-words.ts). Without a
 /// language the phone's counts; so it does for the names iOS itself reads
 /// from InfoPlist.strings.
 struct Words: Codable, Equatable {
@@ -47,8 +49,24 @@ struct Words: Codable, Equatable {
              phone: String = Locale.preferredLanguages.first ?? "en") -> String {
         let inTurkish = (code.isEmpty ? phone : code).lowercased().hasPrefix("tr")
         let pack = strings[key] ?? ""
-        let text = pack.isEmpty ? (inTurkish ? turkish : english) : pack
-        return values.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: $1.value) }
+        let text = Self.fits(pack, english, Array(values.keys)) ? pack : inTurkish ? turkish : english
+        return values.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: Self.apart($1.value, in: text)) }
+    }
+
+    /// Whether a pack's text may stand for this English one (src/pack-texts.ts has the page's rule).
+    static func fits(_ text: String, _ english: String, _ names: [String]) -> Bool {
+        !text.isEmpty && text.utf16.count <= english.utf16.count * 4 + 100 && names.allSatisfy { text.contains("{\($0)}") }
+    }
+
+    /// A name inside a text that reads the other way: kept in one piece.
+    static func apart(_ value: String, in text: String) -> String {
+        guard (value + text).unicodeScalars.contains(where: turns) else { return value }
+        let plain = String(String.UnicodeScalarView(value.unicodeScalars.filter { !steers($0) }))
+        return "\u{2068}" + plain + "\u{2069}"
+    }
+    private static func steers(_ c: Unicode.Scalar) -> Bool { (0x202A...0x202E).contains(c.value) || (0x2066...0x2069).contains(c.value) }
+    private static func turns(_ c: Unicode.Scalar) -> Bool {
+        steers(c) || (0x0590...0x08FF).contains(c.value) || (0xFB1D...0xFDFF).contains(c.value) || (0xFE70...0xFEFC).contains(c.value)
     }
 }
 

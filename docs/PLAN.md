@@ -107,7 +107,7 @@ into this repository. What is platform-specific:
 | Share to filex | `ACTION_SEND` / `SEND_MULTIPLE` intent filter (**in the PoC**) | Share Extension target + App Group (`ios/App/Share`) |
 | Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only |
 | Sign-in browser | Custom Tab opened from the app's own activity (`FilexNativePlugin.openAuth`; the PoC used `@capacitor/browser`, whose 9.0.2 starts its own activity before setting the listener that activity reads, and on an Android 16 emulator opened nothing) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
-| Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+; `ios/App/Files`): one place in the Files app for each folder kept on the phone |
+| Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+; `ios/App/Files`): one place in the Files app for each folder kept on the phone, and one for the account's whole server when the person turns it on. Android shows both under the account's one root |
 | Camera-roll backup | WorkManager over MediaStore: when a photo is added, and every six hours | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
 | Uploads in the background | user-initiated data transfer job (API 34+) | `BGContinuedProcessingTask` (iOS 26+); on an older iOS while the app runs, and what is left at its next start |
 | Unlock | BiometricPrompt gating the Keystore key | Face ID / Touch ID gating the Keychain item |
@@ -183,6 +183,30 @@ PKCE with the verifier kept in the app, the server's own login page in the
 system browser (so OIDC, passkeys and MFA work), the code back over
 `filex://auth`, or typed by hand from the page when the link does not come
 back. The token is a personal `user` token with the desktop's scopes.
+
+### Connecting from a code
+
+The browser, where the person is signed in already, shows
+`filex://connect?server=...&ticket=...`; the app claims the ticket with a PKCE
+challenge, shows the server, the account and a number, and gets its key once
+the person chose that number out of three in the browser (`/api/auth/device/*`,
+[docs/BACKEND.md](https://github.com/BRF-Tech/filex/blob/main/docs/BACKEND.md)).
+What arrives becomes a key when the app confirms it, so an answer lost on the
+way is asked for again and leaves nothing behind. The question's heading is the
+address in the code; the name the server gives itself is shown as that, cleaned
+and cut, because the server may be a stranger's. No request with the ticket or
+the key follows a redirect.
+The key is the one a browser sign-in gives. A server without the routes answers
+404, and the app says to type the address.
+
+The camera is the WebView's own (`getUserMedia`) and the code is read by jsQR
+(Apache-2.0) in the page: one scanner for both platforms, no Google service, no
+native library for F-Droid to look at. jsQR has had no release since 2021; it
+is 1 file of plain JavaScript that decodes pixels, and `src/qr-scan.ts` is the
+only place that knows it. Phones without a camera are not filtered out
+(`uses-feature` is not required). `filex://connect` is also what the phone's
+own camera app opens; since any page can carry such a link, the app asks before
+it says a word to that server, and asks again with the account's name after.
 
 One widening against the desktop's address rule (2026-12-16): plain http is
 allowed. A bare address on this device or a private network (`localhost`,
@@ -336,6 +360,50 @@ In 1.0 on both platforms (decided).
   when the size (and the digest, where the server gives one) agrees; any other
   photo gets a number. An edited photo goes as the original and, beside it,
   `IMG_E1234`, as the phone names it; a Live Photo's film goes when videos do.
+
+### The whole server in the Files app
+
+- **Android** (`sync/ServerFiles.kt`, `sync/Edits.kt`): the provider lists the
+  account's storages beside its kept folders, as they are browsed. A listing
+  gives up after 14 seconds (the Files app ends a provider that keeps it
+  waiting for 20) and says so in the list. A file is fetched whole when it is
+  opened, since apps seek in it; 30 seconds without a byte end the fetch, a
+  notification shows a long one, and closing the asking app cancels it. A save
+  is written to the app's own storage first and sent when the writing app
+  closes the file, by WorkManager, so it outlives the process and a dead
+  connection. When the file changed on the server meanwhile, the kept folders'
+  rule holds: this phone's version keeps the name, the server's is put beside
+  it as "(server copy ...)". A kept folder met on the way is the kept one.
+- **What counts as a save** (Android). Only a file its app closed itself takes
+  the place of the one on the server. An app that stopped, reported an error or
+  took the raw descriptor over (`detachFd`) may have left half a file: it goes
+  beside the file as "(unfinished copy ...)", the file stays, and a
+  notification says so. A descriptor that was taken over and then closed is
+  most likely whole: there is one such copy of a file, and the next takes its
+  place unless somebody changed it. What was cut off (an error, a process that
+  ended) gets a copy of its own and replaces nothing. Opened with "w" and closed untouched,
+  nothing was saved; "wt" empties the file. The phone's copy goes when the server is seen to have
+  it; a large file (uploaded in stages) is listed before it is stored, so there
+  the server must also have said that it is. When the server took a save and
+  keeps listing something else, the save waits for the person instead of being
+  uploaded under one more name. A save the server refuses (no right, no room, a folder of that name) waits for
+  the person and holds up no other: **Offline files** lists it, to try again,
+  save a copy elsewhere or delete; opening the app tries it again. One that has
+  waited an hour is told of. Signing out asks first when any is left.
+- **What an app was given** (Android). The account's root has an id of its own
+  since the whole server is in it (`root:`). Leave to a tree that an app was
+  given earlier names the old id (`account:`) and stays leave to the kept
+  folders; so does leave given while the switch is off. Signing out takes back
+  what was given, and the account gets another id the next time.
+- **Keys.** No new key and no other way of keeping one: Android uses the
+  account's key where it can be had without asking the person, which for an
+  account behind the lock is only while it is open in the app. iOS runs its
+  extension apart from the app, so it gets keys of the kind kept folders have
+  (held to one storage each, in the same Keychain group).
+- **The lock.** Android hides the account as it hides kept folders and deletes
+  the fetched copies. A save that has not reached the server is the only copy,
+  so it stays in the app's own storage meanwhile, not encrypted by the app. iOS has no way to hide a place for a while, so an account
+  behind the lock is not offered there, and one that gets the lock loses it.
 
 ### What iOS does differently
 

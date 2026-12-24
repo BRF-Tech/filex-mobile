@@ -8,6 +8,8 @@
 //   mobile.android.<name>  Android's own, res/values/strings.xml
 //   mobile.ios.<key>       iOS's own, the AppGroup.say calls
 //
+// Without the texts no pack may change (src/own-words.ts).
+//
 // {en, tr, notes}: `{name}` is filled in, `<key>_one` is a plural form, and a
 // note is for the translator. Run it again after a text changes.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -72,11 +74,30 @@ function ios(out) {
   }
 }
 
-export function source() {
+/** The keys no pack may change, as "mobile.<key>". */
+export function ownWords() {
+  return new Set([...read('src/own-words.ts').split('new Set([')[1].matchAll(/'([\w.]+)'/g)].map((m) => `mobile.${m[1]}`));
+}
+
+/** Every text of the three sides, the ones no pack may change among them. */
+export function everyText() {
   const out = { en: {}, tr: {}, notes: {} };
   page(out);
   android(out);
   ios(out);
+  for (const [key, text] of [...Object.entries(out.en), ...Object.entries(out.tr)]) {
+    if (/%(\d+\$)?[sd@]/.test(text)) throw new Error(`${key}: "${text}" has a value without a name (<xliff:g id="...">)`);
+  }
+  return out;
+}
+
+export function source() {
+  const out = everyText();
+  const own = ownWords();
+  for (const key of own) if (!(key in out.en)) throw new Error(`src/own-words.ts: there is no ${key}`);
+  for (const table of Object.values(out)) {
+    for (const key of Object.keys(table)) if (own.has(key.replace(/_one$/, ''))) delete table[key];
+  }
   return out;
 }
 

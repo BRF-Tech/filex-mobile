@@ -16,8 +16,8 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
         "keepFolder", "folderPins", "syncFolders", "releaseFolder", "resumeFolder", "settleFolder", "forgetFolders", "lockAccount",
         "uploadInBackground", "pickUploads", "cancelUploads",
-        "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
-        "notificationPermission", "getPush", "setPush"
+        "getFilesApp", "setFilesApp", "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
+        "waitingSaves", "retrySaves", "dropSave", "exportSave", "notificationPermission", "getPush", "setPush"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let keychain = DispatchQueue(label: "sh.brf.filex.keychain", qos: .userInitiated)
@@ -61,6 +61,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     /// The page has an account open: what waited for its key goes on.
     private func opened() {
         renewPush()
+        renewServerPlace()
         BackupRunner.shared.startAutomatic()
         UploadRunner.shared.resume()
     }
@@ -74,6 +75,12 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     @objc func openFile(_ call: CAPPluginCall) { downloads.present(call, from: self) }
     // The status bar follows the page's colour scheme by itself here; Android needs to be told.
     @objc func setBarStyle(_ call: CAPPluginCall) { call.resolve() }
+    /// Android's list of files other apps saved: here the system holds them and sends them itself, so it is empty.
+    @objc func waitingSaves(_ call: CAPPluginCall) { call.resolve(["saves": [Any]()]) }
+    @objc func retrySaves(_ call: CAPPluginCall) { call.resolve() }
+    @objc func dropSave(_ call: CAPPluginCall) { call.reject("no such save", "missing") }
+    @objc func exportSave(_ call: CAPPluginCall) { call.reject("no such save", "missing") }
+
     // Only Android's shared renderer takes the page with it; here the live site's process ends alone.
     @objc func takeLiveNotice(_ call: CAPPluginCall) { call.resolve(["stopped": false]) }
     @objc func shareFile(_ call: CAPPluginCall) { downloads.present(call, from: self) }

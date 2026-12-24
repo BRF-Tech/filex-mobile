@@ -38,7 +38,13 @@ dark theme.</sub>
 
 ## Features
 
-- **Two ways in.** *Open server interface* shows your server's own site, with
+- **Scan and you are in.** Your filex shows a code in the browser (Settings,
+  Devices, Connect a phone); *Scan a code* reads it, shows which server and
+  account it is about, and you choose the phone's number in the browser. Nothing
+  is typed, and no key is in the code: it is a ticket for one phone and two
+  minutes. The camera's picture never leaves the phone and no Google service reads it. The
+  server needs a filex that shows the code; otherwise type the address:
+- **Two more ways in.** *Open server interface* shows your server's own site, with
   its own sign-in (OIDC, passkeys, two-factor), in a separate session that ends
   when you close it. *Add the account to this phone* signs in once through the
   system browser and keeps the account on the phone.
@@ -53,6 +59,11 @@ dark theme.</sub>
   (an account behind the lock only while it is open in the app). Many
   deletions made on the phone at once wait for you before they reach the
   server. Notifications show a long sync and say when a folder needs you.
+- **The whole server in the Files app**: attach any file of yours from any app
+  without keeping it on the phone first, and save back to it. It is listed as
+  you browse and fetched when you open it. On iPhone you turn it on in the
+  app's settings and then in Files; an account behind the lock is shown on
+  Android only while it is open in the app, and on iPhone not at all.
 - **Camera backup**: the photos in the phone's camera folder, those already
   there and every new one (and videos, if you want), go to a folder on your
   server by themselves, on Wi-Fi by default, also while the account is
@@ -76,7 +87,9 @@ dark theme.</sub>
   else the server's default. English and Turkish are built in; any other comes
   from the language pack your administrator installed, for the file view, the
   app's own screens and its notifications alike, and stays when you are
-  offline. What a pack has not translated is shown in English. The few names
+  offline. What a pack has not translated is shown in English, and so is what
+  you agree to (connecting, signing out, deleting, the lock, a connection without
+  encryption): a server never words those. The few names
   Android itself shows, like the one in the share sheet, follow the phone.
 
 ## Install
@@ -169,6 +182,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | Path | Role |
 |---|---|
 | `src/main.ts` | The shell: connect screen, sign-in wait, signed-out and lock screens, then the explorer full screen |
+| `src/qr-connect.ts`, `src/qr-scan.ts` | Connecting from a code the browser shows, and the camera that reads it (getUserMedia and jsQR, on both platforms) |
 | `src/signin.ts` | Browser sign-in (PKCE + `filex://auth` deep link or a typed code), the desktop app's flow |
 | `src/server-url.ts` | Server addresses, sub-path aware (a port of the desktop's `server-url.ts`) |
 | `src/server-version.ts` | The minimum filex server version and the check against `/api/files/capabilities` |
@@ -197,6 +211,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `scripts/language-test.mjs` | The app's language on an emulator, with language packs on the server: the account's, the phone's, the server's default, without a network, on the lock and right to left |
 | `scripts/i18n-source.mjs` | Every text of the app a language pack can translate, for filex's catalogue |
 | `src/strings.ts`, `src/locale.ts` | The app's own texts in English and Turkish, and which language it speaks |
+| `src/pack-texts.ts`, `src/own-words.ts` | What the app takes from a server's language pack, and the texts it never takes |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
 | `android/app/src/main/java/sh/brf/filex/sync/` | Kept folders: each folder's own server key, the background sync (WorkManager), the Files app provider, the deletion hold, notifications |
 | `android/app/src/main/java/sh/brf/filex/transfer/` | Uploads a person starts, going on with the app closed: a user-initiated data transfer job on Android 14 and later with an ordinary job behind it, WorkManager below |
@@ -307,8 +322,10 @@ accepts only commits that passed both:
 | A PDF opened from the list is drawn by the explorer's own viewer (Android's WebView has none), and the page and its workers ask nothing of any address but the server's; "Open in…" hands the same bytes to another app | `PDF` step |
 | A 3D model packed with Draco and a Lottie animation, opened from the list, ask nothing of any address but the server's | `PREVIEWS` step |
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
+| "Scan a code": the camera refused, a code that is not filex's, then one held before a stand-in camera connects an account once its number is chosen in the browser, also when the answer with the key is lost on the way; the heading is the code's address, not the name the server gives itself; a used, an expired and an older server's code, a server that sends the phone elsewhere, and the person's no, are each said; a code from the phone's own camera app is asked about before that server hears of it. The server's half is a stand-in (`scripts/lib/device-qr-server.mjs`) in front of the published one | `QR` step; reading a code from pictures: `tests/qr-connect.test.mjs` |
 | The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
+| The whole server in the Files app: a folder nobody kept is listed, its files open and are saved, also through the system file picker; changed on both sides, both versions stay; a locked account shows nothing and leaves no fetched copy; turned off, only kept folders are shown; what an app did not finish never replaces the file; a refused save holds up no other; leave given before the update does not grow, and signing out takes it back; a viewer is offered no changes | `ServerFilesTest`, `SaveHandOverTest` |
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
 | 25 deletions, or half a folder from 5 files, wait for the person; "bring back" restores, "delete there too" deletes; fewer go through | `DeleteGuardTest` |
@@ -329,7 +346,8 @@ Four more jobs run beside them:
   network.
 - **`android-language`**: the app against a server with language packs: the
   file view, the app's own screens and its notifications speak the account's
-  language, also without a network and on the lock.
+  language, also without a network and on the lock; two accounts each keep their
+  own, and no pack words the questions.
 - **`android-oldest-server`**: the same tests against filex 0.54.0, the oldest
   server the app accepts. A release needs it too.
 - **`android-screens`**: pictures of the app's own screens, light in English

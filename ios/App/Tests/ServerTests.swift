@@ -145,6 +145,94 @@ final class ServerTests: XCTestCase {
         XCTAssertFalse(left.contains("Full"))
     }
 
+    /// A whole server: nothing is listed before it is opened, with a key per storage.
+    func testAWholeServerIsListedAsItIsOpened() async throws {
+        try await client.upload(file("a", Data("deep".utf8)), as: "deep.txt", into: folder + "/Inner", expect: "none")
+        let minted = try await client.mint(label: "ios tests files", verbs: "read,write,delete", folder: "Files://")
+        let place = ServerPlace(number: 1, account: "t", server: Self.server, storages: [.init(name: "Files", keyName: "-", keyId: minted.id)])
+        let session = try FolderSession(place: place, clients: ["Files": ServerClient(server: Self.server, token: minted.token)], in: home)
+        try await session.open(FolderTree.root)
+        var tree = await session.snapshot
+        XCTAssertEqual(tree.items.values.map(\.name), ["Files"])
+        var at = try XCTUnwrap(tree.child(of: FolderTree.root, named: "Files"))
+        XCTAssertTrue(at.isStorage)
+        for name in String(folder.dropFirst("Files://".count)).split(separator: "/").map(String.init) + ["Inner"] {
+            try await session.open(at.id)
+            tree = await session.snapshot
+            at = try XCTUnwrap(tree.child(of: at.id, named: name), name)
+        }
+        let inner = at, mine = inner.parent
+        XCTAssertTrue(tree.children(of: inner.id).isEmpty, "listed before it was opened")
+        try await session.open(inner.id)
+        tree = await session.snapshot
+        let deep = try XCTUnwrap(tree.child(of: inner.id, named: "deep.txt"))
+        let copy = home.appendingPathComponent("copy")
+        _ = try await session.fetch(deep.id, to: copy)
+        XCTAssertEqual(try Data(contentsOf: copy), Data("deep".utf8))
+
+        // Saved from the phone, also when the server's file changed meanwhile.
+        let (saved, _) = try await session.write(deep.id, contents: file("n", Data("from the phone".utf8)), base: deep.signature, device: "phone")
+        let there = try await bytes(folder + "/Inner/deep.txt")
+        XCTAssertEqual(there, Data("from the phone".utf8))
+        try await Task.sleep(nanoseconds: 1_100_000_000)
+        try await client.upload(file("n", Data("from the server".utf8)), as: "deep.txt", into: folder + "/Inner", expect: saved.signature)
+        let (_, again) = try await session.write(deep.id, contents: file("n", Data("phone again".utf8)), base: saved.signature, device: "phone")
+        XCTAssertTrue(again)
+        let kinds = Set(try await contents(folder + "/Inner"))
+        XCTAssertEqual(kinds, [Data("from the server".utf8), Data("phone again".utf8)])
+
+        // A renamed folder keeps what is known of it, and what the server changed is seen.
+        let renamed = try await session.rename(inner.id, to: "Inner 2")
+        XCTAssertEqual(renamed.id, inner.id)
+        tree = await session.snapshot
+        XCTAssertEqual(tree.children(of: inner.id).count, 2)
+        let since = tree.rev
+        try await client.upload(file("w", Data("web".utf8)), as: "web.txt", into: folder + "/Inner 2", expect: "none")
+        try await session.refresh()
+        tree = await session.snapshot
+        XCTAssertEqual(try XCTUnwrap(tree.changes(since: since)).updated.map(\.name), ["web.txt"])
+
+        // A storage is no folder of the person's, and nothing goes beside it.
+        let storage = try XCTUnwrap(tree.child(of: FolderTree.root, named: "Files"))
+        for attempt in [{ _ = try await session.rename(storage.id, to: "x") }, { try await session.delete(storage.id, base: nil, recursive: true) },
+                        { _ = try await session.create("x", in: FolderTree.root, contents: nil, adopt: false) }] as [() async throws -> Void] {
+            do { try await attempt(); XCTFail("changed a storage") } catch let error as ServerError { XCTAssertEqual(error, .forbidden) }
+        }
+        try await session.delete(renamed.id, base: nil, recursive: true)
+        let left = try await client.list(folder).map(\.name)
+        XCTAssertFalse(left.contains("Inner 2"))
+        XCTAssertNotNil(tree.item(mine))
+        let ended = await ServerClient(server: Self.server, token: minted.token).revokeSelf()
+        XCTAssertEqual(ended, .revoked)
+    }
+
+    /// Storages that refuse the phone do not keep the others' changes from it.
+    func testAStorageThatFailsHoldsUpNoOther() async throws {
+        let minted = try await client.mint(label: "ios tests others", verbs: "read", folder: "Files://")
+        var clients = ["Files": ServerClient(server: Self.server, token: minted.token)]
+        // Gone through in no set order: with many, one comes first.
+        for number in 1...12 { clients["Gone\(number)"] = ServerClient(server: Self.server, token: "no-key") }
+        let place = ServerPlace(number: 2, account: "t", server: Self.server, storages: clients.keys.map { .init(name: $0, keyName: "-", keyId: 0) })
+        let session = try FolderSession(place: place, clients: clients, in: home)
+        try await session.open(FolderTree.root)
+        var tree = await session.snapshot
+        var at = try XCTUnwrap(tree.child(of: FolderTree.root, named: "Files"))
+        for name in String(folder.dropFirst("Files://".count)).split(separator: "/").map(String.init) {
+            try await session.open(at.id)
+            tree = await session.snapshot
+            at = try XCTUnwrap(tree.child(of: at.id, named: name), name)
+        }
+        try await session.open(at.id)
+        try await client.upload(file("n", Data("new".utf8)), as: "new.txt", into: folder, expect: "none")
+        do {
+            try await session.refresh()
+            XCTFail("nobody hears of the storages that failed")
+        } catch let error as ServerError { XCTAssertEqual(error, .refused) }
+        tree = await session.snapshot
+        XCTAssertNotNil(tree.child(of: at.id, named: "new.txt"))
+        _ = await clients["Files"]?.revokeSelf()
+    }
+
     private func contents(_ folder: String) async throws -> [Data] {
         var all: [Data] = []
         for file in try await client.list(folder) where !file.isFolder { all.append(try await bytes(ServerPath.join(folder, file.name))) }

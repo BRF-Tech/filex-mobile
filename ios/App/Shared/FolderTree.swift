@@ -15,6 +15,9 @@ struct FolderItem: Codable, Equatable {
     var rev: Int
 
     var signature: String { "\(size):\(modified)" }
+    /// A storage of a whole server: it can be opened, not renamed, moved or deleted.
+    static let storage = "filex/storage"
+    var isStorage: Bool { mime == Self.storage }
 }
 
 /// What the server had in a kept folder when it was last listed. The Files app
@@ -34,6 +37,10 @@ struct FolderTree: Codable {
     var listed = false
     /// The contents this phone last had from the server: signature and SHA-256.
     var held: [String: String] = [:]
+    /// Of a whole server: when each folder was last opened, and the change
+    /// cursor of each storage. Optional: older files do not have them.
+    var seen: [String: Double]?
+    var cursors: [String: String]?
 
     func item(_ id: String) -> FolderItem? { items[id] }
     func children(of id: String) -> [FolderItem] { items.values.filter { $0.parent == id }.sorted { $0.name < $1.name } }

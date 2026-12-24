@@ -4,7 +4,8 @@
  *
  * English and Turkish are here. Any other language comes from the server's
  * language pack, as the file view's does (src/locale.ts), under the same key
- * after "mobile."; a text the pack lacks is said in English. A `{name}` is
+ * after "mobile."; a text the pack lacks is said in English, and so are the
+ * ones no pack may change (src/own-words.ts). A `{name}` is
  * filled in, and a key with a number has one text per plural form of its
  * language: `<key>_one`, `<key>_few` and so on, the plain key for the rest.
  * The last number of the text picks the form.
@@ -15,6 +16,32 @@
 export const en = {
   // i18n: The heading of the first screen
   title: 'Connect to your filex',
+  scan: 'Scan a code',
+  scanWhere: 'On a computer, open your filex and go to Settings, Devices, Connect a phone. Then point the camera at the code there.',
+  scanOther: 'That is not a code for connecting a phone to filex.',
+  scanDenied: 'filex may not use the camera. Allow the camera for filex in the phone’s settings, or type the server’s address instead.',
+  scanNoCamera: 'The camera could not be opened. Type the server’s address instead.',
+  consentTitle: 'Connect to {name}?',
+  consentBody: 'This phone will be signed in to this account. Go on only if this is your server and your account.',
+  consentAccount: 'Account:',
+  consentNoAccount: 'the server gave no valid account name',
+  consentName: 'The name this server gives itself:',
+  consentOther: 'Not the account on this phone ({accounts}). Go on only if this one is yours too: its owner sees everything you put there.',
+  consentCheck: 'The browser asks which number this phone shows. Choose this one there.',
+  consentWaiting: 'Waiting for your choice…',
+  consentInsecure: 'This server’s address is http://: the connection is not encrypted.',
+  consentYes: 'Connect',
+  connectFromLink: 'A link asks this phone to connect to {server}. Go on only if you scanned the code of your own filex.',
+  continueLink: 'Continue',
+  connectOld: 'This server cannot connect a phone with a code: its filex is too old. Type the server’s address instead, or ask its administrator to update it.',
+  connectUsed: 'This code was already used by a phone. Show a new one in the browser and scan it.',
+  connectExpired: 'This code is no longer valid. Show a new one in the browser and scan it.',
+  connectRefused: 'The browser did not let this phone in: it was cancelled there, another number was chosen, or that browser was signed out. Show a new code to try again.',
+  connectMoved: '{server} answers, but not as a filex does. It may send the phone on to another address, where the app does not take your code. In the browser, open filex at the address it ends up at and show the code there.',
+  connectSlow: '{server} took too long to answer. Show a new code in the browser and scan it.',
+  connectUnsure: 'The connection was lost at the last step. If the browser says that this phone is connected, press Disconnect there. Then scan a new code.',
+  connectBusy: 'Too many attempts. Wait a minute and try again.',
+  connectUnreachable: 'This phone cannot reach {server}. If the server is on a home or office network, connect the phone to that network.',
   serverLabel: 'Server address',
   serverPlaceholder: 'files.example.com',
   // i18n: Button: opens the server's own web page inside the app
@@ -104,6 +131,19 @@ export const en = {
   pin: 'Save offline',
   pinned: 'Saved {name} for offline use',
   unpin: 'Remove from device',
+  saveWaiting: 'Not on the server yet. filex keeps trying.',
+  saveRefused: 'The server did not take it. It is only on this phone.',
+  saveUnfinished: 'An app stopped before it had finished saving. It goes to the server beside the file.',
+  saveRetrying: 'Sending it again…',
+  saveCopy: 'Save a copy…',
+  saveCopied: 'Copy saved',
+  saveDrop: 'Delete',
+  saveDropConfirm: 'Delete {name} from this phone? The server does not have it.',
+  savesLost_one: '1 file you saved is only on this phone and not on the server yet. Signing out deletes it.',
+  savesLost: '{n} files you saved are only on this phone and not on the server yet. Signing out deletes them.',
+  savesUnknown: 'filex could not tell whether files you saved are still only on this phone. Signing out deletes them if there are any.',
+  setWifiSaves: 'So do files other apps save through the Files app.',
+  signOutAnyway: 'Sign out anyway',
   // i18n: Button: keeps a folder on the phone, synced both ways
   keepFolder: 'Keep on phone',
   folderKept: '{name} is kept on this phone and syncs both ways. It also shows in the Files app.',
@@ -176,6 +216,10 @@ export const en = {
   pushPermission: 'Notifications are off for filex. Allow them in the phone’s settings, then turn this on again.',
   pushFailed: 'This phone could not be registered for notifications. Turn it off and on to try again.',
   setSync: 'Sync',
+  setFiles: 'Files app',
+  setFilesOn: 'Show this server in the Files app',
+  setFilesHint: 'Every file of this account can be opened and saved from other apps without keeping it on the phone. A file is fetched when you open it.',
+  setFilesLocked: 'Not for an account behind the lock: the Files app would show it to anyone who can unlock this phone.',
   setWifi: 'Only on Wi-Fi',
   // i18n: Sync now and Back up now are the buttons "folderSyncNow" and "setBackupNow"
   setWifiHint: 'Kept folders, background uploads and the camera backup of every account wait for Wi-Fi. Sync now and Back up now do not wait.',
@@ -198,6 +242,32 @@ export const en = {
 type Key = keyof typeof en;
 export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<Key, string>> = {
   title: 'filex sunucuna bağlan',
+  scan: 'Kod okut',
+  scanWhere: 'Bilgisayarda filex’i aç, Ayarlar, Cihazlar, Telefonu bağla yolunu izle. Sonra kamerayı oradaki koda tut.',
+  scanOther: 'Bu, filex’e telefon bağlamak için bir kod değil.',
+  scanDenied: 'filex kamerayı kullanamıyor. Telefonun ayarlarında filex için kameraya izin ver ya da sunucunun adresini yaz.',
+  scanNoCamera: 'Kamera açılamadı. Bunun yerine sunucunun adresini yaz.',
+  consentTitle: '{name} sunucusuna bağlanılsın mı?',
+  consentBody: 'Bu telefonda bu hesaba giriş yapılacak. Yalnız bu senin sunucun ve senin hesabınsa devam et.',
+  consentAccount: 'Hesap:',
+  consentNoAccount: 'sunucu geçerli bir hesap adı vermedi',
+  consentName: 'Bu sunucunun kendine verdiği ad:',
+  consentOther: 'Bu, telefondaki hesaptan ({accounts}) başka bir hesap. Yalnız bu da seninse devam et: buraya koyduğun her şeyi hesabın sahibi görür.',
+  consentCheck: 'Tarayıcı bu telefonda hangi sayının göründüğünü soruyor. Orada bunu seç.',
+  consentWaiting: 'Seçmen bekleniyor…',
+  consentInsecure: 'Bu sunucunun adresi http://: bağlantı şifresiz.',
+  consentYes: 'Bağlan',
+  connectFromLink: 'Bir bağlantı bu telefonun {server} sunucusuna bağlanmasını istiyor. Yalnız kendi filex’inin kodunu okuttuysan devam et.',
+  continueLink: 'Devam et',
+  connectOld: 'Bu sunucu kodla telefon bağlayamıyor: filex sürümü eski. Bunun yerine sunucunun adresini yaz ya da yöneticisinden güncellemesini iste.',
+  connectUsed: 'Bu kod daha önce bir telefonda kullanıldı. Tarayıcıda yeni bir kod gösterip onu okut.',
+  connectExpired: 'Bu kod artık geçerli değil. Tarayıcıda yeni bir kod gösterip onu okut.',
+  connectRefused: 'Tarayıcı bu telefona izin vermedi: orada iptal edildi, başka bir sayı seçildi ya da o tarayıcıda oturum kapatıldı. Yeniden denemek için yeni bir kod göster.',
+  connectMoved: '{server} cevap veriyor ama filex gibi değil. Telefonu başka bir adrese yönlendiriyor olabilir; uygulama kodunu oraya götürmez. Tarayıcıda filex’i yönlendirdiği adreste açıp kodu orada göster.',
+  connectSlow: '{server} zamanında cevap vermedi. Tarayıcıda yeni bir kod gösterip onu okut.',
+  connectUnsure: 'Bağlantı son adımda koptu. Tarayıcı bu telefonun bağlandığını söylüyorsa orada Bağlantıyı kes’e bas. Sonra yeni bir kod okut.',
+  connectBusy: 'Çok fazla deneme yapıldı. Bir dakika bekleyip yeniden dene.',
+  connectUnreachable: 'Bu telefon {server} sunucusuna ulaşamıyor. Sunucu ev ya da ofis ağındaysa telefonu o ağa bağla.',
   serverLabel: 'Sunucu adresi',
   serverPlaceholder: 'dosyalar.ornek.com',
   live: 'Sunucu arayüzünü aç',
@@ -271,6 +341,18 @@ export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<
   pin: 'Çevrimdışı kaydet',
   pinned: '{name} çevrimdışı kaydedildi',
   unpin: 'Cihazdan kaldır',
+  saveWaiting: 'Henüz sunucuda değil. filex denemeyi sürdürüyor.',
+  saveRefused: 'Sunucu almadı. Yalnız bu telefonda duruyor.',
+  saveUnfinished: 'Bir uygulama kaydetmeyi bitirmeden durdu. Sunucuya, dosyanın yanına ayrı adla gider.',
+  saveRetrying: 'Yeniden gönderiliyor…',
+  saveCopy: 'Kopyasını kaydet…',
+  saveCopied: 'Kopya kaydedildi',
+  saveDrop: 'Sil',
+  saveDropConfirm: '{name} bu telefondan silinsin mi? Sunucuda yok.',
+  savesLost: 'Kaydettiğin {n} dosya yalnız bu telefonda, henüz sunucuda değil. Çıkış yaparsan silinir.',
+  savesUnknown: 'Yalnız bu telefonda duran, sunucuya gitmemiş kayıt olup olmadığı bilinmiyor. Varsa çıkış yapınca silinir.',
+  setWifiSaves: 'Başka uygulamaların Dosyalar üzerinden kaydettiği dosyalar da bekler.',
+  signOutAnyway: 'Yine de çık',
   keepFolder: 'Telefonda tut',
   folderKept: '{name} bu telefonda tutuluyor ve iki yönlü eşitleniyor. Dosyalar uygulamasında da görünür.',
   folderAlready: '{name} zaten bu telefonda tutuluyor.',
@@ -331,6 +413,10 @@ export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<
   pushPermission: 'filex için bildirimler kapalı. Telefonun ayarlarından izin ver, sonra burayı yeniden aç.',
   pushFailed: 'Bu telefon bildirimlere kaydedilemedi. Yeniden denemek için kapatıp aç.',
   setSync: 'Eşitleme',
+  setFiles: 'Dosyalar uygulaması',
+  setFilesOn: 'Bu sunucuyu Dosyalar uygulamasında göster',
+  setFilesHint: 'Bu hesabın bütün dosyaları, telefonda tutulmadan başka uygulamalardan açılıp kaydedilebilir. Dosya, açtığında alınır.',
+  setFilesLocked: 'Kilitli hesapta kullanılamaz: Dosyalar uygulaması onu telefonun kilidini açabilen herkese gösterirdi.',
   setWifi: 'Yalnız Wi-Fi’da',
   setWifiHint: 'Tüm hesapların telefonda tutulan klasörleri, arka plan yüklemeleri ve kamera yedeği Wi-Fi bekler. Şimdi eşitle ve Şimdi yedekle beklemez.',
   setWifiHintNoBackup: 'Tüm hesapların telefonda tutulan klasörleri ve arka plan yüklemeleri Wi-Fi bekler. Şimdi eşitle beklemez.',
@@ -369,6 +455,12 @@ export interface Language {
 }
 
 const PREFIX = 'mobile.';
+const TURNS = /[\u0590-\u08ff\u202a-\u202e\u2066-\u2069\ufb1d-\ufdff\ufe70-\ufefc]/;
+
+/** A name inside a text that reads the other way, or the other way round: kept in one piece, so neither turns the other. */
+function apart(value: string, text: string): string {
+  return TURNS.test(value) || TURNS.test(text) ? `\u2068${value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '')}\u2069` : value;
+}
 const BUILT_IN: Record<string, Record<string, string | undefined>> = { en, tr };
 
 /** The built-in language among these, most wanted first; English when there is none. */
@@ -404,7 +496,10 @@ function make(): Strings {
     const pick = (table: (key: string) => string | undefined, lang: string) => (
       (count === undefined ? undefined : table(`${key}_${form(lang, count)}`)) ?? table(key));
     const text = pick(own, code) ?? pick((one) => BUILT_IN.en[one], 'en') ?? '';
-    return text.replace(/\{(\w+)\}/g, (whole, name: string) => (names.includes(name) ? String(values[names.indexOf(name)]) : whole));
+    return text.replace(/\{(\w+)\}/g, (whole, name: string) => {
+      const value = values[names.indexOf(name)];
+      return value === undefined ? whole : typeof value === 'number' ? String(value) : apart(value, text);
+    });
   };
   const out: Record<string, unknown> = {};
   for (const [key, text] of Object.entries(en)) {

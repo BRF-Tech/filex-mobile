@@ -24,5 +24,7 @@
   "mobile.uploaded_few": "رُفعت {n} ملفات",
   "mobile.title": "الاتصال بخادم filex",
   "mobile.close": "إغلاق",
-  "mobile.menu": "القائمة"
+  "mobile.menu": "القائمة",
+  "mobile.confirmSignOut": "اضغط للمتابعة",
+  "mobile.cancel": "نعم"
 }

@@ -30,6 +30,7 @@ FILEX_SHA_amd64=145df0b86561933046fa5593d808ffc28f220158691855b2ffed26fd1f4ce0ce
 SERVER_PID=''
 SIM_ID=''
 PUSH_PID=''
+QR_PID=''
 
 say() { printf '\n== %s\n' "$*"; }
 
@@ -106,6 +107,7 @@ pusher() {
 
 finish() {
   [ -z "$PUSH_PID" ] || kill "$PUSH_PID" 2>/dev/null || true
+  [ -z "$QR_PID" ] || kill "$QR_PID" 2>/dev/null || true
   [ -z "$SERVER_PID" ] || kill "$SERVER_PID" 2>/dev/null || true
   [ -z "$SIM_ID" ] || { xcrun simctl shutdown "$SIM_ID" 2>/dev/null; xcrun simctl delete "$SIM_ID" 2>/dev/null; } || true
 }
@@ -148,6 +150,11 @@ server() {
     sleep 1
   done
   echo "filex $("$binary" version 2>/dev/null | head -1) on 127.0.0.1:5212"
+  # In front of it, the codes that connect a phone (until the published server has them).
+  export TEST_RUNNER_FILEX_QR=http://127.0.0.1:5214
+  FILEX_EMAIL=admin@example.org FILEX_PASSWORD="$pass" node "$ROOT/scripts/lib/device-qr-server.mjs" \
+    --upstream http://127.0.0.1:5212 --port 5214 > "$OUT/logs/device-qr.log" 2>&1 &
+  QR_PID=$!
 }
 
 run_tests() {

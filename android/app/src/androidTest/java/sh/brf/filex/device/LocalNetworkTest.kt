@@ -21,6 +21,7 @@ import sh.brf.filex.LocalNetwork
 import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.backup.BackupRun
 import sh.brf.filex.backup.BackupSettings
+import sh.brf.filex.sync.FolderDocumentsProvider
 import sh.brf.filex.sync.FolderSchedule
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.transfer.BackgroundStore
@@ -54,6 +55,8 @@ class LocalNetworkTest {
         assertTrue(LocalNetwork.blocked(context, DeviceEnv.server))
         assertFalse("an internet address", LocalNetwork.blocked(context, "https://203.0.113.7"))
         assertFalse("this phone", LocalNetwork.blocked(context, "http://127.0.0.1:5212"))
+
+        theFilesAppSaysWhyAtOnce()
 
         // An account whose rows are here and whose server cannot be reached yet.
         val account = "${DeviceEnv.server}|held@example.org"
@@ -127,6 +130,36 @@ class LocalNetworkTest {
         } finally {
             person.forgetHere()
         }
+    }
+
+    /** The server in the Files app: its folder says why it is empty, before the system gives up on it, and a save waits. */
+    private fun theFilesAppSaysWhyAtOnce() {
+        val account = "${DeviceEnv.server}|files@example.org"
+        signedInHere(account, "not-a-key")
+        val sync = FolderSync.get(context)
+        val id = requireNotNull(sync.accountId(account))
+        val why = context.getString(sh.brf.filex.R.string.files_local_network)
+        val folder = RemotePath("Files", "Held")
+        val began = android.os.SystemClock.elapsedRealtime()
+        try {
+            val root = Docs.roots().single { it.summary == "files@example.org" }
+            assertEquals("the storages", why, Docs.error(root.documentId))
+            val shown = FolderDocumentsProvider.serverId(id, folder)
+            assertEquals("a folder", why, Docs.error(shown))
+            val opened = runCatching { Docs.read(FolderDocumentsProvider.serverId(id, folder.child("a.txt"))) }.exceptionOrNull()
+            assertTrue("a file: $opened", opened is java.io.FileNotFoundException)
+            assertTrue("none of them waited for the network", android.os.SystemClock.elapsedRealtime() - began < 8_000)
+
+            val edit = sync.files.edits.begin(id, folder.child("a.txt"), "1:1", null)
+            edit.content.writeText("saved")
+            sync.files.edits.close(edit)
+            assertFalse("the save waits", runBlocking { sync.files.send() })
+            assertNotNull("and is kept", sync.files.edits.latest(id, folder.child("a.txt")))
+            eventually("the person is told") { if (notifications().activeNotifications.any { it.tag == "local-network" }) true else null }
+        } finally {
+            sync.forget(account, null)
+        }
+        eventually("the notification left with the account") { if (notifications().activeNotifications.none { it.tag == "local-network" }) true else null }
     }
 
     /** The account's lines in FolderSync's registry, as ensureAccount writes them. */

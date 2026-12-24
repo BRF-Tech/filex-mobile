@@ -120,9 +120,12 @@ final class ScreenTests: XCTestCase {
 
     private func signIn(lock: Bool = false) {
         let address = wait(app.webViews.textFields.firstMatch, 60)
-        address.tap()
-        address.typeText(server)
-        hideKeyboard()
+        // A second try of a test finds the address still there.
+        if address.value as? String != server {
+            address.tap()
+            address.typeText(server)
+            hideKeyboard()
+        }
         if lock { press(starting("Lock this account")) }
         press(find("Add the account to this phone", .button))
         press(springboard.buttons["Continue"], 90)
@@ -230,18 +233,50 @@ final class ScreenTests: XCTestCase {
         files.terminate()
     }
 
+    /// The whole server: a file nobody kept on the phone is opened in the Files app.
+    func test2ShowsTheWholeServerInTheFilesApp() throws {
+        openAccount()
+        menu("Backup, sync and notifications")
+        let on = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Show this server in the Files app' AND elementType == %d", XCUIElement.ElementType.switch.rawValue)).firstMatch
+        press(on)
+        let open = app.alerts.buttons["Open Files"]
+        if open.waitForExistence(timeout: 120) { look("server-turn-on"); open.tap() }
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        let host = try XCTUnwrap(URL(string: server)?.host)
+        openPlace(in: files, named: host)
+        let yes = files.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Turn On' OR label BEGINSWITH 'Enable'")).firstMatch
+        if yes.waitForExistence(timeout: 10) { yes.tap() }
+        note("server-place", files)
+        press(files.cells.matching(NSPredicate(format: "label BEGINSWITH 'Files'")).firstMatch, 60)
+        look("server-storage")
+        let readme = files.cells.matching(NSPredicate(format: "label BEGINSWITH 'readme'")).firstMatch
+        wait(readme, 60)
+        look("server-files")
+        readme.tap()
+        until("the file to be shown", 60) { !files.cells.matching(NSPredicate(format: "label BEGINSWITH 'readme'")).firstMatch.isHittable }
+        // The viewer opens before the file is there: its own words are the proof.
+        let words = files.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'filex device tests' OR value CONTAINS 'filex device tests'")).firstMatch
+        let shown = words.waitForExistence(timeout: 60)
+        look("server-file-open")
+        note("server-file-open", files)
+        XCTAssertTrue(shown, "the file's own text is not on the screen")
+        files.terminate()
+    }
+
     /// The places of the Files app; with one folder kept, its place is called "filex".
-    private func openPlace(in files: XCUIApplication) {
+    private func openPlace(in files: XCUIApplication, named name: String? = nil) {
         // Opened afresh, it may show the last folder, and moves there late.
         files.terminate()
         files.launchArguments = ["-AppleLanguages", "(en)"]
         files.launch()
         let browse = files.tabBars.buttons["Browse"]
-        let place = files.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'DOC.sidebar.item.filex'")).firstMatch
+        let places = files.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'DOC.sidebar.item.filex'"))
+        let place = name.map { places.matching(NSPredicate(format: "label CONTAINS %@ OR identifier CONTAINS %@", $0, $0)).firstMatch } ?? places.firstMatch
         wait(browse, 60)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 5))
         for _ in 0..<4 where !place.exists { browse.tap(); _ = place.waitForExistence(timeout: 5) }
         look("files-places")
+        note("files-places", files)
         press(place, 5)
     }
 
@@ -352,6 +387,55 @@ final class ScreenTests: XCTestCase {
         permitFaceID()
         openFiles()
         look("unlocked")
+    }
+
+    /// A phone connected from a code (src/qr-connect.ts), against a stand-in for
+    /// the browser's half (scripts/lib/device-qr-server.mjs). A simulator's
+    /// camera shows no code; it comes as the Camera app opens it.
+    /// Reading one from a picture is measured in tests/qr-connect.test.mjs.
+    func test7ConnectsFromACode() throws {
+        let browser = try XCTUnwrap(URL(string: env["FILEX_QR"] ?? ""), "scripts/ios/build.sh starts it")
+        func ask(_ path: String) throws -> [String: Any] {
+            let answer = try Data(contentsOf: browser.appendingPathComponent("stand-in/" + path))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: answer) as? [String: Any])
+        }
+        start()
+        let unlock = find("Unlock", .button), menuButton = find("Menu"), scan = find("Scan a code", .button)
+        until("the first screen", 90) { showFace(); return unlock.exists || menuButton.exists || scan.exists }
+        if unlock.exists { press(find("Use another account", .button)) } else if menuButton.exists {
+            let skip = find("Skip tour", .button)
+            if skip.waitForExistence(timeout: 10) { skip.tap() }
+            menu("Switch or add account")
+            press(find("Leave", .button))
+        }
+        press(scan)
+        let camera = springboard.alerts.buttons["Allow"]
+        if camera.waitForExistence(timeout: 10) { camera.tap() }
+        // WebKit gives a simulator a drawn camera, with no code in its picture.
+        wait(starting("On a computer, open your filex"))
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 4))
+        XCTAssertFalse(starting("The camera could not be opened").exists)
+        look("scan")
+        press(find("Cancel", .button))
+
+        let link = try XCTUnwrap(URL(string: XCTUnwrap(ask("code")["link"] as? String)))
+        XCUIDevice.shared.system.open(link)
+        let open = springboard.buttons["Open"]
+        if open.waitForExistence(timeout: 10) { open.tap() }
+        wait(starting("A link asks this phone to connect to"))
+        XCTAssertEqual(try ask("state")["state"] as? String, "waiting", "the server was asked before the person said yes")
+        press(find("Continue", .button))
+        wait(starting("Connect to \(try XCTUnwrap(browser.host))"))
+        XCTAssertTrue(find("Device tests").exists, "the name the server gives itself")
+        XCTAssertTrue(find(email).exists, "the account it is about")
+        look("connect-question")
+        press(find("Connect", .button))
+        let number = try XCTUnwrap(ask("state")["check"] as? String)
+        wait(find(number))
+        look("connect-number")
+        XCTAssertEqual(try ask("allow")["ok"] as? Bool, true)
+        openFiles()
+        XCTAssertEqual(try ask("state")["state"] as? String, "connected")
     }
 
     private func permitFaceID(matching: Bool = true) {

@@ -46,7 +46,7 @@ test('the settings are a sheet of the shell: Back and Escape close it, every swi
   assert.match(main, /\['settings-sheet', settings\.close\]/);
   const sheet = html.slice(html.indexOf('id="settings-sheet"'), html.indexOf('id="transfer"'));
   const switches = [...sheet.matchAll(/<input id="([\w-]+)" type="checkbox" role="switch"/g)].map(([, id]) => id);
-  assert.equal(switches.length, 6);
+  assert.equal(switches.length, 7);
   for (const id of switches) assert.ok(read('src/settings.ts').includes(`'${id}'`), id);
   assert.doesNotMatch(sheet, /<select/);
   for (const [, key] of sheet.matchAll(/data-s="(\w+)"/g)) assert.equal(typeof s[key], 'string', key);
