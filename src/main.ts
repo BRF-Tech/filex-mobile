@@ -18,10 +18,11 @@ import {
   exchangeCode,
   loadPending,
   parseAuthLink,
+  s256,
   savePending,
   type PendingSignIn,
 } from './signin';
-import { claim, collect, ConnectError, leave, parseConnectLink, type Claimed, type ConnectLink } from './qr-connect';
+import { claim, collect, confirm, ConnectError, leave, parseConnectLink, type Claimed, type ConnectLink } from './qr-connect';
 import { CameraError, scan } from './qr-scan';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
@@ -606,6 +607,8 @@ function connectWords(err: unknown, server: string): string {
     case 'expired': return s.connectExpired;
     case 'refused': return s.connectRefused;
     case 'busy': return s.connectBusy;
+    case 'moved': return s.connectMoved(serverLabel(server).text);
+    case 'unsure': return s.connectUnsure;
     case 'unreachable': return s.connectUnreachable(serverLabel(server).text);
     default: return `${s.failed}: ${String((err as Error)?.message ?? err)}`;
   }
@@ -623,9 +626,17 @@ async function askToConnect(link: ConnectLink): Promise<void> {
   }
   asked = { about };
   const label = serverLabel(about.server);
-  $('#consent-title').textContent = s.consentTitle(about.instance || new URL(about.server).host);
+  // The heading is the address the code led to. The server's own name for
+  // itself stands under it as that: it can say anything.
+  $('#consent-title').textContent = s.consentTitle(new URL(about.server).host);
   $('#consent-server').textContent = label.text;
   $('#consent-email').textContent = about.email;
+  $('#consent-name bdi').textContent = about.instance;
+  $('#consent-name').hidden = !about.instance;
+  const here = listAccounts();
+  const another = here.length > 0 && !here.some((a) => a.serverUrl === about.server && a.email === about.email);
+  $('#consent-other span').textContent = another ? s.consentOther(here.slice(0, 3).map((a) => a.email).join(', ')) : '';
+  $('#consent-other').hidden = !another;
   $('#consent-insecure').hidden = !label.insecure;
   $('#consent-body').textContent = s.consentBody;
   $('#consent-check').textContent = '';
@@ -652,15 +663,28 @@ async function connectAsked(): Promise<void> {
     }
     if (asked !== mine) return;
   }
-  // The number appears once the person said yes here: the browser's Allow is
-  // for a phone that wants in.
+  // The number appears once the person said yes here: it is what the browser
+  // asks for, and lets this phone in.
   $('#consent-body').textContent = `${s.consentCheck} ${s.consentWaiting}`;
   $('#consent-check').textContent = about.check;
   $('#consent-yes').hidden = $('#consent-biometric-choice').hidden = true;
   try {
     const { token, email } = await collect(about, mine.waiting.signal);
+    // Turned back in the moment it came: unconfirmed, it is no key.
+    if (asked !== mine) return;
+    try {
+      await confirm(about);
+    } catch (err) {
+      // No answer: the server may have made the key all the same. Ended there
+      // if it can be reached now; otherwise the person is told where to.
+      if (err instanceof ConnectError && err.kind === 'unsure') {
+        await leave(about);
+        if ((await revokeToken(about.server, token)) === 'revoked') throw new ConnectError('unreachable');
+      }
+      throw err;
+    }
     if (asked !== mine) {
-      // Turned back in the moment the key came: it is not kept anywhere.
+      // Turned back while it was confirmed: it is not kept anywhere.
       await revokeToken(about.server, token).catch(() => undefined);
       return;
     }
@@ -1111,11 +1135,12 @@ function uploadNews(state: UploadState): void {
 /** False until the app decided what to open first. */
 let booted = false;
 
-/** A launch address stays the launch address when the page loads again: each ticket is asked about once. */
-function usedLink(ticket: string): boolean {
+/** A launch address stays the launch address when the page loads again: each ticket is asked about once. Its digest is kept, not the ticket. */
+async function usedLink(ticket: string): Promise<boolean> {
   const key = 'filex.mobile.lastConnectLink';
-  if (localStorage.getItem(key) === ticket) return true;
-  localStorage.setItem(key, ticket);
+  const digest = await s256(ticket);
+  if (localStorage.getItem(key) === digest) return true;
+  localStorage.setItem(key, digest);
   return false;
 }
 
@@ -1146,7 +1171,7 @@ async function boot(): Promise<void> {
   // Opened by a code the phone's own camera read.
   const code = parseConnectLink((await App.getLaunchUrl().catch(() => undefined))?.url ?? '');
   booted = true;
-  if (code && !usedLink(code.ticket)) {
+  if (code && !(await usedLink(code.ticket))) {
     show('connect');
     return connectFromLink(code);
   }

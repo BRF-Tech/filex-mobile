@@ -8,7 +8,9 @@
 //   node scripts/lib/device-qr-server.mjs --upstream URL --port N    (iOS: scripts/ios/build.sh)
 //
 // The tests are the browser: GET /stand-in/code gives {link}, GET
-// /stand-in/state what became of it, POST /stand-in/allow the person's Allow.
+// /stand-in/state what became of it, POST /stand-in/allow the person's choice
+// of the phone's number. The first answer with a key and the first to its
+// confirmation are lost on the way, once each; /moved/* leads elsewhere.
 // The account is FILEX_EMAIL with FILEX_PASSWORD there.
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -39,6 +41,14 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
     return JSON.parse(text).token;
   }
 
+  /** True the first time only: that answer never arrives. */
+  function lost(c, what) {
+    c.lost ??= [];
+    if (c.lost.includes(what)) return null;
+    c.lost.push(what);
+    return 'lost';
+  }
+
   /** [status, body] of one phone request. */
   async function answer(what, body) {
     if (what === 'claim') {
@@ -57,9 +67,14 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
     }
     if (c.state === 'refused') return [403, { error: 'device_refused' }];
     if (c.state === 'claimed') return [202, { state: 'claimed' }];
+    if (what === 'confirm') {
+      if (c.state !== 'connected' && !c.token) return [400, { error: 'connect_request_invalid' }];
+      c.state = 'connected';
+      return lost(c, 'confirm') ?? [200, { ok: true }];
+    }
     if (c.state !== 'allowed') return [410, { error: 'device_code_expired' }];
-    c.state = 'connected';
-    return [200, { token: await key(c.name), email: who.email }];
+    c.token ??= await key(c.name);
+    return lost(c, 'exchange') ?? [200, { token: c.token, email: who.email }];
   }
 
   const server = createServer((req, res) => {
@@ -68,13 +83,17 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
       res.end(JSON.stringify(body));
     };
     const path = req.url.split('?')[0];
-    const phone = /^\/api\/auth\/device\/(claim|exchange|leave)$/.exec(path);
+    if (path.startsWith('/moved/')) {
+      res.writeHead(302, { Location: address });
+      return res.end();
+    }
+    const phone = /^\/api\/auth\/device\/(claim|exchange|confirm|leave)$/.exec(path);
     if (phone && req.method === 'OPTIONS') return json(200, {});
     if (phone) {
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
       req.on('end', () => {
-        answer(phone[1], JSON.parse(body)).then(([status, said]) => json(status, said), (err) => json(500, { error: String(err.message) }));
+        answer(phone[1], JSON.parse(body)).then((said) => (said === 'lost' ? res.destroy() : json(...said)), (err) => json(500, { error: String(err.message) }));
       });
       return undefined;
     }
@@ -90,7 +109,7 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
     return undefined;
   });
 
-  /** The person's Allow in the browser; false when no phone asks. */
+  /** The person's choice in the browser; false when no phone asks. */
   function allow() {
     if (newest()?.state !== 'claimed') return false;
     newest().state = 'allowed';

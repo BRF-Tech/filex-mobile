@@ -189,9 +189,13 @@ back. The token is a personal `user` token with the desktop's scopes.
 The browser, where the person is signed in already, shows
 `filex://connect?server=...&ticket=...`; the app claims the ticket with a PKCE
 challenge, shows the server, the account and a number, and gets its key once
-the person pressed Allow in the browser, which shows the phone's name and the
-same number (`/api/auth/device/*`,
+the person chose that number out of three in the browser (`/api/auth/device/*`,
 [docs/BACKEND.md](https://github.com/BRF-Tech/filex/blob/main/docs/BACKEND.md)).
+What arrives becomes a key when the app confirms it, so an answer lost on the
+way is asked for again and leaves nothing behind. The question's heading is the
+address in the code; the name the server gives itself is shown as that, cleaned
+and cut, because the server may be a stranger's. No request with the ticket or
+the key follows a redirect.
 The key is the one a browser sign-in gives. A server without the routes answers
 404, and the app says to type the address.
 

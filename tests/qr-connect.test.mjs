@@ -21,7 +21,7 @@ function load(name, imports = {}, globals = {}) {
 
 const urls = load('server-url');
 const signin = load('signin', { '@capacitor/browser': {}, './server-url': urls }, { crypto: webcrypto, localStorage: {} });
-const { parseConnectLink, claim, collect, leave, ConnectError } = load('qr-connect', { './signin': signin, './server-url': urls });
+const { parseConnectLink, claim, collect, confirm, leave, plainText, ConnectError } = load('qr-connect', { './signin': signin, './server-url': urls });
 const { readCode } = load('qr-scan');
 
 const ticket = 'T'.repeat(43);
@@ -42,9 +42,10 @@ test('only a filex connect code is taken, and its address is cleaned', () => {
 function server(...answers) {
   const asked = [];
   const request = async (url, init) => {
-    asked.push({ url, init, body: JSON.parse(init.body) });
+    asked.push({ url, init, body: init.body ? JSON.parse(init.body) : undefined });
     const next = answers.length > 1 ? answers.shift() : answers[0];
     if (next === 'offline') throw new TypeError('Failed to fetch');
+    if (typeof next === 'string') return { type: next };
     const [status, body] = next;
     return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
   };
@@ -57,6 +58,7 @@ test('the claim gives the ticket and a challenge, never the verifier', async () 
   const c = await claim(link, 'filex Android - Pixel 8', s.request);
   assert.equal(s.asked[0].url, 'https://files.example.org/team/api/auth/device/claim');
   assert.equal(s.asked[0].init.credentials, 'omit');
+  assert.equal(s.asked[0].init.redirect, 'error', 'the ticket follows nobody to another address');
   assert.deepEqual(s.asked[0].body, { ticket, challenge: createHash('sha256').update(c.verifier).digest('base64url'), name: 'filex Android - Pixel 8' });
   assert.ok(!s.asked[0].init.body.includes(c.verifier));
   assert.deepEqual([c.server, c.email, c.instance, c.check], [link.server, 'ayse@example.org', 'Acme', '42']);
@@ -77,6 +79,55 @@ test('each refusal has a sentence of its own', async () => {
   for (const [kind, answer] of cases) {
     await assert.rejects(claim(link, '', server(answer).request), (err) => err instanceof ConnectError && err.kind === kind, `${kind}: ${answer}`);
   }
+});
+
+test('what a stranger\'s server says about itself is cleaned and cut', async () => {
+  const evil = [200, {
+    claim: 'c1', check: '42', expires_in: 300,
+    instance: `mail.example.com\u202E\u2066\n\u0000\u200B\u3164 your\u00A0bank ${'x'.repeat(5000)}`,
+    email: 'ayse\u202Egro.elpmaxe\u2069\r\n@example.org\u200F',
+  }];
+  const c = await claim(link, '', server(evil).request);
+  assert.ok(c.instance.startsWith('mail.example.com your bank xxx'), c.instance);
+  assert.equal([...c.instance].length, 60);
+  assert.ok(c.instance.endsWith('…'));
+  assert.equal(c.email, 'aysegro.elpmaxe @example.org');
+  for (const text of [c.instance, c.email]) assert.doesNotMatch(text, /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u);
+  assert.equal(c.server, link.server, 'the address is the code\'s, whatever the answer says');
+
+  assert.equal(plainText('Şirket Dosyaları 株式会社 ملفات', 60), 'Şirket Dosyaları 株式会社 ملفات');
+  assert.equal(plainText({ toString: () => 'x' }, 60), '');
+  for (const bad of [{ check: 'open https://evil.example' }, { check: '421' }, { email: '\u202E\u200B' }]) {
+    await assert.rejects(claim(link, '', server([200, { ...claimed[1], ...bad }]).request), (err) => err.kind === 'failed', JSON.stringify(bad));
+  }
+});
+
+test('the heading of the question is the address in the code', () => {
+  const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  assert.match(main, /'#consent-title'\)\.textContent = s\.consentTitle\(new URL\(about\.server\)\.host\);/);
+  assert.equal(main.match(/about\.instance/g).length, 2, 'only the line that says whose word it is, and whether to show it');
+  assert.doesNotMatch(main, /setItem\(key, ticket\)/, 'the ticket itself is not kept');
+});
+
+test('a server that sends the phone elsewhere is told from one that cannot be reached', async () => {
+  const kind = (k) => (err) => err.kind === k;
+  const seen = server('offline', 'opaqueredirect');
+  await assert.rejects(claim(link, '', seen.request), kind('moved'));
+  assert.equal(seen.asked[1].init.redirect, 'manual');
+  assert.ok(!seen.asked[1].url.includes(ticket) && !seen.asked[1].init.body);
+  await assert.rejects(claim(link, '', server('offline', 'offline', 'opaque').request), kind('moved'));
+  await assert.rejects(claim(link, '', server('offline', [200, {}]).request), kind('unreachable'));
+});
+
+test('the key is confirmed over a dropped connection, and not knowing is said', async () => {
+  const c = await claim(link, '', server(claimed).request);
+  const s = server('offline', [202, { state: 'allowed' }], [200, { ok: true }]);
+  await confirm(c, s.request, 1);
+  assert.equal(s.asked.length, 3);
+  assert.match(s.asked[0].url, /\/device\/confirm$/);
+  assert.deepEqual(s.asked[0].body, { claim: 'c1', verifier: c.verifier });
+  await assert.rejects(confirm(c, server('offline').request, 1, 10), (err) => err.kind === 'unsure');
+  await assert.rejects(confirm(c, server([403, { error: 'device_refused' }]).request, 1), (err) => err.kind === 'refused');
 });
 
 test('the key comes once the browser allows it, over a dropped request too', async () => {

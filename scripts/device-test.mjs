@@ -879,7 +879,11 @@ if (wants('upgrade')) {
       const code = qr.code();
       await point(code.link);
       tap(await spot(dev, page, '#scan-open'));
-      await said(page, '#consent-title', /Device tests/);
+      // The heading is the code's address; what the server calls itself is said to be that.
+      const heading = await said(page, '#consent-title', /./);
+      if (!heading.includes(at.host) || heading.includes('Device tests')) throw new Error(`the heading is "${heading}"`);
+      await said(page, '#consent-name', /Device tests/);
+      await said(page, '#consent-other', /another account|başka bir hesap/);
       if ((await said(page, '#consent-email', /./)) !== sixth.email) throw new Error('the question names another account');
       await said(page, '#consent-insecure', /./);
       evidence('qr-question');
@@ -894,6 +898,7 @@ if (wants('upgrade')) {
       qr.allow();
       await fileView(sixth.email);
       if (qr.newest().state !== 'connected') throw new Error(`the server says ${qr.newest().state}`);
+      if (qr.newest().lost.join() !== 'exchange,confirm') throw new Error(`asked again after: ${qr.newest().lost}`);
 
       await menu('switch-account');
       tap(await until('the question', askYes, 10));
@@ -904,6 +909,7 @@ if (wants('upgrade')) {
       if ((await fetch(`${args['host-server'].replace(/\/$/, '')}/api/auth/device/claim`, { method: 'POST', body: '{}' })).status === 404) {
         await refusedWith(`filex://connect?${new URLSearchParams({ server: address, ticket: code.ticket })}`, /too old|sürümü eski/);
       }
+      await refusedWith(`filex://connect?${new URLSearchParams({ server: `${at.origin}/moved`, ticket: code.ticket })}`, /not as a filex does|filex gibi değil/);
       await point(qr.code().link);
       tap(await spot(dev, page, '#scan-open'));
       await said(page, '#consent-title', /./);

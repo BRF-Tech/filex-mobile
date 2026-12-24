@@ -53,11 +53,14 @@ function randomB64url(n: number): string {
   return b64url(buf);
 }
 
+export async function s256(text: string): Promise<string> {
+  return b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+}
+
 /** A one-time secret and its S256 (RFC 7636): only this app can collect what the challenge was given for. */
 export async function pkce(): Promise<{ verifier: string; challenge: string }> {
   const verifier = randomB64url(32);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  return { verifier, challenge: b64url(digest) };
+  return { verifier, challenge: await s256(verifier) };
 }
 
 /**

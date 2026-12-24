@@ -4,10 +4,16 @@
  *
  *   browser → shows filex://connect?server=<address>&ticket=<one-time ticket>
  *   app     → scans it, POST /api/auth/device/claim {ticket, challenge, name}
- *             → the server's name, the account, a two-digit number
- *   person  → says yes here, to THIS server and account, and presses Allow in
- *             the browser, where the phone and the same number are shown
+ *             → the account, a two-digit number, the name it gives itself
+ *   person  → says yes here, to THIS server and account, and picks this
+ *             phone's number out of three in the browser
  *   app     → POST /api/auth/device/exchange {claim, verifier} → token
+ *   app     → POST /api/auth/device/confirm  {claim, verifier}: it arrived, and
+ *             only now is it a key. One lost on the way is asked for again.
+ *
+ * ⚠⚠ The other side may be anybody's: a code is a picture on a poster too. What
+ * it says about itself is cleaned and cut here and never stands where the
+ * address does; the address is the code's own.
  *
  * The code holds no key: the ticket is for one phone and two minutes, and the
  * key goes only to the holder of the verifier, which never leaves this app
@@ -29,15 +35,15 @@ export interface Claimed {
   claim: string;
   verifier: string;
   email: string;
-  /** The installation's own name; '' when it has none. */
+  /** The name the server gives itself, not one anybody checked; '' when it has none. */
   instance: string;
-  /** The number the browser shows too. */
+  /** The number to pick in the browser. */
   check: string;
   /** ms epoch: both answers are due by then. */
   until: number;
 }
 
-export type ConnectFailure = 'old' | 'used' | 'expired' | 'refused' | 'busy' | 'unreachable' | 'failed';
+export type ConnectFailure = 'old' | 'used' | 'expired' | 'refused' | 'busy' | 'moved' | 'unreachable' | 'unsure' | 'failed';
 
 export class ConnectError extends Error {
   constructor(readonly kind: ConnectFailure, message = kind as string) {
@@ -66,15 +72,55 @@ const REASONS: Record<string, ConnectFailure> = {
   device_code_expired: 'expired',
   device_refused: 'refused',
   connect_rate_limited: 'busy',
-  // The guard against other sites, which lets these three routes through where they exist.
+  // The guard against other sites, which lets these routes through where they exist.
   cross_origin_refused: 'old',
 };
+
+/**
+ * Text the other side chose, for the screen: one line, without control, format
+ * (the ones that turn the direction of the text around among them) and other
+ * characters that show nothing, and not longer than `max`.
+ */
+export function plainText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  const text = value
+    .slice(0, 4096)
+    .replace(/[\p{Z}\s]+/gu, ' ')
+    .replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, '')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+  const letters = [...text];
+  return letters.length > max ? `${letters.slice(0, max - 1).join('').trimEnd()}…` : text;
+}
+
+const NAME_MAX = 60;
+const EMAIL_MAX = 254;
+
+/**
+ * After a request that got nowhere: whether something is at the address all the
+ * same, which sends the phone on to another one or is no filex. A browser gives
+ * a refused redirect and a dead line one error. Asked without a word about the
+ * code; the second way only learns that there was an answer, since most
+ * redirects say nothing to a page of another origin.
+ */
+async function answersOtherwise(server: string, request: typeof fetch): Promise<boolean> {
+  const ask = (how: RequestInit) => request(serverUrl(server, '/api/files/capabilities').toString(), {
+    credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000), ...how,
+  });
+  try {
+    return (await ask({ redirect: 'manual' })).type === 'opaqueredirect';
+  } catch {
+    return ask({ mode: 'no-cors' }).then(() => true, () => false);
+  }
+}
 
 async function post(server: string, what: string, body: unknown, request: typeof fetch): Promise<Record<string, unknown> & { status: number }> {
   let res: Response;
   try {
     res = await request(serverUrl(server, `/api/auth/device/${what}`).toString(), {
       method: 'POST',
+      // The ticket and the proof go to the address the person said yes to, or nowhere.
+      redirect: 'error',
       credentials: 'omit',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
@@ -83,7 +129,7 @@ async function post(server: string, what: string, body: unknown, request: typeof
       signal: AbortSignal.timeout(15000),
     });
   } catch {
-    throw new ConnectError('unreachable');
+    throw new ConnectError(what === 'claim' && (await answersOtherwise(server, request)) ? 'moved' : 'unreachable');
   }
   const answer = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   // A filex without the route: 404, or 405 where something else has the path.
@@ -103,13 +149,15 @@ export async function claim(link: ConnectLink, name: string, request: typeof fet
   const { verifier, challenge } = await pkce();
   const a = await post(link.server, 'claim', { ticket: link.ticket, challenge, name }, request);
   if (typeof a.claim !== 'string' || typeof a.email !== 'string' || typeof a.check !== 'string') throw new ConnectError('old');
+  const email = plainText(a.email, EMAIL_MAX);
+  if (!email || !/^\d{2}$/.test(a.check)) throw new ConnectError('failed', 'unexpected answer');
   const seconds = typeof a.expires_in === 'number' ? a.expires_in : 300;
   return {
     server: link.server,
     claim: a.claim,
     verifier,
-    email: a.email,
-    instance: typeof a.instance === 'string' ? a.instance.trim() : '',
+    email,
+    instance: plainText(a.instance, NAME_MAX),
     check: a.check,
     until: Date.now() + seconds * 1000,
   };
@@ -117,8 +165,13 @@ export async function claim(link: ConnectLink, name: string, request: typeof fet
 
 const POLL_MS = 2000;
 
+const wait = (ms: number, signal?: AbortSignal): Promise<void> => new Promise((done) => {
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(timer); done(); }, { once: true });
+});
+
 /**
- * The key, once the browser allowed it. A dropped request is asked again until
+ * The key, once the browser allowed it. It opens nothing before confirm(). A dropped request is asked again until
  * the time is up; `signal` ends the wait when the person turns back.
  */
 export async function collect(c: Claimed, signal: AbortSignal, request: typeof fetch = fetch, pause = POLL_MS): Promise<{ token: string; email: string }> {
@@ -127,15 +180,34 @@ export async function collect(c: Claimed, signal: AbortSignal, request: typeof f
     if (Date.now() > c.until) throw new ConnectError('expired');
     try {
       const a = await post(c.server, 'exchange', { claim: c.claim, verifier: c.verifier }, request);
-      if (typeof a.token === 'string' && a.token) return { token: a.token, email: typeof a.email === 'string' && a.email ? a.email : c.email };
+      if (typeof a.token === 'string' && a.token) return { token: a.token, email: plainText(a.email, EMAIL_MAX) || c.email };
       if (a.status !== 202) throw new ConnectError('failed');
     } catch (err) {
       if (!(err instanceof ConnectError) || err.kind !== 'unreachable') throw err;
     }
-    await new Promise<void>((done) => {
-      const timer = setTimeout(done, pause);
-      signal.addEventListener('abort', () => { clearTimeout(timer); done(); }, { once: true });
-    });
+    await wait(pause, signal);
+  }
+}
+
+const CONFIRM_MS = 60_000;
+
+/**
+ * Tells the server the key arrived, which makes it one. Asked again over a
+ * dropped connection; 'unsure' when no answer came at all: the server may have
+ * made it.
+ */
+export async function confirm(c: Claimed, request: typeof fetch = fetch, pause = POLL_MS, within = CONFIRM_MS): Promise<void> {
+  const until = Date.now() + within;
+  for (;;) {
+    try {
+      const a = await post(c.server, 'confirm', { claim: c.claim, verifier: c.verifier }, request);
+      if (a.ok === true) return;
+      if (a.status !== 202) throw new ConnectError('failed');
+    } catch (err) {
+      if (!(err instanceof ConnectError) || err.kind !== 'unreachable') throw err;
+    }
+    if (Date.now() > until) throw new ConnectError('unsure');
+    await wait(pause);
   }
 }
 
