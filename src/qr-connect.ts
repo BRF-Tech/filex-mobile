@@ -12,7 +12,8 @@
  * The code holds no key: the ticket is for one phone and two minutes, and the
  * key goes only to the holder of the verifier, which never leaves this app
  * (PKCE, RFC 7636). Server side: backend/internal/api/handlers/device_pair.go
- * in filex. A filex without these routes answers 404.
+ * in filex. A filex without these routes answers 404, or refuses the app's
+ * origin before it looks for the route; one with them never does the latter.
  */
 import { pkce } from './signin';
 import { normalizeServerUrl, serverUrl } from './server-url';
@@ -65,6 +66,8 @@ const REASONS: Record<string, ConnectFailure> = {
   device_code_expired: 'expired',
   device_refused: 'refused',
   connect_rate_limited: 'busy',
+  // The guard against other sites, which lets these three routes through where they exist.
+  cross_origin_refused: 'old',
 };
 
 async function post(server: string, what: string, body: unknown, request: typeof fetch): Promise<Record<string, unknown> & { status: number }> {

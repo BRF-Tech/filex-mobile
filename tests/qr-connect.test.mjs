@@ -66,6 +66,7 @@ test('each refusal has a sentence of its own', async () => {
   const cases = [
     ['old', [404, { error: 'not found' }]],
     ['old', [405, '']],
+    ['old', [403, { error: 'cross_origin_refused', message: 'This change was sent from another site' }]],
     ['old', [200, '<!doctype html>']],
     ['used', [409, { error: 'device_code_used' }]],
     ['expired', [410, { error: 'device_code_expired' }]],
