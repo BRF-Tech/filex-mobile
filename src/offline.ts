@@ -55,7 +55,7 @@ export function folderLine(folder: FolderPin, now: number, locale?: string): str
 
 /** Files other apps saved that are only on this phone; none where the system keeps them itself (iOS). */
 export async function waitingSaves(account: string): Promise<WaitingSave[]> {
-  if (!hasNative() || Capacitor.getPlatform() !== 'android') return [];
+  if (!hasNative()) return [];
   return (await FilexNative.waitingSaves({ account }).catch(() => ({ saves: [] }))).saves;
 }
 

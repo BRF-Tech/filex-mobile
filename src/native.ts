@@ -92,7 +92,7 @@ export interface FilesAppState {
   enabled: boolean;
 }
 
-/** A file another app saved through the Files app that the server does not have yet. Android; iOS keeps such files itself. */
+/** A file another app saved through the Files app that the server does not have yet. Android; iOS keeps such files itself and names none. */
 export interface WaitingSave {
   id: string;
   name: string;
