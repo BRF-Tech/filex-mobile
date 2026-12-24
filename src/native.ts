@@ -130,11 +130,11 @@ export interface FilexNativePlugin {
   /**
    * Android 17 and later: whether the app may connect to this server. False
    * only for one on the local network without the permission; `ask` puts
-   * Android's question (src/local-network.ts says why first). iOS has no such
-   * call and asks by itself.
+   * Android's question (src/local-network.ts says why first). Always
+   * allowed on iOS, which asks by itself.
    */
   localNetwork(options: { serverUrl: string; ask: boolean }): Promise<{ allowed: boolean }>;
-  /** Android: the app's page in the phone's settings. */
+  /** The app's page in the phone's settings. */
   openAppSettings(): Promise<void>;
   authenticate(options: { reason: string }): Promise<{ verified: boolean }>;
   /** Only an app-owned opaque identifier; never a path or URL. */

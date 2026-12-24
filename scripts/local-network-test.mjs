@@ -140,26 +140,40 @@ async function files() {
 }
 
 /**
- * The Android 17 image ends its own screen service (and with it every app)
- * each time something samples the colours behind the gesture bar: an assertion
- * in the emulator's graphics driver, "!hasReadColorBufferDma". With the
- * three-button bar nothing samples them. Waits until it stays up.
+ * The Android 17 image ends its own screen or system service (and with it
+ * every app) each time something reads the screen's pixels: an assertion in
+ * the emulator's graphics driver, "!hasReadColorBufferDma". Two things do by
+ * themselves: the colours behind the gesture bar, so the three-button bar is
+ * turned on, and the picture of an app that leaves the screen, so those are
+ * turned off, which counts from the next start of the system. Waits until it
+ * stays up.
  */
 async function settle() {
-  const end = Date.now() + 5 * 60000;
+  const bar = 'com.android.internal.systemui.navbar.threebutton';
+  const noPictures = 'android:bool/config_disableTaskSnapshots';
+  const end = Date.now() + 6 * 60000;
+  const set = () => /^true/m.test(sh('cmd', 'overlay', 'lookup', 'android', noPictures))
+    && new RegExp(`\\[x\\] ${bar.replaceAll('.', '\\.')}`).test(sh('cmd', 'overlay', 'list'));
+  while (!set()) {
+    if (Date.now() > end) throw new Error(`the emulator's settings do not hold: ${sh('cmd', 'overlay', 'lookup', 'android', noPictures).trim()}`);
+    sh('cmd', 'overlay', 'enable-exclusive', '--category', bar);
+    sh(`su 0 cmd overlay fabricate --target android --name fxtest ${noPictures} 0x12 0x1`);
+    sh('su 0 cmd overlay enable --user 0 com.android.shell:fxtest');
+    await sleep(3000);
+  }
+  sh("su 0 sh -c 'stop; sleep 2; start'");
   let pid = '';
   let since = Date.now();
   while (Date.now() < end) {
-    sh('cmd', 'overlay', 'enable-exclusive', '--category', 'com.android.internal.systemui.navbar.threebutton');
-    const now = sh('pidof', 'surfaceflinger').trim();
-    const up = /^package:/.test(sh('pm', 'path', 'android').trim()) && /\[x\] com\.android\.internal\.systemui\.navbar\.threebutton/.test(sh('cmd', 'overlay', 'list'));
-    if (now !== pid || !up) {
+    await sleep(5000);
+    const now = `${sh('pidof', 'surfaceflinger').trim()} ${sh('pidof', 'system_server').trim()}`;
+    if (now !== pid || !/^package:/.test(sh('pm', 'path', 'android').trim()) || sh('getprop', 'sys.boot_completed').trim() !== '1') {
       pid = now;
       since = Date.now();
-    } else if (Date.now() - since > 40000) {
+    } else if (Date.now() - since > 30000) {
+      if (!set()) throw new Error('the emulator lost its settings');
       return;
     }
-    await sleep(5000);
   }
   throw new Error('the emulator does not stay up');
 }

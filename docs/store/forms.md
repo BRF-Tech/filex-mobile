@@ -273,7 +273,7 @@ it, update it first.
 
 ### Permission texts in the build
 
-Face ID, camera and photo library: `Info.plist` says why in English and
+Face ID, camera, photo library and local network: `Info.plist` says why in English and
 Turkish. A reviewer must meet each one from the feature it names.
 
 ### The rest
