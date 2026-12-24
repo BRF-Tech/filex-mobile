@@ -316,10 +316,8 @@ function fillStrings(): void {
 // Only the bundled module may execute in the Capacitor bridge context.
 // Remote UI needs a separate native surface with its own short-lived session.
 function loadExplorer(): Promise<ExplorerModule> {
-  const at = (file: string): string => new URL(`./explorer/${file}`, document.baseURI).toString();
-  // pdf-worker.js (scripts/copy-explorer.mjs) names the app's own copy of the
-  // pdf.js worker before any PDF can open; without it that is a public CDN's.
-  return explorerLoaded ??= import(/* @vite-ignore */ at('pdf-worker.js')).then(() => import(/* @vite-ignore */ at('filex.js')));
+  const url = new URL('./explorer/filex.js', document.baseURI).toString();
+  return explorerLoaded ??= import(/* @vite-ignore */ url);
 }
 
 /**
@@ -400,7 +398,6 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     multiStorageRoot: storages.length > 1,
     initialPath: storages.length === 1 ? `${storages[0].name}://` : undefined,
     pathPersist: 'none',
-    pdfWorkerUrl: new URL('./explorer/pdf.worker.min.mjs', document.baseURI).toString(),
     trashVisible: true,
     theme: 'auto',
     // Through config, not the locale attribute: the config wins over it.
@@ -429,8 +426,9 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
     if (typeof said?.path === 'string') folder = storagePath(said.path, names);
   });
-  // Android's WebView draws no PDF: the explorer then offers the file in a new
-  // tab, which carries no key. The phone's own PDF app gets it instead.
+  // A PDF the explorer's own viewer cannot draw (damaged, or behind a
+  // password) is offered in a new tab, which carries no key. The phone's own
+  // PDF app gets it instead.
   el.addEventListener('click', (ev) => {
     const link = (ev.target as Element).closest?.<HTMLAnchorElement>('.fe-preview__fallback a[target="_blank"]');
     if (!link || !supportsPins() || !link.href.startsWith(serverUrl(account.serverUrl, '/api/files/').toString())) return;

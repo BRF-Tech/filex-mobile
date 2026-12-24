@@ -49,10 +49,9 @@
 //                  upload goes on by itself, in a new process, to the last byte
 //   DOWNLOAD       that file again, with the explorer's Download and Android's
 //                  save dialog: the same bytes on the phone
-//   PDF            a PDF opened from the list goes to another app on the phone
-//                  (the explorer's preview cannot draw one in a WebView), the
-//                  app's own pdf.js draws its page, and until then nothing is
-//                  asked of any address but the server's
+//   PDF            a PDF opened from the list is drawn by the explorer, with
+//                  nothing asked of any address but the server's; "Open in…"
+//                  hands the same bytes to another app
 //   PREVIEWS       a 3D model packed with Draco and a Lottie animation opened
 //                  from the list: again no address but the server's
 //   PUSH           notifications turned on in the settings of the release build,
@@ -634,30 +633,32 @@ if (wants('upgrade')) {
     try {
       await reloaded(page, 'page.pdf');
       await openRow(page, 'page.pdf');
-      // The explorer's own words that this WebView draws no PDF, with a way to another app.
-      const other = await spot(dev, page, '.fe-preview__fallback a[target="_blank"]', 30);
-      // The app's pdf.js, as an app's own page (signing) loads it: lib/pdfjsLoader names the CDN when nobody named a worker.
-      const chunk = spawnSync('unzip', ['-Z1', args.apk], { encoding: 'utf8' }).stdout.split(/\r?\n/)
-        .filter((n) => /^assets\/public\/explorer\/pdf-(?!worker\.).*\.js$/.test(n)).map((n) => n.split('/').pop());
-      const part = await page.evaluate(`(async () => {
-        const all = await Promise.all(${JSON.stringify(chunk)}.map((n) => import(new URL('./explorer/' + n, document.baseURI).href)));
-        const lib = all.find((m) => m.GlobalWorkerOptions && m.getDocument);
-        if (!lib.GlobalWorkerOptions.workerSrc) lib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@' + lib.version + '/legacy/build/pdf.worker.min.mjs';
-        const doc = await lib.getDocument({ data: Uint8Array.from(atob('${makePdf().toString('base64')}'), (c) => c.charCodeAt(0)) }).promise;
-        const first = await doc.getPage(1);
-        const viewport = first.getViewport({ scale: 1 });
-        const canvas = Object.assign(document.createElement('canvas'), { width: viewport.width, height: viewport.height });
-        await first.render({ canvas, canvasContext: canvas.getContext('2d'), viewport }).promise;
-        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-        let n = 0;
-        for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 150) n++;
-        return n / (data.length / 4);
-      })()`);
-      onlyTheServer(page);
-      if (!page.requests.some((u) => /\/pdf\.worker\.min\.mjs$/.test(u))) throw new Error('the worker was not seen');
+      // This WebView has no PDF viewer: the explorer draws the page itself, with the worker it brings.
+      let part = 0;
+      for (const t0 = Date.now(); !(part > 0.05); await sleep(500)) {
+        if (Date.now() - t0 > 40_000) throw new Error(`the page was not drawn (dark part: ${part}): ${await page.evaluate("document.querySelector('.fe-preview')?.textContent.trim().slice(0, 200) ?? 'no preview'")}`);
+        part = await page.evaluate(`(() => {
+          const canvas = document.querySelector('.filex-viewer-pdf__page canvas');
+          if (!canvas) return 0;
+          const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+          let n = 0;
+          for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 150) n++;
+          return n / (data.length / 4);
+        })()`);
+      }
       // The square is 40,000 of the page's 484,704 points.
-      if (!(part > 0.07 && part < 0.12)) throw new Error(`the page was not drawn (dark part: ${part})`);
-      tap(other);
+      if (!(part > 0.07 && part < 0.12)) throw new Error(`another page was drawn (dark part: ${part})`);
+      onlyTheServer(page);
+      if (!page.requests.some((u) => /\/pdfWorker-[^/]*\.js$/.test(u))) throw new Error('the worker was not seen');
+      await page.evaluate("document.querySelector('filex-explorer').closeTopLayer()");
+      await sleep(1000);
+
+      // And in the phone's own PDF app, from the bar under the list.
+      const box = await spot(dev, page, '[data-fe-path="Files://page.pdf"] input[type="checkbox"]', 10).catch(() => null);
+      if (box) tap(box);
+      else longPress(await spot(dev, page, '[data-fe-path="Files://page.pdf"]'));
+      await clearSelection();
+      tap(await until('Open in…', appNode((n) => /^(Open in…|Birlikte aç…)$/.test(n.text.trim())), 15));
       const read = await until('the PDF in another app', (nodes) => nodes.find((n) => n.pkg === TEST_BROWSER && n.text.startsWith('FILEX_TEST_PDF ')), 40, (nodes) => {
         const choice = nodes.find((n) => n.text === 'Test PDF app');
         if (choice) tap(choice);

@@ -295,20 +295,19 @@ own weekly release rounds.
    breadcrumb to see whether it moved. A download hook (or the explorer's
    own authenticated fetch-and-save for bearer hosts) and a navigation API
    (`canGoUp`, a path-change event) would replace both.
-9. **Previews without a public CDN.** The app takes these with the explorer
-   release after 0.73.2:
-   - pdf.js's worker inside the package. The app's own copy
-     (`scripts/copy-explorer.mjs`, `pdf-worker.js`, `pdfWorkerUrl`) goes then.
-   - 3D models. `@google/model-viewer` asks `www.gstatic.com` for its Draco and
-     Basis decoders and names a Lottie loader on `cdn.jsdelivr.net`. The
-     package 0.73.2 leaves model-viewer out, so the app says a model cannot be
-     shown and asks nobody. A package that brings it has to bring the
-     decoders too, and to load the model with the host's key: 0.73.2 hands
-     model-viewer the bare address, which a bearer host's server refuses: `tests/explorer-addresses.test.mjs` stops on a new CDN
-     address in the package, the `PREVIEWS` device test on a request to one.
-   - A PDF in the preview, which Android's WebView does not draw: pdf.js there.
-   - `fill` and the `theme-change` event (`{ mode, dark }`) in place of the
-     shell's own height and theme handling, where they cover it.
+9. **Previews without a public CDN.** In the app since the explorer 0.74.1:
+   - pdf.js's worker and the decoders of a 3D model (Draco, Basis, Lottie) come
+     inside the package; the app no longer carries a worker of its own.
+     `tests/explorer-addresses.test.mjs` stops on a CDN address in the package
+     or on a part it names and does not bring, the `PDF` and `PREVIEWS` device
+     tests on a request to one.
+   - The explorer draws a PDF itself where the browser has no viewer, as in
+     Android's WebView.
+   - Still to take: 3D models. The explorer fetches a model with the host's key
+     now, but the package leaves `@google/model-viewer` to its host, and the app
+     does not carry it yet: it says a model cannot be shown and asks nobody.
+   - Still to take: `fill` and the `theme-change` event (`{ mode, dark }`) in
+     place of the shell's own height and theme handling, where they cover it.
 
 ### The camera-roll backup, concretely
 

@@ -6,7 +6,7 @@
 // app, the desktop app and the embeds run, and Rollup trips over the
 // package's optional runtime import of `monaco-editor` (marked
 // @vite-ignore; the explorer falls back without it).
-import { copyFile, cp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,27 +28,4 @@ await rm(dest, { recursive: true, force: true });
 // Source maps are ~35 MB of debug data nobody reads inside a phone app.
 await cp(src, dest, { recursive: true, filter: (f) => !f.endsWith('.map') });
 
-// The pdf.js worker. The explorer fetches it from a public CDN unless its host
-// has a copy, and the app talks to nobody but the filex server (PRIVACY.md).
-// pdf.js refuses a worker of any version but its own, so a bump of the
-// explorer that changes it stops the build here, not at somebody's PDF.
-const chunks = [];
-for (const name of await readdir(dest)) {
-  if (/^pdf-.*\.js$/.test(name)) chunks.push({ name, text: await readFile(path.join(dest, name), 'utf8') });
-}
-const pdf = chunks.filter((c) => /as GlobalWorkerOptions\b/.test(c.text));
-if (pdf.length !== 1) throw new Error(`[copy-explorer] expected the explorer's one pdf.js chunk, found ${pdf.length}`);
-const pdfjsDir = path.join(root, 'node_modules', 'pdfjs-dist');
-const { version: worker } = JSON.parse(await readFile(path.join(pdfjsDir, 'package.json'), 'utf8'));
-if (!pdf[0].text.includes(`"${worker}"`)) {
-  throw new Error(`[copy-explorer] the explorer's pdf.js is not ${worker}: install the pdfjs-dist version it was built with`);
-}
-await copyFile(path.join(pdfjsDir, 'legacy', 'build', 'pdf.worker.min.mjs'), path.join(dest, 'pdf.worker.min.mjs'));
-// Named to pdf.js itself, not only in the explorer's config (pdfWorkerUrl):
-// 0.73.2 does not hand the config's address to the PDF page of an app's own
-// screen (signing), which would still go to the CDN.
-await writeFile(path.join(dest, 'pdf-worker.js'), `import { GlobalWorkerOptions } from './${pdf[0].name}';
-export const pdfWorkerUrl = new URL('./pdf.worker.min.mjs', import.meta.url).href;
-GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-`);
-console.log(`[copy-explorer] @brftech/filex ${version}, pdf.js worker ${worker}: ${src} -> ${dest}`);
+console.log(`[copy-explorer] @brftech/filex ${version}: ${src} -> ${dest}`);

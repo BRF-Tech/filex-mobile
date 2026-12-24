@@ -191,7 +191,8 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `android/app/src/main/java/sh/brf/filex/backup/` | The camera backup: MediaStore, its folder's own key, WorkManager |
 | `android/app/src/main/java/sh/brf/filex/push/` | Notifications through UnifiedPush |
 | `android/core/` | Kotlin modules from [filex-android](https://github.com/mgarmash/filex-android): `model`, `api` (the server's REST client), `sync` (the two-way sync engine), `data` (accounts, pins and sync state in Room). MIT, their own [LICENSE](android/core/LICENSE) and [NOTICE](android/core/NOTICE) |
-| `ios/App/App/` | The iOS project: Keychain token store and the native plugin (not compiled yet) |
+| `ios/App/` | The iOS project: the app with its Keychain token store and native plugin (`App/`), and its extensions |
+| `.github/workflows/ios.yml` | The iOS simulator tests and an unsigned device build; `ios-again.yml` starts a job again that GitHub had no Mac for |
 
 ### Build
 
@@ -291,7 +292,7 @@ accepts only commits that passed both:
 | The file list, and a file shared from another app uploaded | `LIST`, `SHARE` steps |
 | 1 GB shared to the app; its process killed in the middle of the upload: the upload goes on in a new process and the server has the same bytes | `KILLED` step |
 | The same 1 GB back on the phone with the explorer's Download and Android's save dialog, byte for byte | `DOWNLOAD` step |
-| A PDF opened from the list goes to another app on the phone (the explorer cannot draw one in Android's WebView), the pdf.js in the app draws a page, and the page and its workers ask nothing of any address but the server's | `PDF` step |
+| A PDF opened from the list is drawn by the explorer's own viewer (Android's WebView has none), and the page and its workers ask nothing of any address but the server's; "Open in…" hands the same bytes to another app | `PDF` step |
 | A 3D model packed with Draco and a Lottie animation, opened from the list, ask nothing of any address but the server's | `PREVIEWS` step |
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
 | The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
