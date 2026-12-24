@@ -67,7 +67,7 @@ server. Uninstalling the app deletes everything it kept.
   your server's, as it is in a browser: what it loads is up to that server.
   filex's own, 0.73.2 and older, takes the decoder for a compressed 3D model
   from `www.gstatic.com` when you look at such a model there. The account's
-  file view in the app does not: it says it cannot show a 3D model.
+  file view in the app does not: it carries that decoder itself.
 
 **0.2.0-beta.1 and 0.2.0-beta.2 do not keep to this.** On a page that draws a
 PDF inside the app, as the one for signing does, they fetch a piece of pdf.js

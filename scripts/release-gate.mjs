@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // The release gate: a signed build is made only from a commit that is on
 // main and whose checks passed on GitHub: android-checks (unit tests, lint,
-// builds), android-device-tests (the emulator run, scripts/device-test.mjs) and
-// android-oldest-server (the same run against the oldest server accepted).
+// builds), android-device-tests (the emulator run, scripts/device-test.mjs),
+// android-oldest-server (the same run against the oldest server accepted) and
+// android-17-local-network (scripts/local-network-test.mjs).
 // The privacy page the app and the stores name has to answer too.
 // scripts/build-android-container.sh runs it before it signs anything.
 //
@@ -17,7 +18,7 @@
 // pushed again.
 import { parseArgs } from './lib/device.mjs';
 
-const REQUIRED = ['android-checks', 'android-device-tests', 'android-oldest-server'];
+const REQUIRED = ['android-checks', 'android-device-tests', 'android-oldest-server', 'android-17-local-network'];
 const argv = process.argv.slice(2);
 const commit = argv[0] && !argv[0].startsWith('--') ? argv.shift() : '';
 const args = parseArgs(argv);

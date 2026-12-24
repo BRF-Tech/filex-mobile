@@ -124,7 +124,8 @@ unit_dir() {
 # Every permission in the merged manifest, the libraries' included: one that
 # comes in with an update (an advertising ID, the location) fails the run
 # until it is named here, in PRIVACY.md and in docs/store/forms.md.
-PERMISSIONS='android.permission.ACCESS_NETWORK_STATE
+PERMISSIONS='android.permission.ACCESS_LOCAL_NETWORK
+android.permission.ACCESS_NETWORK_STATE
 android.permission.INTERNET
 android.permission.POST_NOTIFICATIONS
 android.permission.RECEIVE_BOOT_COMPLETED

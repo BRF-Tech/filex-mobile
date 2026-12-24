@@ -128,7 +128,33 @@ async function files() {
   });
 }
 
+/**
+ * The Android 17 image ends its own screen service (and with it every app)
+ * each time something samples the colours behind the gesture bar: an assertion
+ * in the emulator's graphics driver, "!hasReadColorBufferDma". With the
+ * three-button bar nothing samples them. Waits until it stays up.
+ */
+async function settle() {
+  const end = Date.now() + 5 * 60000;
+  let pid = '';
+  let since = Date.now();
+  while (Date.now() < end) {
+    sh('cmd', 'overlay', 'enable-exclusive', '--category', 'com.android.internal.systemui.navbar.threebutton');
+    const now = sh('pidof', 'surfaceflinger').trim();
+    const up = /^package:/.test(sh('pm', 'path', 'android').trim()) && /\[x\] com\.android\.internal\.systemui\.navbar\.threebutton/.test(sh('cmd', 'overlay', 'list'));
+    if (now !== pid || !up) {
+      pid = now;
+      since = Date.now();
+    } else if (Date.now() - since > 40000) {
+      return;
+    }
+    await sleep(5000);
+  }
+  throw new Error('the emulator does not stay up');
+}
+
 async function prepare() {
+  await settle();
   sh('svc', 'power', 'stayon', 'true');
   sh('settings', 'put', 'secure', 'autofill_service', 'null');
   sh('settings', 'put', 'global', 'private_dns_mode', 'off');
