@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.util.Log
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import io.github.mgarmash.filex.api.FilexApiException
@@ -28,7 +29,6 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -78,14 +78,13 @@ class FolderSync private constructor(context: Context) {
 
     // --- accounts -------------------------------------------------------
 
-    /** An account's rows are written and taken away one at a time. */
-    private val accounts = Mutex()
+    /** The accounts' rows here are written and taken away one at a time: no server is asked meanwhile. */
+    private val rows = Mutex()
 
-    /** How often each account was signed out since this process began: an account without an id yet has nothing else to tell by. */
-    private val signOuts = ConcurrentHashMap<String, Int>()
+    private val signOuts = SignOuts()
 
-    /** Taken before a longer piece of work for the account, for [ensureAccount]. */
-    fun signOuts(account: String): Int = signOuts[account] ?: 0
+    /** Taken before a longer piece of work for the account, for [ensureAccount] and [whileSignedIn]. */
+    fun signOuts(account: String): Int = signOuts.count(account)
 
     fun accountId(account: String): AccountId? =
         registry.get("id." + digest(account))?.let { runCatching { AccountId(it) }.getOrNull() }
@@ -159,10 +158,13 @@ class FolderSync private constructor(context: Context) {
             if ((error as? FilexApiException)?.status == 401) throw FolderSyncException("refused", "the server did not accept the account's key")
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
-        // [forget] counts before it takes anything away, and once more with the rows.
-        return accounts.withLock {
-            if (accountId(account) != known || signOuts(account) != since) throw FolderSyncException("failed", "the account was signed out meanwhile")
-            writeAccount(account, server, me, known)
+        return signOuts.keep(account, since) {
+            rows.withLock {
+                val now = accountId(account)
+                if (known != null && now != known) throw FolderSyncException("failed", "the account was signed out meanwhile")
+                // Two calls for a new account at once: the first one's row stands.
+                now?.takeIf { database.accountDao().get(it) != null } ?: writeAccount(account, server, me, now)
+            }
         }
     }
 
@@ -170,8 +172,8 @@ class FolderSync private constructor(context: Context) {
      * What was made for the account while the server was asked is written down
      * by [work], unless the person signed out [since]: [forget] takes away what
      * was written before it began, and nothing is written after. A key that was
-     * [minted] meanwhile is given back. ⚠ Sign-out waits for [work]: nothing
-     * slow, and no server, in it.
+     * [minted] meanwhile is given back, also when it cannot be stored. ⚠ Sign-out
+     * waits for [work]: nothing slow, and no server, in it.
      */
     internal suspend fun <T> whileSignedIn(
         account: String,
@@ -181,10 +183,19 @@ class FolderSync private constructor(context: Context) {
         minted: FolderCredentials.Minted? = null,
         work: suspend () -> T,
     ): T {
-        accounts.withLock { if (signOuts(account) == since) return work() }
-        if (minted != null) credentials.revoke(server, minted.token, minted.id, token)
-        throw FolderSyncException("failed", "the account was signed out meanwhile")
+        try {
+            return signOuts.keep(account, since, work)
+        } catch (error: Throwable) {
+            if (minted != null) {
+                val outcome = credentials.revoke(server, minted.token, minted.id, token)
+                if (outcome != Revocation.REVOKED) Log.w(TAG, "a new key could not be given back: ${outcome.name.lowercase(Locale.ROOT)}")
+            }
+            throw error
+        }
     }
+
+    /** [whileSignedIn] for what has no key to give back. */
+    fun <T> ifSignedIn(account: String, since: Int, work: () -> T): T = runBlocking { signOuts.keep(account, since) { work() } }
 
     private suspend fun writeAccount(account: String, server: String, me: Account, known: AccountId?): AccountId {
         val dao = database.accountDao()
@@ -414,25 +425,27 @@ class FolderSync private constructor(context: Context) {
     /** Sign-out: every folder key revoked where the server can, the copies and the account's rows gone. */
     fun forget(account: String, token: String?): JSObject = runBlocking {
         // From here on nothing that is still being made for the account is written down (whileSignedIn).
-        accounts.withLock { signOuts[account] = signOuts(account) + 1 }
+        signOuts.signOut(account) { takeAway(account, token) }
+    }
+
+    private suspend fun takeAway(account: String, token: String?): JSObject {
         // The camera backup and the uploads stop first: their keys are among the account's below.
         BackupCenter.get(context).forget(account)
         UploadCenter.get(context).forget(account)
         PushCenter.get(context).forget(account, token)
         var revoked = 0
         var left = 0
-        accounts.withLock {
-            signOuts[account] = signOuts(account) + 1
-            val id = accountId(account)
-            if (id == null) {
-                LocalNetwork.forget(context, account)
-                return@runBlocking JSObject().put("revoked", 0).put("left", 0)
-            }
-            val server = server(id)
-            val all = database.pinDao().observeForAccount(id).first().map { it.id }.toSet() + keys.pins(id.value)
-            for (pinId in all) {
-                if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
-            }
+        val id = accountId(account)
+        if (id == null) {
+            LocalNetwork.forget(context, account)
+            return JSObject().put("revoked", 0).put("left", 0)
+        }
+        val server = server(id)
+        val all = database.pinDao().observeForAccount(id).first().map { it.id }.toSet() + keys.pins(id.value)
+        for (pinId in all) {
+            if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
+        }
+        rows.withLock {
             files.forget(id)
             FolderDocumentsProvider.takeBack(context, id, all, everything = knownAccounts().all { it == id })
             database.accountDao().delete(id)
@@ -443,7 +456,7 @@ class FolderSync private constructor(context: Context) {
         LocalNetwork.forget(context, account)
         FolderSchedule.ensurePeriodic(context, wanted = anyFolders())
         rootsChanged()
-        JSObject().put("revoked", revoked).put("left", left)
+        return JSObject().put("revoked", revoked).put("left", left)
     }
 
     // --- shared with the worker and the provider --------------------------
@@ -482,6 +495,7 @@ class FolderSync private constructor(context: Context) {
         @SuppressLint("StaticFieldLeak")
         @Volatile
         private var instance: FolderSync? = null
+        private const val TAG = "filex-sync"
 
         @JvmStatic
         fun get(context: Context): FolderSync = instance ?: synchronized(this) {

@@ -73,9 +73,14 @@ final class FolderTests: XCTestCase {
         let outs = SignOuts()
         let since = outs.count("a")
         XCTAssertEqual(try outs.keep("a", since: since) { 7 }, 7)
-        outs.add("b")
+        outs.begin("b")
+        outs.end("b")
         XCTAssertEqual(try outs.keep("a", since: since) { 8 }, 8, "another account's sign-out")
-        outs.add("a")
+        outs.begin("a")
+        let during = outs.count("a")
+        XCTAssertThrowsError(try outs.keep("a", since: during) { 9 }, "while the sign-out goes on")
+        outs.end("a")
+        XCTAssertThrowsError(try outs.keep("a", since: during) { 9 }, "begun while it went on")
         var wrote = false
         XCTAssertThrowsError(try outs.keep("a", since: since) { wrote = true }) { XCTAssertTrue($0 is SignOuts.Gone) }
         XCTAssertFalse(wrote)

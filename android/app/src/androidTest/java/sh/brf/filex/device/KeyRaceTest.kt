@@ -6,8 +6,11 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,14 +38,28 @@ class KeyRaceTest {
 
     private val sync get() = DeviceEnv.sync
 
-    private fun race(tag: String, work: (account: String, server: String, person: Person, folder: RemotePath) -> Unit): String {
+    /**
+     * [work] asks for a key, and the answer waits until the person has signed
+     * out. [before] is done first. [again]: the person signs in once more and
+     * does the same before the answer comes. [away]: the server cannot be
+     * reached any more once it answered.
+     */
+    private fun race(
+        tag: String,
+        before: (account: String, server: String, person: Person, folder: RemotePath) -> Unit = { _, _, _, _ -> },
+        again: Boolean = false,
+        away: Boolean = false,
+        work: (account: String, server: String, person: Person, folder: RemotePath) -> Unit,
+    ): String {
         val person = Person.create(tag)
         val made = AtomicReference<String>()
+        val ready = AtomicBoolean()
         val asked = CountDownLatch(1)
         val signedOut = CountDownLatch(1)
         val server = between { request, pass ->
+            if (away && made.get() != null && request.method == "DELETE") return@between MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
             pass().also { reply ->
-                if (request.method == "POST" && request.path == "/api/tokens" && asked.count > 0) {
+                if (request.method == "POST" && request.path == "/api/tokens" && ready.compareAndSet(true, false)) {
                     made.set(FolderCredentials.parseMinted(requireNotNull(reply.getBody()).readUtf8())?.token)
                     asked.countDown()
                     signedOut.await(60, TimeUnit.SECONDS)
@@ -53,6 +70,8 @@ class KeyRaceTest {
         val account = "$address|${person.email}"
         try {
             val folder = person.folder(unique("dt-$tag"), mapOf("a.txt" to text("there")))
+            before(account, address, person, folder)
+            ready.set(true)
             val ended = AtomicReference<Throwable>()
             val working = Thread { runCatching { work(account, address, person, folder) }.onFailure(ended::set) }.apply { start() }
             assertTrue("a key is asked for", asked.await(60, TimeUnit.SECONDS))
@@ -60,14 +79,30 @@ class KeyRaceTest {
             val key = requireNotNull(made.get()) { "no key in the answer" }
             assertNull("the key works", refusal(key))
             sync.forget(account, person.token)
+            assertNull(sync.accountId(account))
+            if (again) work(account, address, person, folder)
             signedOut.countDown()
             working.join(60_000)
             assertFalse(working.isAlive)
             assertTrue("it says that it did not work: ${ended.get()}", ended.get() is FolderSyncException)
             assertEquals("no key on the phone", emptySet<Long>(), sync.keys.pins(id.value).toSet())
-            assertEquals("and none on the server", 401, refusal(key))
             assertNull("no row", runBlocking { sync.database.accountDao().get(id) })
-            assertNull(sync.accountId(account))
+            if (away) {
+                assertNull("the server was not told", refusal(key))
+                val said = shell("logcat -d -s filex-sync:W")
+                assertTrue(said, said.contains("could not be given back"))
+                assertFalse("never the key itself", said.contains(key))
+                assertEquals(200, DeviceEnv.api.call("DELETE", "/api/auth/token", token = key).first)
+            }
+            assertEquals("and none on the server", 401, refusal(key))
+            if (again) {
+                val now = requireNotNull(sync.accountId(account)) { "the new sign-in is gone" }
+                val slots = sync.keys.pins(now.value)
+                assertEquals("one key of the new sign-in", 1, slots.size)
+                assertNull("and it works", refusal(requireNotNull(sync.keys.read(now.value, slots.single(), address)).token))
+            } else {
+                assertNull(sync.accountId(account))
+            }
             return account
         } finally {
             signedOut.countDown()
@@ -84,16 +119,98 @@ class KeyRaceTest {
         error.status
     }
 
+    private fun keep(account: String, server: String, person: Person, folder: RemotePath) {
+        sync.keep(account, server, person.token, folder.toString(), "Device test")
+    }
+
     @Test
     fun keepingAFolder() {
-        race("keepkey") { account, server, person, folder -> sync.keep(account, server, person.token, folder.toString(), "Device test") }
+        race("keepkey", work = ::keep)
+    }
+
+    @Test
+    fun keepingAFolderAndSignedInAgain() {
+        race("keepagain", again = true, work = ::keep)
+    }
+
+    @Test
+    fun keepingAFolderWithTheServerGone() {
+        race("keepaway", away = true, work = ::keep)
+    }
+
+    @Test
+    fun aNewKeyForAFolder() {
+        race("resumekey", before = ::keep) { account, server, person, _ ->
+            val id = requireNotNull(sync.accountId(account))
+            sync.resume(account, server, person.token, sync.keys.pins(id.value).single(), "Device test")
+        }
+    }
+
+    @Test
+    fun aKeyThatCannotBeStoredIsGivenBack() {
+        val person = Person.create("nostore")
+        val folder = person.folder(unique("dt-nostore"), emptyMap())
+        val minted = sync.credentials.mint(DeviceEnv.server, person.token, folder, "device test")
+        assertNull("the key works", refusal(minted.token))
+        val failed = runCatching {
+            runBlocking {
+                sync.whileSignedIn(person.account, sync.signOuts(person.account), DeviceEnv.server, person.token, minted) { error("no room") }
+            }
+        }
+        assertEquals("no room", failed.exceptionOrNull()?.message)
+        assertEquals(401, refusal(minted.token))
+    }
+
+    /** The server takes its time over one account's sign-out: another account is worked for meanwhile. */
+    @Test
+    fun aSlowSignOutHoldsNoOtherAccount() {
+        val slow = Person.create("slowout")
+        val other = Person.create("otherone")
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val server = between { request, pass ->
+            if (request.method == "DELETE") {
+                asked.countDown()
+                answer.await(90, TimeUnit.SECONDS)
+            }
+            pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${slow.email}"
+        try {
+            keep(account, address, slow, slow.folder(unique("dt-slowout"), emptyMap()))
+            val leaving = Thread { sync.forget(account, slow.token) }.apply { start() }
+            assertTrue("the sign-out ends a key", asked.await(60, TimeUnit.SECONDS))
+            val folder = other.folder(unique("dt-otherone"), emptyMap())
+            val working = Thread { runCatching { keep(other.account, DeviceEnv.server, other, folder) } }.apply { start() }
+            working.join(30_000)
+            val done = !working.isAlive
+            assertTrue("the sign-out still waits", leaving.isAlive)
+            answer.countDown()
+            leaving.join(60_000)
+            working.join(60_000)
+            assertTrue("the other account's folder was kept meanwhile", done)
+            assertEquals(1, sync.keys.pins(requireNotNull(sync.accountId(other.account)).value).size)
+        } finally {
+            answer.countDown()
+            runCatching { sync.forget(account, slow.token) }
+            other.forgetHere()
+            server.shutdown()
+        }
+    }
+
+    private fun backUp(account: String, server: String, person: Person, folder: RemotePath) {
+        BackupCenter.get(DeviceEnv.context).set(account, server, person.token, BackupSettings(enabled = true, folder = folder.toString()))
+    }
+
+    @Test
+    fun turningTheCameraBackupOnAndSignedInAgain() {
+        race("backupagain", again = true, work = ::backUp)
     }
 
     @Test
     fun turningTheCameraBackupOn() {
-        val account = race("backupkey") { account, server, person, folder ->
-            BackupCenter.get(DeviceEnv.context).set(account, server, person.token, BackupSettings(enabled = true, folder = folder.toString()))
-        }
+        val account = race("backupkey", work = ::backUp)
         val left = BackupCenter.get(DeviceEnv.context).settings(account)
         assertFalse("the backup is off", left.enabled)
         assertEquals("", left.folder)

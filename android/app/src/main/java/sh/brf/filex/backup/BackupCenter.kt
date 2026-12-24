@@ -117,21 +117,27 @@ class BackupCenter private constructor(private val context: Context) {
     private fun suggest(account: String, server: String?, token: String?): String {
         prefs.get("suggested|$account")?.let { return it }
         if (server == null || token == null) return ""
+        val since = sync.signOuts(account)
         val storage = try {
             runBlocking { client(server, token).storages() }.firstOrNull()
         } catch (offline: IOException) {
             null
         } ?: return ""
         val folder = RemotePath(storage, "Camera").child(device()).toString()
-        prefs.put(mapOf("suggested|$account" to folder))
-        return folder
+        return try {
+            sync.ifSignedIn(account, since) { prefs.put(mapOf("suggested|$account" to folder)) }
+            folder
+        } catch (gone: FolderSyncException) {
+            ""
+        }
     }
 
     /** Turns it on (a folder, a key of its own, the work), changes it, or turns it off (the key goes). */
     fun set(account: String, server: String, token: String, wanted: BackupSettings) = runBlocking {
+        val since = sync.signOuts(account)
         val before = settings(account)
         if (!wanted.enabled) {
-            save(account, wanted.copy(folder = wanted.folder.ifEmpty { before.folder }))
+            sync.ifSignedIn(account, since) { save(account, wanted.copy(folder = wanted.folder.ifEmpty { before.folder })) }
             BackupSchedule.cancel(context, account)
             sync.accountId(account)?.let { dropKey(it, server, token) }
             prefs.put(mapOf("error|$account" to null))
@@ -140,7 +146,6 @@ class BackupCenter private constructor(private val context: Context) {
         }
         val folder = runCatching { RemotePath.parse(wanted.folder) }.getOrNull()
             ?: throw FolderSyncException("failed", "not a folder path")
-        val since = sync.signOuts(account)
         val id = sync.ensureAccount(account, server, token, since = since)
         var minted: FolderCredentials.Minted? = null
         if (!before.enabled || before.folder != folder.toString() || sync.keys.read(id.value, KEY_SLOT, server) == null) {

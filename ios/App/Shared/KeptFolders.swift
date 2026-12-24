@@ -114,13 +114,15 @@ enum KeyLabel {
 /// Counts the sign-outs of each account since the app started. Work that asks
 /// the server something for an account takes the count first and writes down
 /// what it got through `keep`: a sign-out takes away what was written before
-/// it, and nothing is written after.
+/// it, and nothing is written during it or after.
 final class SignOuts: @unchecked Sendable {
     static let shared = SignOuts()
     struct Gone: Error {}
 
     private let lock = NSLock()
     private var counts: [String: Int] = [:]
+    /// Sign-outs going on now.
+    private var leaving: [String: Int] = [:]
 
     func count(_ account: String) -> Int {
         lock.lock()
@@ -128,17 +130,26 @@ final class SignOuts: @unchecked Sendable {
         return counts[account] ?? 0
     }
 
-    func add(_ account: String) {
+    /// The account's things are taken away from now on, until `end`.
+    func begin(_ account: String) {
         lock.lock()
         defer { lock.unlock() }
         counts[account, default: 0] += 1
+        leaving[account, default: 0] += 1
+    }
+
+    func end(_ account: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        counts[account, default: 0] += 1
+        leaving[account, default: 0] -= 1
     }
 
     /// Throws `Gone`, with `work` not done, when the person signed out since. A sign-out waits for `work`.
     func keep<T>(_ account: String, since: Int, _ work: () throws -> T) throws -> T {
         lock.lock()
         defer { lock.unlock() }
-        guard (counts[account] ?? 0) == since else { throw Gone() }
+        guard leaving[account, default: 0] == 0, counts[account, default: 0] == since else { throw Gone() }
         return try work()
     }
 }

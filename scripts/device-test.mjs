@@ -73,7 +73,7 @@
 //   then the instrumented test classes (src/androidTest), each in a process
 //   of its own: DocumentsProviderTest, ServerFilesTest,
 //   SaveHandOverTest, TwoWaySyncTest,
-//   NotificationsTest, DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
+//   NotificationsTest, DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, KeyRaceTest, PushTest,
 //   LockTest and LockAfterRestartTest
 //
 // A step whose earlier step failed is not run, and is a failure that says so.

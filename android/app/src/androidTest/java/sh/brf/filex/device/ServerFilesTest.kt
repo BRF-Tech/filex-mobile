@@ -53,13 +53,6 @@ class ServerFilesTest {
 
     private val resolver get() = DeviceEnv.context.contentResolver
 
-    private fun Person.folder(name: String, files: Map<String, ByteArray>): RemotePath {
-        val folder = RemotePath(storage, name)
-        runBlocking { api.mkdir(folder) }
-        for ((file, bytes) in files) upload(folder, file, bytes)
-        return folder
-    }
-
     private fun Person.shown(folder: RemotePath): Docs.DocRow {
         val root = requireNotNull(Docs.root(this)) { "no root for $email" }
         val storage = Docs.children(root.documentId).first { it.name == folder.storage }

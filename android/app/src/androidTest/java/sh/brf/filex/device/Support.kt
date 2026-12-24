@@ -12,11 +12,13 @@ import android.service.notification.StatusBarNotification
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import io.github.mgarmash.filex.model.RemotePath
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -116,6 +118,14 @@ fun signedInHere(account: String, token: String, server: String = DeviceEnv.serv
     )
     check(FilexNativePlugin.tokenAtHand(DeviceEnv.context, account) == token) { "the stored key does not open" }
     DeviceEnv.sync.know(account, server)
+}
+
+/** A folder of the person's on the server, with [files] in it. */
+fun Person.folder(name: String, files: Map<String, ByteArray>): RemotePath {
+    val folder = RemotePath(storage, name)
+    runBlocking { api.mkdir(folder) }
+    for ((file, bytes) in files) upload(folder, file, bytes)
+    return folder
 }
 
 /** The test server behind another address, with [answer] deciding what comes back. */

@@ -224,46 +224,62 @@ extension FilexNativePlugin {
             let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
             guard status == .authorized || status == .limited else { throw ServerError.because("permission") }
             guard let folder = ServerPath.clean(call.getString("folder") ?? ""), !folder.hasSuffix("://") else { throw CocoaError(.fileNoSuchFile) }
-            let shelf = try BackupBook.shelf()
-            let client = ServerClient(server: session.server, token: session.token)
-            var entry = shelf.read()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
-            await BackupRunner.shared.stop(account)
-            var made: (token: String, id: Int64?)?
-            if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
-                try await client.makeFolders(folder)
-                let place = try await client.look(folder)
-                if place.encrypted { throw ServerError.because("encrypted") }
-                if place.readOnly { throw ServerError.forbidden }
-                let device = await MainActor.run { Self.deviceName }
-                let key = try await client.mint(label: KeyLabel.make("backup", device: device, folder: folder), verbs: "read,write", folder: folder)
-                if !entry.folder.isEmpty {
-                    _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: session.token)
-                    // Another folder has none of the photos yet.
-                    try BackupLedger().forget(account)
-                }
-                made = key
-                entry.keyId = key.id
-                entry.folder = folder
+            try await backUp(to: folder, session, since: since) {
+                $0.wifiOnly = call.getBool("wifiOnly") ?? $0.wifiOnly
+                $0.chargingOnly = call.getBool("chargingOnly") ?? $0.chargingOnly
+                $0.includeVideos = call.getBool("includeVideos") ?? $0.includeVideos
             }
-            entry.wifiOnly = call.getBool("wifiOnly") ?? entry.wifiOnly
-            entry.chargingOnly = call.getBool("chargingOnly") ?? entry.chargingOnly
-            entry.includeVideos = call.getBool("includeVideos") ?? entry.includeVideos
-            entry.enabled = true
-            entry.state = "idle"
-            entry.resumable = await client.takesSystemUploads() ?? false
-            let now = entry, key = made
-            do {
-                try SignOuts.shared.keep(account, since: since) {
-                    if let key { try SharedKeychain.save(Data(key.token.utf8), as: now.keyName) }
-                    try shelf.change { $0.put(now) }
-                }
-            } catch {
-                if let key { await FolderDomains.giveBack(key, session) }
-                throw error
-            }
-            BackupRunner.shared.startAutomatic()
             return try await backupState(account)
         }
+    }
+
+    func backUp(to folder: String, _ session: Session, since: Int, _ options: (inout BackupAccount) -> Void) async throws {
+        let account = session.account
+        let shelf = try BackupBook.shelf()
+        let client = ServerClient(server: session.server, token: session.token)
+        var entry = shelf.read()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
+        await BackupRunner.shared.stop(account)
+        let before = entry
+        var made: (token: String, id: Int64?)?
+        if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
+            try await client.makeFolders(folder)
+            let place = try await client.look(folder)
+            if place.encrypted { throw ServerError.because("encrypted") }
+            if place.readOnly { throw ServerError.forbidden }
+            let device = await MainActor.run { Self.deviceName }
+            let key = try await client.mint(label: KeyLabel.make("backup", device: device, folder: folder), verbs: "read,write", folder: folder)
+            made = key
+            entry.keyId = key.id
+            entry.folder = folder
+        }
+        options(&entry)
+        entry.enabled = true
+        entry.state = "idle"
+        entry.resumable = await client.takesSystemUploads() ?? false
+        let now = entry, key = made
+        // Every sign-in uses the same name for the key: the old one is taken out under the
+        // same check, and ended by its value, never by its name.
+        let old: String?
+        do {
+            old = try SignOuts.shared.keep(account, since: since) {
+                var was: String?
+                if let key {
+                    // Another folder has none of the photos yet.
+                    if !before.folder.isEmpty { try BackupLedger().forget(account) }
+                    was = SharedKeychain.load(now.keyName).map { String(decoding: $0, as: UTF8.self) }
+                    try SharedKeychain.save(Data(key.token.utf8), as: now.keyName)
+                }
+                try shelf.change { $0.put(now) }
+                return was
+            }
+        } catch {
+            if let key { await FolderDomains.giveBack(key, session) }
+            throw error
+        }
+        if made != nil, old != nil || before.keyId != nil {
+            await FolderDomains.end(server: before.server, token: old, keyId: before.keyId, accountToken: session.token)
+        }
+        BackupRunner.shared.startAutomatic()
     }
 
 }
