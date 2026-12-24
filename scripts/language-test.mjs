@@ -276,15 +276,19 @@ await step('EMPTY', async () => {
 }, 'PREPARE');
 
 await step('NOTIFY', async () => {
-  const shared = await shareToApp(dev, `filex-lang-${Date.now()}.txt`);
+  const shared = await shareToApp(dev, `filex-lang-${Date.now()}.txt`, { megabytes: 40 });
   let bar;
   try {
     const button = await until('the share bar', visible('share-upload'), 30);
     bar = [same('the share bar', button.text, DE['mobile.uploadHere']),
       screen().some((n) => n.text === '1 Datei zum Hochladen') ? '' : 'the share bar does not say "1 Datei zum Hochladen"'];
     picture('de-share');
+    // The app tells of a finished upload only while it is not on the screen.
     tap(button);
-    await sleep(6000);
+    await sleep(700);
+    sh('input', 'keyevent', 'KEYCODE_HOME');
+    const done = DE['mobile.android.upload_done_title'];
+    for (let i = 0; i < 90 && !sh('dumpsys', 'notification', '--noredact').includes(done); i++) await sleep(1000);
   } finally {
     shared.done();
   }

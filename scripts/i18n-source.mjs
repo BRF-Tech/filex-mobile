@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Every text of the app a language pack can translate, for filex's own
-// catalogue (`i18n/mobile.json` there, which a pack is written against):
+// catalogue (`web/src/locales/mobile.json` there, which a pack is written against):
 //
-//   node scripts/i18n-source.mjs > ../filex/i18n/mobile.json
+//   node scripts/i18n-source.mjs > ../filex/web/src/locales/mobile.json
 //
 //   mobile.<key>           the page's, src/strings.ts
 //   mobile.android.<name>  Android's own, res/values/strings.xml
