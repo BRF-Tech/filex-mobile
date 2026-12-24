@@ -16,7 +16,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
         "keepFolder", "folderPins", "syncFolders", "releaseFolder", "resumeFolder", "settleFolder", "forgetFolders", "lockAccount",
         "uploadInBackground", "pickUploads", "cancelUploads",
-        "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
+        "getFilesApp", "setFilesApp", "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
         "notificationPermission", "getPush", "setPush"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
@@ -61,6 +61,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     /// The page has an account open: what waited for its key goes on.
     private func opened() {
         renewPush()
+        renewServerPlace()
         BackupRunner.shared.startAutomatic()
         UploadRunner.shared.resume()
     }

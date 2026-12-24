@@ -22,6 +22,24 @@ struct KeptFolder: Codable, Equatable {
     var name: String { ServerPath.name(path) }
 }
 
+/// An account's whole server as one place in the Files app, listed as it is
+/// browsed. A key is held to one storage, so there is one for each.
+struct ServerPlace: Codable, Equatable {
+    struct Storage: Codable, Equatable {
+        var name: String
+        var keyName: String
+        var keyId: Int64?
+    }
+    var number: Int
+    var account: String
+    var server: String
+    var storages: [Storage] = []
+
+    var domain: String { "server-\(number)" }
+    /// The account's name for the page is `server|email` (src/account.ts keyOf).
+    var email: String { account.split(separator: "|").last.map(String.init) ?? account }
+}
+
 /// The folders kept on this phone, shared by the app and the Files extension.
 struct KeptFolders: Codable {
     var next = 1
@@ -30,6 +48,21 @@ struct KeptFolders: Codable {
     var wifiOnly = false
     /// "Sync now" goes over any network: until when (seconds since the epoch), by folder.
     var hurried: [Int: Double] = [:]
+    /// Optional, as every field added after the first release must be: a book
+    /// written before it would not be read at all, and its folders forgotten.
+    private var servers: [ServerPlace]?
+    var places: [ServerPlace] { servers ?? [] }
+
+    mutating func place(account: String, server: String) -> ServerPlace {
+        if let same = places.first(where: { $0.account == account }) { return same }
+        let place = ServerPlace(number: next, account: account, server: server)
+        next += 1
+        servers = places + [place]
+        return place
+    }
+
+    mutating func put(_ place: ServerPlace) { servers = places.map { $0.number == place.number ? place : $0 } }
+    mutating func dropPlace(_ number: Int) { servers = places.filter { $0.number != number } }
 
     enum Outcome: Equatable {
         case already(Int)

@@ -52,6 +52,23 @@ final class FolderTests: XCTestCase {
         guard case .kept = book.keep(account: "a", server: "s", path: "Files://Docs 2") else { return XCTFail("not kept") }
     }
 
+    func testABookFromBeforeWholeServersIsStillRead() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        try Data(#"{"next":3,"folders":[{"pinId":2,"account":"a","server":"s","path":"Files://Docs","status":"idle"}],"wifiOnly":true,"hurried":{}}"#.utf8)
+            .write(to: home.appendingPathComponent("folders.json"))
+        let shelf = try KeptFolders.shelf(in: home)
+        XCTAssertEqual(shelf.read().folders.map(\.pinId), [2])
+        let place = try shelf.change { $0.place(account: "https://a.example|me@a.example", server: "https://a.example") }
+        XCTAssertEqual(place.number, 3)
+        XCTAssertEqual(place.email, "me@a.example")
+        XCTAssertEqual(try shelf.change { $0.place(account: place.account, server: place.server) }, place)
+        XCTAssertEqual(shelf.read().folders.map(\.pinId), [2])
+        try shelf.change { $0.dropPlace(place.number) }
+        XCTAssertEqual(shelf.read().places, [])
+    }
+
     func testSyncNowDoesNotWaitForWifi() {
         var book = KeptFolders()
         XCTAssertFalse(book.waitsForWifi(1))

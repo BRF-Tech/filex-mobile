@@ -230,18 +230,46 @@ final class ScreenTests: XCTestCase {
         files.terminate()
     }
 
+    /// The whole server: a file nobody kept on the phone is opened in the Files app.
+    func test2ShowsTheWholeServerInTheFilesApp() throws {
+        openAccount()
+        menu("Backup, sync and notifications")
+        let on = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Show this server in the Files app' AND elementType == %d", XCUIElement.ElementType.switch.rawValue)).firstMatch
+        press(on)
+        let open = app.alerts.buttons["Open Files"]
+        if open.waitForExistence(timeout: 120) { look("server-turn-on"); open.tap() }
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        let host = try XCTUnwrap(URL(string: server)?.host)
+        openPlace(in: files, named: host)
+        let yes = files.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Turn On' OR label BEGINSWITH 'Enable'")).firstMatch
+        if yes.waitForExistence(timeout: 10) { yes.tap() }
+        note("server-place", files)
+        press(files.cells.matching(NSPredicate(format: "label BEGINSWITH 'Files'")).firstMatch, 60)
+        look("server-storage")
+        let readme = files.cells.matching(NSPredicate(format: "label BEGINSWITH 'readme'")).firstMatch
+        wait(readme, 60)
+        look("server-files")
+        readme.tap()
+        until("the file to be shown", 60) { !files.cells.matching(NSPredicate(format: "label BEGINSWITH 'readme'")).firstMatch.isHittable }
+        look("server-file-open")
+        note("server-file-open", files)
+        files.terminate()
+    }
+
     /// The places of the Files app; with one folder kept, its place is called "filex".
-    private func openPlace(in files: XCUIApplication) {
+    private func openPlace(in files: XCUIApplication, named name: String? = nil) {
         // Opened afresh, it may show the last folder, and moves there late.
         files.terminate()
         files.launchArguments = ["-AppleLanguages", "(en)"]
         files.launch()
         let browse = files.tabBars.buttons["Browse"]
-        let place = files.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'DOC.sidebar.item.filex'")).firstMatch
+        let places = files.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'DOC.sidebar.item.filex'"))
+        let place = name.map { places.matching(NSPredicate(format: "label CONTAINS %@ OR identifier CONTAINS %@", $0, $0)).firstMatch } ?? places.firstMatch
         wait(browse, 60)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 5))
         for _ in 0..<4 where !place.exists { browse.tap(); _ = place.waitForExistence(timeout: 5) }
         look("files-places")
+        note("files-places", files)
         press(place, 5)
     }
 

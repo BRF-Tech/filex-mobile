@@ -39,7 +39,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     #endif
 
     private static func scheduleRefresh() {
-        guard let folders = try? KeptFolders.shelf().read().folders, !folders.isEmpty else { return }
+        guard let book = try? KeptFolders.shelf().read(), !book.folders.isEmpty || !book.places.isEmpty else { return }
         let request = BGAppRefreshTaskRequest(identifier: refresh)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)

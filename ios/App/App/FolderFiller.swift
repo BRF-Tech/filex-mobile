@@ -75,9 +75,9 @@ actor FolderFiller {
 
     /// Whether iOS turns down the folder's first page without asking its
     /// extension: that is how a place the person has not turned on answers.
-    static func isRefused(_ folder: KeptFolder) async -> Bool {
+    static func isRefused(_ manager: NSFileProviderManager?) async -> Bool {
         do {
-            guard let manager = FolderDomains.manager(folder) else { return false }
+            guard let manager else { return false }
             let root = try await manager.getUserVisibleURL(for: .rootContainer)
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }
