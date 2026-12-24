@@ -1,3 +1,4 @@
+import { OWN_LANGUAGES } from './own-texts';
 import { languageTag, packTexts } from './pack-texts';
 import { serverUrl } from './server-url';
 import type { Language } from './strings';
@@ -93,13 +94,16 @@ export async function readLanguage(
     .map((row) => ({ code: languageTag(row?.code), rtl: row?.rtl === true }))
     .filter((row) => row.code);
   const fallback = typeof capabilities?.default_locale === 'string' ? capabilities.default_locale : '';
-  const code = chooseLocale([picked.now, accountLocaleOf(me), picked.before], phone, { packs, fallback });
+  const chosen = [picked.now, accountLocaleOf(me), picked.before];
+  const code = chooseLocale(chosen, phone, { packs, fallback });
+  // The app's own questions do not wait for a pack: the same order, over the languages the app has them in.
+  const own = chooseLocale(chosen, phone, { packs: OWN_LANGUAGES.map((one) => ({ code: one, rtl: false })), fallback });
   const pack = packs.find((one) => one.code === code);
-  if (!pack) return { code, rtl: false, strings: {} };
+  if (!pack) return { code, own, rtl: false, strings: {} };
   const answer = await read(server, `/api/public/ui-locales/${encodeURIComponent(code)}`, request);
   // Not a word of the pack: better the texts of the last time than English for one lost request.
   if (!answer) return null;
-  return { code, rtl: pack.rtl, strings: packTexts(answer.strings) };
+  return { code, own, rtl: pack.rtl, strings: packTexts(answer.strings) };
 }
 
 /** The language this account (src/account.ts keyOf) was last spoken to in; null when there is none. */
@@ -107,7 +111,8 @@ export function keptLanguage(account: string): Language | null {
   try {
     const kept = JSON.parse(localStorage.getItem(KEPT + account) ?? 'null') as Partial<Language> | null;
     const code = languageTag(kept?.code);
-    return code ? { code, rtl: kept?.rtl === true, strings: packTexts(kept?.strings) } : null;
+    const own = languageTag(kept?.own);
+    return code ? { code, ...(own ? { own } : {}), rtl: kept?.rtl === true, strings: packTexts(kept?.strings) } : null;
   } catch {
     return null;
   }

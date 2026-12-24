@@ -138,13 +138,14 @@ const fixture = (code) => JSON.parse(readFileSync(new URL(`../tests/fixtures/mob
 const DE = fixture('de');
 const AR = fixture('ar');
 /** The questions of the lock and of signing out: the app's own words, whatever a pack has (src/own-words.ts). */
+const OWN_DE = { prompt: 'filex entsperren', unlock: 'Entsperren', title: 'filex ist gesperrt', signOut: 'Abmelden', cancel: 'Abbrechen' };
 const OWN = { prompt: 'Unlock filex', unlock: 'Unlock', title: 'filex is locked', signOut: 'Sign out of this account on this phone? Where the server allows it, the phone’s key there is revoked too.' };
 /** The shell in a pack's words, and in English where the pack has none. */
 const shellIn = (seen, pack) => [
-  ...['uploadBackground', 'offline', 'switchAccount'].map((key) => same(`the app's ${key}`, seen.shell[key], pack[`mobile.${key}`])),
+  ...['uploadBackground', 'offline', 'switchAccount', 'menuSignOut', 'cancelStep'].map((key) => same(`the app's ${key}`, seen.shell[key], pack[`mobile.${key}`])),
   same('a text the pack lacks', seen.shell.savedAccounts, 'Saved accounts'),
   // The packs have these too: the app keeps its own.
-  same('the app’s own word', seen.shell.signOut, 'Sign out'), same('the answer no', seen.shell.cancel, 'Cancel'),
+  same('the app’s own word', seen.shell.signOut, pack === DE ? OWN_DE.signOut : 'Sign out'), same('the answer no', seen.shell.cancel, pack === DE ? OWN_DE.cancel : 'Cancel'),
 ];
 
 const people = [];
@@ -354,15 +355,15 @@ await step('LOCKED', async () => {
   await fresh('en-US', who.locked, { lock: true });
   stop();
   start();
-  const prompt = await until('the lock', (nodes) => nodes.find((n) => n.pkg !== APP && [OWN.prompt, DE['mobile.android.unlock']].includes(n.text)), 40);
+  const prompt = await until('the lock', (nodes) => nodes.find((n) => n.pkg !== APP && [OWN_DE.prompt, OWN.prompt, DE['mobile.android.unlock']].includes(n.text)), 40);
   picture('de-lock-prompt');
   sh('input', 'keyevent', '4');
   const unlock = await until('the lock screen', visible('unlock'), 20);
   await sleep(500);
   picture('de-locked');
   const seen = await look();
-  all([same('the prompt', prompt.text, OWN.prompt), same('the button', unlock.text, OWN.unlock),
-    same('the title', seen.shell.lockedTitle, OWN.title), same('the other way', seen.shell.otherAccount, DE['mobile.otherAccount'])]);
+  all([same('the prompt', prompt.text, OWN_DE.prompt), same('the button', unlock.text, OWN_DE.unlock),
+    same('the title', seen.shell.lockedTitle, OWN_DE.title), same('the other way', seen.shell.otherAccount, DE['mobile.otherAccount'])]);
 }, 'PREPARE');
 sh('locksettings', 'clear', '--old', pin);
 

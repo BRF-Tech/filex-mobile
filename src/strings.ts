@@ -1,11 +1,14 @@
+import { OWN_LANGUAGES, ownTexts } from './own-texts';
+
 /**
  * The app's own sentences (connect, waiting, settings, share bar). Everything
  * inside the file view is the explorer's.
  *
  * English and Turkish are here. Any other language comes from the server's
  * language pack, as the file view's does (src/locale.ts), under the same key
- * after "mobile."; a text the pack lacks is said in English, and so are the
- * ones no pack may change (src/own-words.ts). A `{name}` is
+ * after "mobile."; a text the pack lacks is said in English. The ones no pack
+ * may change (src/own-words.ts) are the app's own in every language
+ * (src/own-texts.ts), else English. A `{name}` is
  * filled in, and a key with a number has one text per plural form of its
  * language: `<key>_one`, `<key>_few` and so on, the plain key for the rest.
  * The last number of the text picks the form.
@@ -59,6 +62,7 @@ export const en = {
   useCode: 'Use this code',
   openAgain: 'Open the browser again',
   cancel: 'Cancel',
+  cancelStep: 'Cancel',
   signingIn: 'Signing in…',
   failed: 'Sign-in failed',
   memoryOnly: 'This phone has no usable keystore, so the sign-in lasts until the app closes.',
@@ -66,6 +70,7 @@ export const en = {
   signedOut: 'The server no longer accepts this phone’s sign-in.',
   signInAgain: 'Sign in again',
   signOut: 'Sign out',
+  menuSignOut: 'Sign out',
   shareTitle: '{n} files to upload',
   shareTitle_one: '{n} file to upload',
   // i18n: Upload here is the button "uploadHere"
@@ -283,6 +288,7 @@ export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<
   useCode: 'Bu kodu kullan',
   openAgain: 'Tarayıcıyı yeniden aç',
   cancel: 'Vazgeç',
+  cancelStep: 'Vazgeç',
   signingIn: 'Giriş yapılıyor…',
   failed: 'Giriş olmadı',
   memoryOnly: 'Bu telefonda kullanılabilir bir anahtar deposu yok; giriş uygulama kapanana kadar geçerli.',
@@ -290,6 +296,7 @@ export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<
   signedOut: 'Sunucu bu telefonun girişini artık kabul etmiyor.',
   signInAgain: 'Yeniden giriş yap',
   signOut: 'Çıkış yap',
+  menuSignOut: 'Çıkış yap',
   shareTitle: 'Yüklenecek {n} dosya',
   shareBody: 'Gideceği klasörü aç, sonra Buraya yükle’ye dokun.',
   shareSkipped: '{n} öğe okunamadı.',
@@ -450,6 +457,8 @@ export interface Language {
   /** "de"; "" is the phone's own. */
   code: string;
   rtl: boolean;
+  /** The language of the app's own questions, where the server has no pack of the one wanted (src/own-texts.ts); `code` without it. */
+  own?: string;
   /** The pack's texts for the app (mobile.*). */
   strings: Record<string, string>;
 }
@@ -480,6 +489,28 @@ export function phoneLanguages(): readonly string[] {
   return navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
 }
 
+/**
+ * The app's own answers and questions in the language it speaks, by the key
+ * after "mobile.". With no account to ask, in the first of the phone's
+ * languages the app has them in, also where the rest is English: a person
+ * reads what they agree to.
+ */
+export function ownNow(): Readonly<Record<string, string>> {
+  return ownTexts(ownCode());
+}
+
+function ownCode(): string {
+  const known = ['en', 'tr', ...OWN_LANGUAGES];
+  return language.own || language.code
+    || (phoneLanguages().map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find((code) => known.includes(code)) ?? '');
+}
+
+/** The language those are in, for a screen reader: it may be another one than the page's. */
+export function ownLang(): string {
+  if (Object.keys(ownNow()).length) return ownCode();
+  return spokenCode() in BUILT_IN ? spokenCode() : 'en';
+}
+
 function form(code: string, count: number): string {
   try {
     return new Intl.PluralRules(code).select(count);
@@ -490,7 +521,8 @@ function form(code: string, count: number): string {
 
 function make(): Strings {
   const code = spokenCode();
-  const own = (key: string): string | undefined => language.strings[PREFIX + key] ?? BUILT_IN[code]?.[key];
+  const mine = ownNow();
+  const own = (key: string): string | undefined => mine[key] ?? language.strings[PREFIX + key] ?? BUILT_IN[code]?.[key];
   const say = (key: string, names: string[], values: (string | number)[]): string => {
     const count = values.filter((value) => typeof value === 'number').pop() as number | undefined;
     const pick = (table: (key: string) => string | undefined, lang: string) => (
