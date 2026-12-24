@@ -141,7 +141,7 @@ const AR = fixture('ar');
 const OWN = { prompt: 'Unlock filex', unlock: 'Unlock', title: 'filex is locked', signOut: 'Sign out of this account on this phone? Where the server allows it, the phone’s key there is revoked too.' };
 /** The shell in a pack's words, and in English where the pack has none. */
 const shellIn = (seen, pack) => [
-  ...['uploadBackground', 'offline', 'switchAccount'].map((key) => same(`the app's ${key}`, seen.shell[key], pack[`mobile.${key}`])),
+  ...['uploadBackground', 'offline', 'switchAccount', 'menuSignOut', 'cancelStep'].map((key) => same(`the app's ${key}`, seen.shell[key], pack[`mobile.${key}`])),
   same('a text the pack lacks', seen.shell.savedAccounts, 'Saved accounts'),
   // The packs have these too: the app keeps its own.
   same('the app’s own word', seen.shell.signOut, 'Sign out'), same('the answer no', seen.shell.cancel, 'Cancel'),

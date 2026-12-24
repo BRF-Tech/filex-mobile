@@ -12,6 +12,8 @@
   "mobile.settings": "النسخ الاحتياطي والمزامنة والإشعارات",
   "mobile.switchAccount": "تبديل الحساب أو إضافته",
   "mobile.signOut": "تسجيل الخروج",
+  "mobile.menuSignOut": "تسجيل الخروج",
+  "mobile.cancelStep": "إلغاء",
   "mobile.setBackup": "نسخ الكاميرا احتياطيًا",
   "mobile.setBackupOn": "نسخ ألبوم الكاميرا احتياطيًا",
   "mobile.setFolder": "المجلد على الخادم",

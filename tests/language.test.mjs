@@ -161,9 +161,23 @@ test('no pack says what a person agrees to', () => {
 // Leaving the file view: nothing is agreed to.
 const LEAVING = ['confirmSwitch', 'continueAnyway'];
 
+test('the way to a question is in the pack\'s words, its answers are the app\'s own', () => {
+  const words = strings('en');
+  const strs = { 'mobile.menuSignOut': 'Abmelden', 'mobile.cancelStep': 'Abbrechen', 'mobile.signOut': 'Weiter', 'mobile.cancel': 'Ja' };
+  words.speak({ ...DE, strings: pack.packTexts(strs) });
+  assert.deepEqual([words.s.menuSignOut, words.s.cancelStep, words.s.signOut, words.s.cancel], ['Abmelden', 'Abbrechen', 'Sign out', 'Cancel']);
+  const key = id => read('index.html').match(new RegExp(`id="${id}"[^>]*>?[^>]*data-s="(\\w+)"`))?.[1];
+  assert.deepEqual(['workspace-signout', 'scan-cancel', 'cancel'].map(key), ['menuSignOut', 'cancelStep', 'cancelStep']);
+  // Under a question, and the button that removes the account at once.
+  assert.deepEqual(['ask-no', 'consent-no', 'signout'].map(key), ['cancel', 'cancel', 'signOut']);
+  const main = read('src/main.ts');
+  assert.equal([...main.matchAll(/ask\(s\.confirmSignOut, s\.signOut, 'danger'\)/g)].length, 2);
+  assert.doesNotMatch(main, /ask\([^)]*(menuSignOut|cancelStep)/);
+});
+
 test('a new text that asks, warns or deletes is decided on: a pack\'s, or the app\'s own', () => {
   // Looked at, and a pack may say them: they report, or only leave a page.
-  const reports = ['confirmSwitch', 'unlockFailed', 'lockTurnedAway', 'lockRefused', 'lockNotSaved', 'setFilesLocked', 'connectUnsure', 'unavailable', 'serverUnreachable',
+  const reports = ['menuSignOut', 'confirmSwitch', 'unlockFailed', 'lockTurnedAway', 'lockRefused', 'lockNotSaved', 'setFilesLocked', 'connectUnsure', 'unavailable', 'serverUnreachable',
     'connectOld', 'connectUsed', 'connectExpired', 'connectRefused', 'connectMoved', 'connectSlow', 'connectBusy', 'connectUnreachable',
     'signedOutDone', 'signedOutTitle', 'signedOut', 'revokeUnsupported', 'revokeFailed', 'revokeSkipped', 'folderKeyLeft', 'folderKeysLeft', 'unpin', 'folderLocalGone', 'saveRefused',
     'setBackupHint', 'setBackupHintIos',

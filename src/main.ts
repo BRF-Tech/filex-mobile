@@ -878,7 +878,7 @@ function renderAccounts(): void {
     if (label.insecure) lines.append(insecureMark());
     open.append(avatar, lines);
     open.onclick = () => void openSaved(account);
-    const out = iconButton('signOut', `${s.signOut}: ${account.email}`);
+    const out = iconButton('signOut', `${s.menuSignOut}: ${account.email}`);
     out.onclick = () => void signOutSaved(account);
     row.append(open, out);
     list.append(row);

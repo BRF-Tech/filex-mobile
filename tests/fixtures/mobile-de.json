@@ -7,6 +7,8 @@
   "mobile.offline": "Offline-Dateien",
   "mobile.switchAccount": "Konto wechseln oder hinzufügen",
   "mobile.signOut": "Abmelden",
+  "mobile.menuSignOut": "Abmelden",
+  "mobile.cancelStep": "Abbrechen",
   "mobile.menu": "Menü",
   "mobile.close": "Schließen",
   "mobile.uploadHere": "Hier hochladen",

@@ -6,6 +6,9 @@
  * on the button that connects. In a language the app does not have itself
  * they are in English.
  *
+ * What leads to a question is a pack's: `menuSignOut` opens the one of signing
+ * out, `cancelStep` leaves a step where nothing was agreed to yet.
+ *
  * The keys as in src/strings.ts; `android.` and `ios.` are the native sides'.
  * The one list: src/pack-texts.ts leaves these out of every pack, and
  * scripts/i18n-source.mjs out of the catalogue. tests/language.test.mjs asks
