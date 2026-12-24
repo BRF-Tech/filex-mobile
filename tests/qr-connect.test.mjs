@@ -144,3 +144,10 @@ test('the camera is asked for by the button only, and nothing Google reads the c
   assert.doesNotMatch(code, /BarcodeDetector|mlkit|play-services/);
   assert.match(code, /getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
 });
+
+test('both systems hand a connect link to the page', () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  assert.match(read('ios/App/App/App.swift'), /\["auth", "connect"\]\.contains\(url\.host\)/);
+  const hosts = [...read('android/app/src/main/AndroidManifest.xml').matchAll(/android:scheme="filex"[^>]*android:host="(\w+)"|android:host="(\w+)"[^>]*android:scheme="filex"/g)];
+  assert.ok(hosts.some((m) => (m[1] ?? m[2]) === 'connect'), 'the Android manifest takes filex://connect');
+});

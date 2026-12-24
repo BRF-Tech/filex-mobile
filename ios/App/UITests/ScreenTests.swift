@@ -355,8 +355,8 @@ final class ScreenTests: XCTestCase {
     }
 
     /// A phone connected from a code (src/qr-connect.ts), against a stand-in for
-    /// the browser's half (scripts/lib/device-qr-server.mjs). A simulator has no
-    /// camera, which the scanner says; the code comes as the Camera app opens it.
+    /// the browser's half (scripts/lib/device-qr-server.mjs). A simulator's
+    /// camera shows no code; it comes as the Camera app opens it.
     /// Reading one from a picture is measured in tests/qr-connect.test.mjs.
     func test7ConnectsFromACode() throws {
         let browser = try XCTUnwrap(URL(string: env["FILEX_QR"] ?? ""), "scripts/ios/build.sh starts it")
