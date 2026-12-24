@@ -53,6 +53,13 @@ function randomB64url(n: number): string {
   return b64url(buf);
 }
 
+/** A one-time secret and its S256 (RFC 7636): only this app can collect what the challenge was given for. */
+export async function pkce(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = randomB64url(32);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return { verifier, challenge: b64url(digest) };
+}
+
 /**
  * The attempt survives the app being killed while the person is in the
  * browser (Android does that under memory pressure): it is kept until an
@@ -86,9 +93,7 @@ export function loadPending(): PendingSignIn | null {
 export async function beginSignIn(input: string, biometric = false, launch = openBrowser, client?: string): Promise<PendingSignIn> {
   const server = normalizeServerUrl(input);
   const state = randomB64url(24);
-  const verifier = randomB64url(32);
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  const challenge = b64url(digest);
+  const { verifier, challenge } = await pkce();
   const url = serverUrl(server, '/admin/login');
   url.searchParams.set('desktop_state', state);
   url.searchParams.set('desktop_challenge', challenge);

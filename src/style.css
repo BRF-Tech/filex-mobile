@@ -298,6 +298,33 @@ body:has(#workspace:not([hidden])) {
   accent-color: var(--fe-primary);
 }
 
+/* ── scanning a code, and the question after it ── */
+#scan-open {
+  width: 100%;
+}
+.viewfinder {
+  overflow: hidden;
+  aspect-ratio: 1;
+  background: var(--fe-bg-hover);
+  border: 1px solid var(--fe-border);
+  border-radius: var(--fe-radius-lg);
+}
+.viewfinder video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.check-number:not(:empty) {
+  margin: var(--fe-gap-sm) 0;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* A sentence that needs to be seen: a warning, a piece of news, an error. */
 .notice:not([hidden]),
 .error:not(:empty) {

@@ -60,7 +60,7 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Take a photo or video and upload it to your filex.</string>
+	<string>Scan a code to connect this phone to your filex, or take a photo or video and upload it.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

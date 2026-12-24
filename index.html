@@ -39,6 +39,10 @@
           <h2 data-s="savedAccounts"></h2>
           <div id="accounts"></div>
         </div>
+        <div id="scan-card" class="card" hidden>
+          <button class="primary" type="button" id="scan-open" data-icon="scan"><span data-s="scan"></span></button>
+          <p class="hint" data-s="scanHint"></p>
+        </div>
         <form id="connect-form" class="card" autocomplete="off">
           <label for="server" data-s="serverLabel"></label>
           <div class="field">
@@ -55,6 +59,36 @@
             <p class="hint" data-s="hint"></p>
           </div>
         </form>
+      </section>
+
+      <section id="scan" class="page" hidden>
+        <h1 data-s="scan"></h1>
+        <p class="hint" data-s="scanWhere"></p>
+        <div class="viewfinder"><video id="scan-video" playsinline muted></video></div>
+        <p class="notice info" id="scan-note" role="status" hidden data-icon="info"><span></span></p>
+        <p class="error" data-error role="alert"></p>
+        <div class="actions">
+          <button id="scan-again" class="secondary" type="button" data-s="retry" hidden></button>
+          <button id="scan-cancel" class="ghost" type="button" data-s="cancel"></button>
+        </div>
+      </section>
+
+      <section id="consent" class="page" hidden>
+        <div class="card">
+          <span class="state-icon" data-icon="server"></span>
+          <h1 id="consent-title"></h1>
+          <p class="server-line" id="consent-server"></p>
+          <p class="server-line" id="consent-email"></p>
+          <p class="notice warn" id="consent-insecure" hidden data-icon="warning"><span data-s="consentInsecure"></span></p>
+          <p class="hint" id="consent-body"></p>
+          <p class="check-number" id="consent-check"></p>
+          <label id="consent-biometric-choice" class="check"><input id="consent-biometric" type="checkbox" /> <span data-s="biometric"></span></label>
+          <p class="error" data-error role="alert"></p>
+        </div>
+        <div class="actions">
+          <button id="consent-yes" class="primary" type="button" data-s="consentYes"></button>
+          <button id="consent-no" class="ghost" type="button" data-s="cancel"></button>
+        </div>
       </section>
 
       <section id="loading" class="page center" hidden role="status">

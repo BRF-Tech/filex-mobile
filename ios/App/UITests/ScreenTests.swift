@@ -354,6 +354,51 @@ final class ScreenTests: XCTestCase {
         look("unlocked")
     }
 
+    /// A phone connected from a code (src/qr-connect.ts), against a stand-in for
+    /// the browser's half (scripts/lib/device-qr-server.mjs). A simulator has no
+    /// camera, which the scanner says; the code comes as the Camera app opens it.
+    /// Reading one from a picture is measured in tests/qr-connect.test.mjs.
+    func test7ConnectsFromACode() throws {
+        let browser = try XCTUnwrap(URL(string: env["FILEX_QR"] ?? ""), "scripts/ios/build.sh starts it")
+        func ask(_ path: String) throws -> [String: Any] {
+            let answer = try Data(contentsOf: browser.appendingPathComponent("stand-in/" + path))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: answer) as? [String: Any])
+        }
+        start()
+        let unlock = find("Unlock", .button), menuButton = find("Menu"), scan = find("Scan a code", .button)
+        until("the first screen", 90) { showFace(); return unlock.exists || menuButton.exists || scan.exists }
+        if unlock.exists { press(find("Use another account", .button)) } else if menuButton.exists {
+            let skip = find("Skip tour", .button)
+            if skip.waitForExistence(timeout: 10) { skip.tap() }
+            menu("Switch or add account")
+            press(find("Leave", .button))
+        }
+        press(scan)
+        let camera = springboard.alerts.buttons["Allow"]
+        if camera.waitForExistence(timeout: 10) { camera.tap() }
+        wait(starting("The camera could not be opened"), 30)
+        look("scan-without-a-camera")
+        press(find("Cancel", .button))
+
+        let link = try XCTUnwrap(URL(string: XCTUnwrap(ask("code")["link"] as? String)))
+        XCUIDevice.shared.system.open(link)
+        let open = springboard.buttons["Open"]
+        if open.waitForExistence(timeout: 10) { open.tap() }
+        wait(starting("A link asks this phone to connect to"))
+        XCTAssertEqual(try ask("state")["state"] as? String, "waiting", "the server was asked before the person said yes")
+        press(find("Continue", .button))
+        wait(starting("Connect to Device tests"))
+        XCTAssertTrue(find(email).exists, "the account it is about")
+        look("connect-question")
+        press(find("Connect", .button))
+        let number = try XCTUnwrap(ask("state")["check"] as? String)
+        wait(find(number))
+        look("connect-number")
+        XCTAssertEqual(try ask("allow")["ok"] as? Bool, true)
+        openFiles()
+        XCTAssertEqual(try ask("state")["state"] as? String, "connected")
+    }
+
     private func permitFaceID(matching: Bool = true) {
         let ask = springboard.alerts.buttons["Allow"]
         if ask.waitForExistence(timeout: 6) { ask.tap() }
