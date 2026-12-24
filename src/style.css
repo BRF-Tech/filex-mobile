@@ -302,8 +302,23 @@ body:has(#workspace:not([hidden])) {
 }
 
 /* ── scanning a code, and the question after it ── */
-#scan-open {
-  width: 100%;
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--fe-gap-sm);
+  margin-bottom: 6px;
+}
+.label-row label:not([hidden]) {
+  margin: 0;
+}
+#shell #scan-open:not([hidden]) {
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: var(--fe-text-md);
+  flex-shrink: 0;
 }
 .viewfinder {
   overflow: hidden;

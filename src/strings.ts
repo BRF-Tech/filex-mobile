@@ -5,7 +5,6 @@
 const en = {
   title: 'Connect to your filex',
   scan: 'Scan a code',
-  scanHint: 'The quickest way: your filex shows a code in the browser, and nothing is typed here.',
   scanWhere: 'On a computer, open your filex and go to Settings, Devices, Connect a phone. Then point the camera at the code there.',
   scanOther: 'That is not a code for connecting a phone to filex.',
   scanDenied: 'filex may not use the camera. Allow the camera for filex in the phone’s settings, or type the server’s address instead.',
@@ -189,7 +188,6 @@ type Strings = typeof en;
 const tr: Strings = {
   title: 'filex sunucuna bağlan',
   scan: 'Kod okut',
-  scanHint: 'En kısa yol: filex tarayıcıda bir kod gösterir, burada hiçbir şey yazmazsın.',
   scanWhere: 'Bilgisayarda filex’i aç, Ayarlar, Cihazlar, Telefonu bağla yolunu izle. Sonra kamerayı oradaki koda tut.',
   scanOther: 'Bu, filex’e telefon bağlamak için bir kod değil.',
   scanDenied: 'filex kamerayı kullanamıyor. Telefonun ayarlarında filex için kameraya izin ver ya da sunucunun adresini yaz.',

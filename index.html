@@ -39,12 +39,12 @@
           <h2 data-s="savedAccounts"></h2>
           <div id="accounts"></div>
         </div>
-        <div id="scan-card" class="card" hidden>
-          <button class="primary" type="button" id="scan-open" data-icon="scan"><span data-s="scan"></span></button>
-          <p class="hint" data-s="scanHint"></p>
-        </div>
         <form id="connect-form" class="card" autocomplete="off">
-          <label for="server" data-s="serverLabel"></label>
+          <!-- Beside the label, not in a card above: that one pushed "Add the account" off a small screen. -->
+          <div class="label-row">
+            <label for="server" data-s="serverLabel"></label>
+            <button class="secondary" type="button" id="scan-open" data-icon="scan" hidden><span data-s="scan"></span></button>
+          </div>
           <div class="field">
             <span class="field-icon" data-icon="server"></span>
             <input id="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />

@@ -330,7 +330,7 @@ function fillStrings(): void {
   });
   $<HTMLInputElement>('#server').placeholder = s.serverPlaceholder;
   $('#biometric-choice').hidden = !hasNative();
-  $('#scan-card').hidden = !navigator.mediaDevices?.getUserMedia;
+  $('#scan-open').hidden = !navigator.mediaDevices?.getUserMedia;
   $('#live').hidden = $('#live-hint').hidden = $('#or').hidden = !hasNative();
   $('#menu-offline').hidden = !supportsPins();
   $('#menu-upload').hidden = !supportsFolders();
