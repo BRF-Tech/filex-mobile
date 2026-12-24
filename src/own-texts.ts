@@ -139,7 +139,7 @@ const TEXTS: Record<string, Record<string, string>> = {
     cancel: 'Annuler',
     signOut: 'Se déconnecter',
     confirmSignOut: 'Déconnecter ce compte sur ce téléphone\u202f? Si le serveur le permet, la clé du téléphone y est aussi révoquée.',
-    biometric: 'Verrouiller ce compte avec l’empreinte, le visage ou le verrouillage de l’écran',
+    biometric: 'Protéger ce compte avec l’empreinte, le visage ou le verrouillage de l’écran',
     lockedTitle: 'filex est verrouillé',
     unlock: 'Déverrouiller',
     unlockReason: 'Déverrouillez pour continuer à utiliser ce compte',
