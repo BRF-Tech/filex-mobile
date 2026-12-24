@@ -97,6 +97,7 @@ these:
 | The server is the one the person types | `src/signin.ts`, `src/main.ts`; no address of ours is in either |
 | Keys are in the Android Keystore | `android/app/src/main/java/sh/brf/filex/` (the vault and the sync key), [PRIVACY.md](../../PRIVACY.md) |
 | Signing out revokes the key | `src/main.ts`, tested on an emulator (`scripts/device-test.mjs`) |
+| Native libraries fit 16 KB memory pages, which Play asks of every upload | `PAGE_SIZE_EXIT=0` in the same script |
 | No foreground service | `android/app/src/main/AndroidManifest.xml` removes `FOREGROUND_SERVICE` and WorkManager's service |
 | Uploads run as a user-initiated job | `RUN_USER_INITIATED_JOBS` and `UploadJob` in the same manifest |
 

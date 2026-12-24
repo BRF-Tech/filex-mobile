@@ -204,6 +204,7 @@ phase_gradle() {
   step PHOTO_PERMISSIONS_WITHOUT photo_permissions no \
     app/build/outputs/apk/without-camera-backup/*.apk app/build/outputs/bundle/without-camera-backup/*.aab
   step LIBRARIES libraries
+  step PAGE_SIZE page_size app/build/outputs/apk/release/*.apk app/build/outputs/apk/without-camera-backup/*.apk
   if [ -n "${BUNDLETOOL:-}" ]; then
     for aab in app/build/outputs/bundle/*/*.aab; do
       [ -f "$aab" ] || continue
