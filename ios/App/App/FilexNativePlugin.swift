@@ -10,7 +10,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     public let identifier = "FilexNativePlugin"
     public let jsName = "FilexNative"
     public let pluginMethods: [CAPPluginMethod] = [
-        "openAuth", "closeAuth", "setLanguage", "localNetwork", "openAppSettings", "authenticate", "openExplorer", "takeShared", "releaseShared",
+        "openAuth", "closeAuth", "phoneLanguages", "setLanguage", "localNetwork", "openAppSettings", "authenticate", "openExplorer", "takeShared", "releaseShared",
         "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle",
         "takeLiveNotice", "biometricStatus", "deviceLabel", "shareFile", "saveFromServer",
         "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
@@ -131,6 +131,9 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     /// iOS asks for the local network by itself, at the first connection, with
     /// the reason in Info.plist: nothing for the page to ask before.
     @objc func localNetwork(_ call: CAPPluginCall) { call.resolve(["allowed": true]) }
+
+    /// As the phone's settings list them: the web view names only the first.
+    @objc func phoneLanguages(_ call: CAPPluginCall) { call.resolve(["languages": Locale.preferredLanguages]) }
 
     /// The language of the words said here, not on the page; `strings` are the pack's for them.
     @objc func setLanguage(_ call: CAPPluginCall) {

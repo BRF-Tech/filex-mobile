@@ -16,6 +16,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.Handler;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
@@ -224,6 +225,15 @@ public class FilexNativePlugin extends Plugin {
     @PermissionCallback
     private void localNetworkAnswered(PluginCall call) {
         call.resolve(new JSObject().put("allowed", LocalNetwork.INSTANCE.allowed(getContext())));
+    }
+
+    /** As the phone's settings list them: the WebView's own list has English added at the end. */
+    @PluginMethod
+    public void phoneLanguages(PluginCall call) {
+        LocaleList phone = getContext().getResources().getConfiguration().getLocales();
+        JSArray languages = new JSArray();
+        for (int i = 0; i < phone.size(); i++) languages.put(phone.get(i).toLanguageTag());
+        call.resolve(new JSObject().put("languages", languages));
     }
 
     /** The language of the words said here, not on the page (Words); `strings` are the pack's for them. */

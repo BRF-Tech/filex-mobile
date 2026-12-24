@@ -115,19 +115,14 @@ const LOOK = `(() => {
 })()`;
 const look = () => inPage((page) => page.evaluate(LOOK));
 
-/** The language of the file view: whose texts are on the screen, counted only where the two differ. */
+/** The language of the file view: the texts on the screen that only the one language has. */
 let german;
 let english;
 function explorerIn(texts) {
-  const de = new Set();
-  const en = new Set();
-  for (const [key, text] of Object.entries(english)) {
-    const other = german[key];
-    if (!other || other === text) continue;
-    en.add(text);
-    de.add(other);
-  }
-  const hits = (mine, theirs) => texts.filter((t) => mine.has(t) && !theirs.has(t));
+  const de = new Set(Object.values(german));
+  const en = new Set(Object.values(english));
+  // "Files" is the storage's own name.
+  const hits = (mine, theirs) => texts.filter((t) => mine.has(t) && !theirs.has(t) && t !== 'Files');
   return { de: hits(de, en), en: hits(en, de) };
 }
 function germanView(seen) {
@@ -171,19 +166,44 @@ async function enterPin() {
   await sleep(1500);
 }
 
+/** The whole phone in one language: a new start of Android above its kernel (userdebug images). */
+async function systemLanguage(tag) {
+  adb('root');
+  adb('wait-for-device');
+  sh('setprop', 'persist.sys.locale', tag);
+  sh('stop');
+  await sleep(3000);
+  sh('start');
+  await sleep(10000);
+  for (const t0 = Date.now(); !/Service package: found/.test(sh('service', 'check', 'package')) || sh('pidof', 'com.android.systemui').trim() === ''; await sleep(2000)) {
+    if (Date.now() - t0 > 180000) throw new Error('Android did not come back');
+  }
+  await sleep(15000);
+  sh('input', 'keyevent', 'KEYCODE_WAKEUP');
+  sh('wm', 'dismiss-keyguard');
+  await sleep(2000);
+}
+
 async function files() {
-  await until('the file list', (nodes) => nodes.some((n) => n.pkg === APP && n.text === 'readme.txt'), 60, async (nodes) => {
-    const skip = nodes.find((n) => n.pkg === APP && Object.values(TOUR).includes(n.text));
-    if (skip) tap(skip);
-  });
+  await until('the file list', (nodes) => nodes.some((n) => n.pkg === APP && n.text === 'readme.txt'), 60);
   await sleep(1500);
+}
+/** The tour comes up over the list a moment after it, once in a new install. */
+async function skipTour() {
+  for (const t0 = Date.now(); Date.now() - t0 < 10000; await sleep(700)) {
+    const skip = screen().find((n) => n.pkg === APP && Object.values(TOUR).includes(n.text));
+    if (!skip) continue;
+    tap(skip);
+    await sleep(1000);
+    return;
+  }
 }
 const TOUR = { en: 'Skip tour', tr: 'Turu atla' };
 
-/** A phone just out of the box, in `phone`'s language, with `who` signed in. */
+/** A new install, in `phone`'s language ('' the system's), with `who` signed in. */
 async function fresh(phone, who, { lock = false } = {}) {
   sh('pm', 'clear', APP);
-  phoneLanguage(phone);
+  if (phone) phoneLanguage(phone);
   sh('pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS');
   start();
   await until('Connect', visible('server'), 60);
@@ -199,6 +219,7 @@ async function signIn(who, { lock = false } = {}) {
   tap(await until('Add the account', visible('pair'), 10));
   await signInWithTestBrowser(dev, { api, email: who.email, password: who.password, unlock: lock ? enterPin : undefined });
   await files();
+  await skipTour();
 }
 
 function install(apk, ...flags) {
@@ -365,12 +386,16 @@ await step('DEFAULT', async () => {
   for (const t0 = Date.now(); (await api.call('GET', '/healthz').catch(() => ({}))).status !== 200; await sleep(1000)) {
     if (Date.now() - t0 > 60000) throw new Error('the server did not come back');
   }
-  await fresh('ja-JP', who.nothing);
+  // The system's own list: an app's own language would stand before the system's English.
+  sh('cmd', 'locale', 'set-app-locales', APP, '--locales', '');
+  await systemLanguage('ja-JP');
+  await fresh('', who.nothing);
   picture('de-default');
   const seen = await look();
   console.log(`  phone=${seen.phone} lang=${seen.lang} german=${explorerIn(seen.texts).de.length} english=${explorerIn(seen.texts).en.length}`);
-  all([germanView(seen), ...shellIn(seen, DE)]);
+  all([same('the phone', seen.phone, 'ja-JP'), germanView(seen), ...shellIn(seen, DE)]);
 }, 'PREPARE');
+await systemLanguage('en-US');
 
 await step('REMOVED', async () => {
   const back = await api.call('PATCH', '/api/admin/instance-settings', { cookie: admin, body: { 'instance.default_locale': '' } });

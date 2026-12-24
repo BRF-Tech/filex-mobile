@@ -1053,7 +1053,20 @@ function uploadNews(state: UploadState): void {
   void explorerElement()?.reload?.();
 }
 
+/**
+ * The languages the phone is set to, for this page and the file view in it.
+ * Android's WebView adds English to its list, which would then stand before
+ * the server's default on a phone in a language nobody here has.
+ */
+async function readPhoneLanguages(): Promise<void> {
+  if (!hasNative()) return;
+  const { languages } = await FilexNative.phoneLanguages().catch(() => ({ languages: [] as string[] }));
+  if (!languages.length) return;
+  Object.defineProperty(navigator, 'languages', { configurable: true, get: () => languages });
+}
+
 async function boot(): Promise<void> {
+  await readPhoneLanguages();
   adopt(listAccounts().length ? keptLanguage() : null);
   followSystemTheme();
   show('loading');

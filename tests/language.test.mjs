@@ -145,8 +145,10 @@ test('English and Turkish name the same things, and both native sides know the c
   const { en, tr } = strings('en');
   const names = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
   for (const [key, text] of Object.entries(tr)) assert.deepEqual(names(text), names(en[key]), key);
-  assert.match(read('android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java'), /@PluginMethod\s+public void setLanguage\(/);
-  assert.match(read('ios/App/App/FilexNativePlugin.swift'), /@objc func setLanguage\(/);
+  for (const call of ['setLanguage', 'phoneLanguages']) {
+    assert.match(read('android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java'), new RegExp(`@PluginMethod\\s+public void ${call}\\(`));
+    assert.match(read('ios/App/App/FilexNativePlugin.swift'), new RegExp(`@objc func ${call}\\(`));
+  }
 });
 
 test('no page text follows the phone past the account: one place reads the phone\'s languages', () => {
