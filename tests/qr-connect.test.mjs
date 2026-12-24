@@ -111,9 +111,13 @@ test('the heading of the question is the address in the code', () => {
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.match(main, /'#consent-title'\)\.textContent = s\.consentTitle\(new URL\(about\.server\)\.host\);/);
   assert.equal(main.match(/about\.instance/g).length, 2, 'only the line that says whose word it is, and whether to show it');
-  assert.doesNotMatch(main, /setItem\(key, ticket\)/, 'the ticket itself is not kept');
+  assert.doesNotMatch(main, /setItem\([^)]*ticket\)/, 'the ticket itself is not kept');
   const question = main.slice(main.indexOf('async function askToConnect('), main.indexOf('async function connectAsked('));
   assert.ok(question.indexOf('mayConnect(link.server)') > 0 && question.indexOf('mayConnect(link.server)') < question.indexOf('claim(link'), 'the local network is asked for before the ticket is spent');
+  assert.match(question, /mayConnect\(link\.server\)\)\) \{[^}]*removeItem\(LINK_KEY\)/, 'nor does its refusal spend the link');
+  assert.match(question, /shownEmail\(about\.email\) \|\| s\.consentNoAccount/, 'an account that is not shown is said to be missing');
+  const connect = main.slice(main.indexOf('async function connectAsked('), main.indexOf('async function connectFromLink('));
+  assert.equal(connect.match(/sayUnsure\(\);/g).length, 2, 'Cancel at the last step: a key that may be left is spoken of');
 });
 
 test('a server that sends the phone elsewhere is told from one that cannot be reached', async () => {

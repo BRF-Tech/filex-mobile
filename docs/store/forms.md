@@ -108,7 +108,7 @@ these:
 | Internet, biometrics, notifications, WorkManager's network state, wake lock and boot | none |
 | `RUN_USER_INITIATED_JOBS` | none that [Google's page](https://support.google.com/googleplay/android-developer/answer/13392821) names: its form covers foreground service types, and the app declares none |
 | `ACCESS_LOCAL_NETWORK` *(both builds)* | **a declaration of its own**, below. [Google asks it](https://support.google.com/googleplay/android-developer/answer/16909972) of apps that target Android 17, from 25 August 2027; give it earlier when Play Console shows the form |
-| `CAMERA` *(both builds)* | none: Play has no declaration form for it. Asked only when the person presses **Scan a code**, or takes a photo to upload. `uses-feature` for the camera and its autofocus is `required="false"`, so phones without one are not filtered out |
+| `CAMERA` *(both builds)* | none: Play has no declaration form for it. Asked only when the person presses **Scan a code**; nothing else in the app uses the camera. `uses-feature` for the camera and its autofocus is `required="false"`, so phones without one are not filtered out |
 | `ACCESS_MEDIA_LOCATION` *(full build)* | none; it keeps the place in a backed-up photo |
 | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` up to Android 12L *(full build)* | **Photo and video permissions declaration**, below |
 
@@ -314,9 +314,8 @@ When asked about the camera, or beside the steps above:
 > examined on the phone by code inside the app (jsQR); no frame of it is saved
 > or sent, and no Google or other third-party service is used. The camera is off
 > as soon as a code is read or the person leaves the screen. It is optional: the
-> server's address can be typed instead. The same permission lets the person
-> take a photo or video and upload it; that file goes to their own server, only
-> when they do so.
+> server's address can be typed instead. The app uses the camera for nothing
+> else: it takes no photos and records no video.
 
 *Full build only:* add "Menu, camera backup: choose a folder and tap Back up now".
 Check the names in steps 3 and 4 against the server on the day.

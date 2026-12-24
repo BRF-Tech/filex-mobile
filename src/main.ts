@@ -656,7 +656,11 @@ function connectWords(err: unknown, server: string): string {
 async function askToConnect(link: ConnectLink): Promise<void> {
   loading(s.loading, link.server);
   // Before the ticket is spent: without the permission the phone could not go on.
-  if (!(await mayConnect(link.server))) return;
+  if (!(await mayConnect(link.server))) {
+    // Nor is the link spent: once allowed, the app opened with it asks again.
+    localStorage.removeItem(LINK_KEY);
+    return;
+  }
   const client = hasNative() ? (await FilexNative.deviceLabel().catch(() => ({ label: '' }))).label : '';
   let about: Claimed;
   try {
@@ -670,9 +674,7 @@ async function askToConnect(link: ConnectLink): Promise<void> {
   // itself stands under it as that: it can say anything.
   $('#consent-title').textContent = s.consentTitle(new URL(about.server).host);
   $('#consent-server').textContent = label.text;
-  const email = shownEmail(about.email);
-  $('#consent-email').textContent = email;
-  $('#consent-account').hidden = !email;
+  $('#consent-email').textContent = shownEmail(about.email) || s.consentNoAccount;
   $('#consent-name bdi').textContent = about.instance;
   $('#consent-name').hidden = !about.instance;
   const here = listAccounts();
@@ -719,20 +721,28 @@ async function connectAsked(): Promise<void> {
     await confirmOrEnd(about, () => revokeToken(about.server, token));
     if (asked !== mine) {
       // Turned back while it was confirmed: it is not kept anywhere.
-      await revokeToken(about.server, token).catch(() => undefined);
+      if ((await revokeToken(about.server, token).catch(() => 'failed')) !== 'revoked') sayUnsure();
       return;
     }
     asked = null;
     loading(s.signingIn, about.server);
     await addAccount({ serverUrl: about.server, email, biometric }, token);
   } catch (err) {
+    if (mine.waiting.signal.aborted) {
+      if (err instanceof ConnectError && err.kind === 'unsure') sayUnsure();
+      return;
+    }
     if (asked !== mine && asked) return;
-    if (mine.waiting.signal.aborted) return;
     asked = null;
     if (errorCode(err) === 'none-enrolled') return refuse(s.noBiometrics);
     if (lockWords(err)) return refuse(s.lockNotSaved);
     refuse(connectWords(err, about.server));
   }
+}
+
+/** After Cancel: a key may be left on the server. Said on Connect, where Cancel led, and not over anything opened since. */
+function sayUnsure(): void {
+  if (!$('#connect').hidden) refuse(s.connectUnsure);
 }
 
 /** Cancel, on the question or during the wait: the browser is told. */
@@ -1178,11 +1188,11 @@ function uploadNews(state: UploadState): void {
 let booted = false;
 
 /** A launch address stays the launch address when the page loads again: each ticket is asked about once. Its digest is kept, not the ticket. */
+const LINK_KEY = 'filex.mobile.lastConnectLink';
 async function usedLink(ticket: string): Promise<boolean> {
-  const key = 'filex.mobile.lastConnectLink';
   const digest = await s256(ticket);
-  if (localStorage.getItem(key) === digest) return true;
-  localStorage.setItem(key, digest);
+  if (localStorage.getItem(LINK_KEY) === digest) return true;
+  localStorage.setItem(LINK_KEY, digest);
   return false;
 }
 

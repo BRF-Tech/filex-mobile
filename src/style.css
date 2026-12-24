@@ -322,15 +322,12 @@ body:has(#workspace:not([hidden])) {
 #consent-title {
   overflow-wrap: anywhere;
 }
-#consent-account:not([hidden]) {
+#consent-account {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--fe-gap-xs);
   margin-bottom: var(--fe-gap-sm);
   font-size: var(--fe-text-md);
-}
-#consent-account[hidden] {
-  display: none;
 }
 #consent-account .server-line {
   margin: 0;
