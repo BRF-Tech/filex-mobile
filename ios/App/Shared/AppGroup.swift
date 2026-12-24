@@ -22,9 +22,52 @@ enum AppGroup {
         return url
     }
 
-    /// The page's language: Turkish or English, as src/strings.ts picks it.
-    static var turkish: Bool { Locale.preferredLanguages.first?.lowercased().hasPrefix("tr") == true }
-    static func say(_ english: String, _ inTurkish: String) -> String { turkish ? inTurkish : english }
+    static func say(_ key: String, _ english: String, _ turkish: String, _ values: [String: String] = [:]) -> String {
+        Words.kept.say(key, english, turkish, values)
+    }
+}
+
+/// The native side's own words, in the language the app speaks (src/locale.ts).
+/// The page hands it over and the app group keeps it, so the extensions say the
+/// same with the app closed. English and Turkish stand beside each call; any
+/// other language comes from the server's language pack, under the call's key
+/// after "mobile.ios.", and what a pack lacks, leaves a name out of or says at
+/// far greater length is said in English; the texts no pack may change never
+/// reach this side (src/own-words.ts). Without a
+/// language the phone's counts; so it does for the names iOS itself reads
+/// from InfoPlist.strings.
+struct Words: Codable, Equatable {
+    /// "de"; empty is the phone's own.
+    var code = ""
+    var strings: [String: String] = [:]
+
+    static var kept: Words { (try? shelf().read()) ?? Words() }
+    static func keep(_ words: Words) throws { try shelf().change { $0 = words } }
+    private static func shelf() throws -> Shelf<Words> { try Shelf("language", empty: Words()) }
+
+    func say(_ key: String, _ english: String, _ turkish: String, _ values: [String: String] = [:],
+             phone: String = Locale.preferredLanguages.first ?? "en") -> String {
+        let inTurkish = (code.isEmpty ? phone : code).lowercased().hasPrefix("tr")
+        let pack = strings[key] ?? ""
+        let text = Self.fits(pack, english, Array(values.keys)) ? pack : inTurkish ? turkish : english
+        return values.reduce(text) { $0.replacingOccurrences(of: "{\($1.key)}", with: Self.apart($1.value, in: text)) }
+    }
+
+    /// Whether a pack's text may stand for this English one (src/pack-texts.ts has the page's rule).
+    static func fits(_ text: String, _ english: String, _ names: [String]) -> Bool {
+        !text.isEmpty && text.utf16.count <= english.utf16.count * 4 + 100 && names.allSatisfy { text.contains("{\($0)}") }
+    }
+
+    /// A name inside a text that reads the other way: kept in one piece.
+    static func apart(_ value: String, in text: String) -> String {
+        guard (value + text).unicodeScalars.contains(where: turns) else { return value }
+        let plain = String(String.UnicodeScalarView(value.unicodeScalars.filter { !steers($0) }))
+        return "\u{2068}" + plain + "\u{2069}"
+    }
+    private static func steers(_ c: Unicode.Scalar) -> Bool { (0x202A...0x202E).contains(c.value) || (0x2066...0x2069).contains(c.value) }
+    private static func turns(_ c: Unicode.Scalar) -> Bool {
+        steers(c) || (0x0590...0x08FF).contains(c.value) || (0xFB1D...0xFDFF).contains(c.value) || (0xFE70...0xFEFC).contains(c.value)
+    }
 }
 
 /// A small JSON file two processes may change. Every change is read, made and

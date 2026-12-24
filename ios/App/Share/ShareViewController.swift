@@ -9,10 +9,10 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        label.text = AppGroup.say("Preparing files…", "Dosyalar hazırlanıyor…")
+        label.text = AppGroup.say("share_preparing", "Preparing files…", "Dosyalar hazırlanıyor…")
         label.textAlignment = .center
         label.numberOfLines = 0
-        button.setTitle(AppGroup.say("Done", "Bitti"), for: .normal)
+        button.setTitle(AppGroup.say("share_done", "Done", "Bitti"), for: .normal)
         button.isEnabled = false
         button.addTarget(self, action: #selector(done), for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [label, button])
@@ -72,8 +72,8 @@ final class ShareViewController: UIViewController {
 
     private func finish(_ success: Bool) {
         label.text = success
-            ? AppGroup.say("Open filex to choose a folder and upload.", "Klasör seçip yüklemek için filex'i aç.")
-            : AppGroup.say("Could not prepare files for filex.", "Dosyalar filex için hazırlanamadı.")
+            ? AppGroup.say("share_ready", "Open filex to choose a folder and upload.", "Klasör seçip yüklemek için filex'i aç.")
+            : AppGroup.say("share_failed", "Could not prepare files for filex.", "Dosyalar filex için hazırlanamadı.")
         button.isEnabled = true
     }
 

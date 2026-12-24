@@ -123,7 +123,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             var fetch = false
             if changedFields.contains(.contents), let newContents {
                 (now, fetch) = try await session.write(id, contents: newContents, base: String(data: version.contentVersion, encoding: .utf8),
-                                                       device: AppGroup.say("from this phone", "bu telefondan"))
+                                                       device: AppGroup.say("other_copy", "from this phone", "bu telefondan"))
                 // The other copy is a new item the system has not asked for.
                 if fetch { try? await NSFileProviderManager(for: domain)?.signalEnumerator(for: .workingSet) }
             }

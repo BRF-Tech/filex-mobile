@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<resources>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <string name="share_label">filex\'e yükle</string>
     <string name="unlock">filex kilidini aç</string>
     <string name="unlock_detail">Bu hesabı kullanmak için kimliğini doğrula.</string>
@@ -16,33 +16,33 @@
     <string name="files_forbidden">Hesabının orada buna izni yok.</string>
     <string name="files_missing">Artık sunucuda değil.</string>
     <string name="files_encrypted">Bu klasör uçtan uca şifreli. Onu filex\'te aç.</string>
-    <string name="files_opening">%1$s açılıyor</string>
+    <string name="files_opening"><xliff:g id="name">%1$s</xliff:g> açılıyor</string>
     <string name="files_public_progress">Bir dosya alınıyor</string>
     <string name="files_public_problem">Kaydedilen bir dosya seni bekliyor</string>
     <string name="files_save_failed">Sunucu kaydettiğin dosyayı almadı. Dosya bu telefonda duruyor: yeniden denemek ya da bir kopyasını başka yere kaydetmek için filex\'te Çevrimdışı dosyalar\'ı aç.</string>
-    <string name="files_unfinished">Bir uygulama kaydetmeyi bitirmeden durdu. Kaydedebildiği kısım dosyanın yanında “%1$s” adıyla duruyor. Dosyanın kendisi değişmedi.</string>
+    <string name="files_unfinished">Bir uygulama kaydetmeyi bitirmeden durdu. Kaydedebildiği kısım dosyanın yanında “<xliff:g id="name">%1$s</xliff:g>” adıyla duruyor. Dosyanın kendisi değişmedi.</string>
     <string name="files_late">Kaydettiğin dosya bu telefonda duruyor, henüz sunucuya ulaşmadı. filex denemeyi sürdürüyor. Görmek için filex\'te Çevrimdışı dosyalar\'ı aç.</string>
     <string name="files_late_title">Kaydedilen bir dosya sunucuya ulaşmadı</string>
     <string name="files_local_network">Sunucun yerel ağda ve filex\'in bu ağı kullanma izni yok. Telefonun ayarlarında filex için “Yakındaki cihazlar” iznini ver, sonra yeniden dene.</string>
     <string name="sync_channel_progress">Klasör eşitleme</string>
     <string name="sync_channel_problems">Klasör eşitleme sorunları</string>
-    <string name="sync_progress_title">%1$s eşitleniyor</string>
-    <string name="sync_progress_text">%1$d / %2$d · %3$s / %4$s</string>
-    <string name="sync_conflict_title">%1$s içinde çakışma</string>
+    <string name="sync_progress_title"><xliff:g id="folder">%1$s</xliff:g> eşitleniyor</string>
+    <string name="sync_progress_text"><xliff:g id="done">%1$d</xliff:g> / <xliff:g id="total">%2$d</xliff:g> · <xliff:g id="sent">%3$s</xliff:g> / <xliff:g id="size">%4$s</xliff:g></string>
+    <string name="sync_conflict_title"><xliff:g id="folder">%1$s</xliff:g> içinde çakışma</string>
     <string name="sync_conflict_text">Bir dosya hem burada hem sunucuda değişti. İki sürüm de saklandı: görmek için filex\'i aç.</string>
-    <string name="sync_failed_title">%1$s eşitlenemedi</string>
+    <string name="sync_failed_title"><xliff:g id="folder">%1$s</xliff:g> eşitlenemedi</string>
     <string name="sync_failed_text">filex daha sonra yeniden dener. Klasörün durumunu görmek için filex\'i aç.</string>
-    <string name="sync_key_title">%1$s eşitlemesi durdu</string>
+    <string name="sync_key_title"><xliff:g id="folder">%1$s</xliff:g> eşitlemesi durdu</string>
     <string name="sync_key_text">Sunucu bu klasörün anahtarını artık kabul etmiyor. Sürdürmek için filex\'i aç.</string>
-    <string name="sync_deletes_title">%1$s: silmeler bekliyor</string>
+    <string name="sync_deletes_title"><xliff:g id="folder">%1$s</xliff:g>: silmeler bekliyor</string>
     <plurals name="sync_deletes_text">
-        <item quantity="one">Bu telefonda %1$d dosya silindi. Sunucuda da silmek ya da geri getirmek için filex\'i aç.</item>
-        <item quantity="other">Bu telefonda %1$d dosya silindi. Sunucuda da silmek ya da geri getirmek için filex\'i aç.</item>
+        <item quantity="one">Bu telefonda <xliff:g id="n">%1$d</xliff:g> dosya silindi. Sunucuda da silmek ya da geri getirmek için filex\'i aç.</item>
+        <item quantity="other">Bu telefonda <xliff:g id="n">%1$d</xliff:g> dosya silindi. Sunucuda da silmek ya da geri getirmek için filex\'i aç.</item>
     </plurals>
-    <string name="sync_uploads_title">%1$s: yeni dosyalar bekliyor</string>
+    <string name="sync_uploads_title"><xliff:g id="folder">%1$s</xliff:g>: yeni dosyalar bekliyor</string>
     <plurals name="sync_uploads_text">
-        <item quantity="one">%1$d dosya yalnız bu telefonda. Yüklemek için filex\'i aç.</item>
-        <item quantity="other">%1$d dosya yalnız bu telefonda. Yüklemek için filex\'i aç.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> dosya yalnız bu telefonda. Yüklemek için filex\'i aç.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> dosya yalnız bu telefonda. Yüklemek için filex\'i aç.</item>
     </plurals>
     <string name="sync_public_progress">Bir klasör eşitleniyor</string>
     <string name="sync_public_problem">Telefonda tutulan bir klasör seni bekliyor</string>
@@ -56,18 +56,18 @@
     <string name="backup_failed_text">Bazı fotoğraflar yedeklenemedi. Kaç tane olduğunu görmek ve yeniden denemek için filex\'i aç.</string>
     <string name="backup_public_progress">Fotoğraflar yedekleniyor</string>
     <string name="backup_public_problem">Kamera yedeği seni bekliyor</string>
-    <string name="upload_progress_title">%1$s klasörüne yükleniyor</string>
+    <string name="upload_progress_title"><xliff:g id="folder">%1$s</xliff:g> klasörüne yükleniyor</string>
     <string name="upload_starting">Dosyalar yükleniyor</string>
     <string name="upload_cancel">Vazgeç</string>
     <string name="upload_done_title">Yükleme bitti</string>
     <plurals name="upload_done_text">
-        <item quantity="one">%1$d dosya sunucuda.</item>
-        <item quantity="other">%1$d dosya sunucuda.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> dosya sunucuda.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> dosya sunucuda.</item>
     </plurals>
     <string name="upload_failed_title">Yükleme seni bekliyor</string>
     <plurals name="upload_failed_text">
-        <item quantity="one">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
-        <item quantity="other">%1$d dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
     </plurals>
     <string name="upload_public_problem">Bir yükleme seni bekliyor</string>
     <!-- Android 17 yerel ağ izni, arka plan işinde yokken (LocalNetwork). -->

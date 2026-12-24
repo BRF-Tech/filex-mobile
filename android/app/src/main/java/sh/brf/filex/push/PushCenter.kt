@@ -31,6 +31,7 @@ import org.unifiedpush.android.connector.data.PushEndpoint
 import sh.brf.filex.FilexNativePlugin
 import sh.brf.filex.MainActivity
 import sh.brf.filex.R
+import sh.brf.filex.Words
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.sync.FolderSyncException
 import sh.brf.filex.sync.PrefsStore
@@ -58,8 +59,12 @@ class PushCenter private constructor(private val context: Context) {
     private val lock = Object()
 
     init {
+        channel()
+    }
+
+    fun channel() {
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.push_channel), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CHANNEL, Words.text(context, R.string.push_channel), NotificationManager.IMPORTANCE_DEFAULT),
         )
     }
 
@@ -226,7 +231,7 @@ class PushCenter private constructor(private val context: Context) {
         fun generic() = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(context.getString(R.string.app_name))
-            .setContentText(context.getString(R.string.push_hidden))
+            .setContentText(Words.text(context, R.string.push_hidden))
         val open = Intent(context, MainActivity::class.java)
             // Its own address keeps one notification's intent apart from another's.
             .setData(Uri.fromParts("filex-notification", tag, null))

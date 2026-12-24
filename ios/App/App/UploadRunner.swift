@@ -117,7 +117,7 @@ actor UploadRunner {
     private func go(asked: Bool) {
         guard running == nil, let left = try? Self.shelf().read().rows, !left.isEmpty else { return }
         if asked, KeepGoing.start(
-            title: AppGroup.say("Uploading to filex", "filex'e yükleniyor"), subtitle: left.count == 1 ? left[0].name : ServerPath.name(left[0].folder),
+            title: AppGroup.say("upload_title", "Uploading to filex", "filex'e yükleniyor"), subtitle: left.count == 1 ? left[0].name : ServerPath.name(left[0].folder),
             work: { await self.drainOnce($0).value }, stop: { await self.pause() }) { return }
         _ = drainOnce(nil)
     }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import sh.brf.filex.LocalNetwork
 import sh.brf.filex.R
+import sh.brf.filex.Words
 import sh.brf.filex.sync.FolderCredentials
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.sync.FolderSyncException
@@ -257,13 +258,13 @@ class UploadCenter private constructor(private val context: Context) {
         tell(done, done + failed + later.size, failed, active = waiting)
         if (failed > 0) {
             notifier.outcome(
-                OUTCOME, context.getString(R.string.upload_failed_title),
-                context.resources.getQuantityString(R.plurals.upload_failed_text, failed, failed), R.string.upload_public_problem, needsPerson = true,
+                OUTCOME, Words.text(context, R.string.upload_failed_title),
+                Words.count(context, R.plurals.upload_failed_text, failed), R.string.upload_public_problem, needsPerson = true,
             )
         } else if (done > 0 && !waiting && !visible) {
             notifier.outcome(
-                OUTCOME, context.getString(R.string.upload_done_title),
-                context.resources.getQuantityString(R.plurals.upload_done_text, done, done), R.string.upload_done_title, needsPerson = false,
+                OUTCOME, Words.text(context, R.string.upload_done_title),
+                Words.count(context, R.plurals.upload_done_text, done), R.string.upload_done_title, needsPerson = false,
             )
         }
         !waiting
@@ -280,14 +281,14 @@ class UploadCenter private constructor(private val context: Context) {
 
     fun startingNotification(): Notification {
         val row = store.uploads().firstOrNull() ?: return notifier.progressNotification(
-            context.getString(R.string.upload_starting), R.string.upload_starting, 0, 0, 0, 0, cancelIntent(),
+            Words.text(context, R.string.upload_starting), R.string.upload_starting, 0, 0, 0, 0, cancelIntent(),
         )
         return progressNotification(RemotePath.parse(row.folder), 1, store.uploads().size, 0, row.size)
     }
 
     private fun progressNotification(folder: RemotePath, index: Int, total: Int, bytes: Long, bytesTotal: Long): Notification =
         notifier.progressNotification(
-            context.getString(R.string.upload_progress_title, folder.name.ifEmpty { folder.storage }),
+            Words.text(context, R.string.upload_progress_title, "folder" to folder.name.ifEmpty { folder.storage }),
             R.string.upload_starting, index, total, bytes, bytesTotal, cancelIntent(),
         )
 

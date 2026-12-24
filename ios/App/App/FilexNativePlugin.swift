@@ -10,7 +10,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     public let identifier = "FilexNativePlugin"
     public let jsName = "FilexNative"
     public let pluginMethods: [CAPPluginMethod] = [
-        "openAuth", "closeAuth", "localNetwork", "openAppSettings", "authenticate", "openExplorer", "takeShared", "releaseShared",
+        "openAuth", "closeAuth", "phoneLanguages", "setLanguage", "localNetwork", "openAppSettings", "authenticate", "openExplorer", "takeShared", "releaseShared",
         "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle",
         "takeLiveNotice", "biometricStatus", "deviceLabel", "shareFile", "saveFromServer",
         "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
@@ -139,6 +139,17 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     /// the reason in Info.plist: nothing for the page to ask before.
     @objc func localNetwork(_ call: CAPPluginCall) { call.resolve(["allowed": true]) }
 
+    /// As the phone's settings list them: the web view names only the first.
+    @objc func phoneLanguages(_ call: CAPPluginCall) { call.resolve(["languages": Locale.preferredLanguages]) }
+
+    /// The language of the words said here, not on the page; `strings` are the pack's for them.
+    @objc func setLanguage(_ call: CAPPluginCall) {
+        let words = Words(code: call.getString("code") ?? "",
+                          strings: (call.getObject("strings") ?? [:]).compactMapValues { $0 as? String })
+        if words != Words.kept { try? Words.keep(words) }
+        call.resolve()
+    }
+
     @objc func openAppSettings(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let url = URL(string: UIApplication.openSettingsURLString) else { return call.reject("no settings") }
@@ -168,7 +179,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
 
     @objc func authenticate(_ call: CAPPluginCall) {
         let reason = call.getString("reason") ?? ""
-        unlock(reason.isEmpty ? AppGroup.say("Unlock filex", "filex kilidini aç") : reason) { context, _ in
+        unlock(reason.isEmpty ? AppGroup.say("unlock", "Unlock filex", "filex kilidini aç") : reason) { context, _ in
             call.resolve(["verified": context != nil])
         }
     }
@@ -236,7 +247,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         }
         guard biometric else { keychain.async { store(nil) }; return }
         // The lock is tried before anything depends on it, as on Android.
-        unlock(AppGroup.say("Lock this account", "Bu hesabı kilitle")) { [self] context, code in
+        unlock(AppGroup.say("lock_account", "Lock this account", "Bu hesabı kilitle")) { [self] context, code in
             guard let context else {
                 call.reject("lock not set", code == .passcodeNotSet ? "none-enrolled" : Self.turnedAway(code) ? "cancelled" : "unavailable"); return
             }
@@ -276,7 +287,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
             downloads.deactivate()
             session = nil
             guard Self.isLocked(account) else { read(nil); return }
-            unlock(AppGroup.say("Unlock filex", "filex kilidini aç")) { [self] context, code in
+            unlock(AppGroup.say("unlock", "Unlock filex", "filex kilidini aç")) { [self] context, code in
                 if context != nil || code == .passcodeNotSet { keychain.async { read(context) }; return }
                 if Self.turnedAway(code) { call.reject("lock not opened", "cancelled") } else { call.reject("", "unavailable") }
             }
@@ -305,7 +316,6 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
     private var page: WKWebView!
     private var loaded = false
     private var closing = false
-    private let turkish = Locale.preferredLanguages.first?.hasPrefix("tr") == true
 
     init(_ entry: URL, complete: @escaping (Bool) -> Void) {
         self.entry = entry
@@ -334,7 +344,7 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
         view = page
         title = entry.host.map { $0 + (entry.port.map { ":\($0)" } ?? "") }
         if entry.scheme?.lowercased() == "http", let origin = title {
-            title = origin + (turkish ? " · Bağlantı şifresiz" : " · Connection not encrypted")
+            title = origin + " · " + AppGroup.say("live_insecure", "Connection not encrypted", "Bağlantı şifresiz")
         }
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self, action: #selector(closeSite))
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .refresh, target: self, action: #selector(refreshSite))
@@ -354,10 +364,10 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
     @objc private func closeSite() { confirm { self.finish() } }
     @objc private func refreshSite() { confirm { self.openEntry() } }
     private func confirm(_ action: @escaping () -> Void) {
-        let message = turkish ? "Sayfadan çıkılsın mı? Aktarımlar durabilir." : "Leave this page? Active transfers may stop."
+        let message = AppGroup.say("live_confirm", "Leave this page? Active transfers may stop.", "Sayfadan çıkılsın mı? Aktarımlar durabilir.")
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: turkish ? "İptal" : "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: turkish ? "Devam" : "Continue", style: .destructive) { _ in action() })
+        alert.addAction(UIAlertAction(title: AppGroup.say("cancel", "Cancel", "Vazgeç"), style: .cancel))
+        alert.addAction(UIAlertAction(title: AppGroup.say("live_leave", "Continue", "Devam"), style: .destructive) { _ in action() })
         present(alert, animated: true)
     }
     private func finish() {
@@ -369,7 +379,7 @@ private final class LiveSite: UIViewController, WKNavigationDelegate {
     }
     private func failed() {
         if !loaded { finish() }
-        else { title = turkish ? "Sayfa açılamadı" : "Page unavailable" }
+        else { title = AppGroup.say("live_error", "Page unavailable", "Sayfa açılamadı") }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {

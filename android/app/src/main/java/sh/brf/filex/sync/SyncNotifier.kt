@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.text.format.Formatter
 import sh.brf.filex.MainActivity
 import sh.brf.filex.R
+import sh.brf.filex.Words
 
 /**
  * The folder sync's notifications, on this phone only: nothing is pushed
@@ -37,11 +38,11 @@ class SyncNotifier(context: Context) {
 
     fun channels() {
         manager.createNotificationChannel(
-            NotificationChannel(PROGRESS, context.getString(R.string.sync_channel_progress), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(PROGRESS, Words.text(context, R.string.sync_channel_progress), NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) },
         )
         manager.createNotificationChannel(
-            NotificationChannel(PROBLEMS, context.getString(R.string.sync_channel_problems), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(PROBLEMS, Words.text(context, R.string.sync_channel_problems), NotificationManager.IMPORTANCE_DEFAULT),
         )
     }
 
@@ -64,16 +65,17 @@ class SyncNotifier(context: Context) {
             lastProgress[pinId] = now
         }
         if (!allowed()) return
-        val text = context.getString(
+        val text = Words.text(
+            context,
             R.string.sync_progress_text,
-            done,
-            total,
-            Formatter.formatShortFileSize(context, bytesDone),
-            Formatter.formatShortFileSize(context, bytesTotal),
+            "done" to done,
+            "total" to total,
+            "sent" to Formatter.formatShortFileSize(context, bytesDone),
+            "size" to Formatter.formatShortFileSize(context, bytesTotal),
         )
         val notification = builder(PROGRESS)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(context.getString(R.string.sync_progress_title, folder))
+            .setContentTitle(Words.text(context, R.string.sync_progress_title, "folder" to folder))
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -91,16 +93,16 @@ class SyncNotifier(context: Context) {
     fun problem(pinId: Long, problem: Problem, folder: String, count: Int = 0) {
         if (!allowed()) return
         val (title, text) = when (problem) {
-            Problem.CONFLICT -> context.getString(R.string.sync_conflict_title, folder) to
-                context.getString(R.string.sync_conflict_text)
-            Problem.FAILED -> context.getString(R.string.sync_failed_title, folder) to
-                context.getString(R.string.sync_failed_text)
-            Problem.KEY -> context.getString(R.string.sync_key_title, folder) to
-                context.getString(R.string.sync_key_text)
-            Problem.DELETES -> context.getString(R.string.sync_deletes_title, folder) to
-                context.resources.getQuantityString(R.plurals.sync_deletes_text, count, count)
-            Problem.UPLOADS -> context.getString(R.string.sync_uploads_title, folder) to
-                context.resources.getQuantityString(R.plurals.sync_uploads_text, count, count)
+            Problem.CONFLICT -> Words.text(context, R.string.sync_conflict_title, "folder" to folder) to
+                Words.text(context, R.string.sync_conflict_text)
+            Problem.FAILED -> Words.text(context, R.string.sync_failed_title, "folder" to folder) to
+                Words.text(context, R.string.sync_failed_text)
+            Problem.KEY -> Words.text(context, R.string.sync_key_title, "folder" to folder) to
+                Words.text(context, R.string.sync_key_text)
+            Problem.DELETES -> Words.text(context, R.string.sync_deletes_title, "folder" to folder) to
+                Words.count(context, R.plurals.sync_deletes_text, count)
+            Problem.UPLOADS -> Words.text(context, R.string.sync_uploads_title, "folder" to folder) to
+                Words.count(context, R.plurals.sync_uploads_text, count)
         }
         val notification = builder(PROBLEMS)
             .setSmallIcon(android.R.drawable.stat_notify_error)
@@ -132,7 +134,7 @@ class SyncNotifier(context: Context) {
         Notification.Builder(context, channel)
             .setSmallIcon(if (channel == PROGRESS) android.R.drawable.stat_notify_sync else android.R.drawable.stat_notify_error)
             .setContentTitle(context.getString(R.string.app_name))
-            .setContentText(context.getString(text))
+            .setContentText(Words.text(context, text))
             .build()
 
     private fun openApp(): PendingIntent =

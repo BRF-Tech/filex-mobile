@@ -11,6 +11,8 @@ sends goes to the filex server you connect to, and nowhere else.
 
 - The address of each server you add and the account's name, so the app can
   list your accounts.
+- The language each account speaks and, from your server's language pack, the
+  app's own texts in it. They go when you remove the account.
 - The account's key (an API key the server issues to this phone). It is kept
   in the Android Keystore, locked behind your fingerprint, face or screen lock
   when you tick the lock box, and never in web storage.

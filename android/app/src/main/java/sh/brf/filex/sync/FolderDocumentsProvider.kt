@@ -37,6 +37,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.runBlocking
 import sh.brf.filex.LocalNetworkException
 import sh.brf.filex.R
+import sh.brf.filex.Words
 import sh.brf.filex.transfer.ServerException
 
 internal data class ProviderAccount(val id: AccountId, val serverUrl: String, val email: String)
@@ -363,9 +364,10 @@ open class FolderDocumentsProvider : DocumentsProvider() {
     }
 
     private fun words(error: IOException): String {
-        if (error is LocalNetworkException) return requireNotNull(context).getString(R.string.files_local_network)
+        if (error is LocalNetworkException) return Words.text(requireNotNull(context), R.string.files_local_network)
         val status = (error as? ServerException)?.status ?: (error as? FilexApiException)?.status
-        return requireNotNull(context).getString(
+        return Words.text(
+            requireNotNull(context),
             when (status) {
                 401 -> R.string.files_refused
                 403 -> R.string.files_forbidden
@@ -388,7 +390,7 @@ open class FolderDocumentsProvider : DocumentsProvider() {
             files.lastSeen(doc.accountId, doc.path) ?: return
         }
         if (folder.encrypted) {
-            cursor.say(DocumentsContract.EXTRA_INFO, requireNotNull(context).getString(R.string.files_encrypted))
+            cursor.say(DocumentsContract.EXTRA_INFO, Words.text(requireNotNull(context), R.string.files_encrypted))
             return
         }
         // A kept folder is the same one everywhere: its copy on this phone, under the sync's rules.

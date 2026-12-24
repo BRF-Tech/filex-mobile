@@ -1,5 +1,5 @@
 <?xml version='1.0' encoding='utf-8'?>
-<resources>
+<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
     <!-- The product name, the same in every language. -->
     <string name="app_name" translatable="false">filex</string>
     <string name="title_activity_main" translatable="false">filex</string>
@@ -19,11 +19,11 @@
     <string name="files_forbidden">Your account may not do that there.</string>
     <string name="files_missing">It is no longer on the server.</string>
     <string name="files_encrypted">This folder is end-to-end encrypted. Open it in filex.</string>
-    <string name="files_opening">Opening %1$s</string>
+    <string name="files_opening">Opening <xliff:g id="name">%1$s</xliff:g></string>
     <string name="files_public_progress">Fetching a file</string>
     <string name="files_public_problem">A saved file needs you</string>
     <string name="files_save_failed">The server did not take the file you saved. It is kept on this phone: open filex, then Offline files, to try again or to save a copy elsewhere.</string>
-    <string name="files_unfinished">An app stopped before it had finished saving. What there is of it is beside the file as “%1$s”. The file itself did not change.</string>
+    <string name="files_unfinished">An app stopped before it had finished saving. What there is of it is beside the file as “<xliff:g id="name">%1$s</xliff:g>”. The file itself did not change.</string>
     <string name="files_late">The file you saved is on this phone and not on the server yet. filex keeps trying. Open filex, then Offline files, to see it.</string>
     <string name="files_late_title">A saved file has not reached the server</string>
     <string name="files_local_network">Your server is on the local network, and filex may not use it. Allow “Nearby devices” for filex in the phone’s settings, then try again.</string>
@@ -31,23 +31,23 @@
     <!-- Folder sync notifications (sync/SyncNotifier). -->
     <string name="sync_channel_progress">Folder sync</string>
     <string name="sync_channel_problems">Folder sync problems</string>
-    <string name="sync_progress_title">Syncing %1$s</string>
-    <string name="sync_progress_text">%1$d of %2$d · %3$s of %4$s</string>
-    <string name="sync_conflict_title">Conflict in %1$s</string>
+    <string name="sync_progress_title">Syncing <xliff:g id="folder">%1$s</xliff:g></string>
+    <string name="sync_progress_text"><xliff:g id="done">%1$d</xliff:g> of <xliff:g id="total">%2$d</xliff:g> · <xliff:g id="sent">%3$s</xliff:g> of <xliff:g id="size">%4$s</xliff:g></string>
+    <string name="sync_conflict_title">Conflict in <xliff:g id="folder">%1$s</xliff:g></string>
     <string name="sync_conflict_text">A file changed both here and on the server. Both versions are kept: open filex to see them.</string>
-    <string name="sync_failed_title">%1$s could not sync</string>
+    <string name="sync_failed_title"><xliff:g id="folder">%1$s</xliff:g> could not sync</string>
     <string name="sync_failed_text">filex tries again later. Open filex to see the folder’s state.</string>
-    <string name="sync_key_title">%1$s stopped syncing</string>
+    <string name="sync_key_title"><xliff:g id="folder">%1$s</xliff:g> stopped syncing</string>
     <string name="sync_key_text">The server no longer accepts this folder’s key. Open filex to resume it.</string>
-    <string name="sync_deletes_title">%1$s: deletions are waiting</string>
+    <string name="sync_deletes_title"><xliff:g id="folder">%1$s</xliff:g>: deletions are waiting</string>
     <plurals name="sync_deletes_text">
-        <item quantity="one">%1$d file was removed on this phone. Open filex to delete it on the server too, or to bring it back.</item>
-        <item quantity="other">%1$d files were removed on this phone. Open filex to delete them on the server too, or to bring them back.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> file was removed on this phone. Open filex to delete it on the server too, or to bring it back.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> files were removed on this phone. Open filex to delete them on the server too, or to bring them back.</item>
     </plurals>
-    <string name="sync_uploads_title">%1$s: new files are waiting</string>
+    <string name="sync_uploads_title"><xliff:g id="folder">%1$s</xliff:g>: new files are waiting</string>
     <plurals name="sync_uploads_text">
-        <item quantity="one">%1$d file is only on this phone. Open filex to upload it.</item>
-        <item quantity="other">%1$d files are only on this phone. Open filex to upload them.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> file is only on this phone. Open filex to upload it.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> files are only on this phone. Open filex to upload them.</item>
     </plurals>
     <string name="sync_public_progress">Syncing a folder</string>
     <string name="sync_public_problem">A kept folder needs you</string>
@@ -63,18 +63,18 @@
     <string name="backup_failed_text">Some photos could not be backed up. Open filex to see how many and try again.</string>
     <string name="backup_public_progress">Backing up photos</string>
     <string name="backup_public_problem">The camera backup needs you</string>
-    <string name="upload_progress_title">Uploading to %1$s</string>
+    <string name="upload_progress_title">Uploading to <xliff:g id="folder">%1$s</xliff:g></string>
     <string name="upload_starting">Uploading files</string>
     <string name="upload_cancel">Cancel</string>
     <string name="upload_done_title">Upload finished</string>
     <plurals name="upload_done_text">
-        <item quantity="one">%1$d file is on the server.</item>
-        <item quantity="other">%1$d files are on the server.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> file is on the server.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> files are on the server.</item>
     </plurals>
     <string name="upload_failed_title">Upload needs you</string>
     <plurals name="upload_failed_text">
-        <item quantity="one">%1$d file could not be uploaded. Open filex and upload it again.</item>
-        <item quantity="other">%1$d files could not be uploaded. Open filex and upload them again.</item>
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> file could not be uploaded. Open filex and upload it again.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> files could not be uploaded. Open filex and upload them again.</item>
     </plurals>
     <string name="upload_public_problem">An upload needs you</string>
     <!-- Android 17's local network permission, missing for work in the background (LocalNetwork). -->

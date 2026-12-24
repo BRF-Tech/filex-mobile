@@ -14,6 +14,7 @@ import android.text.format.Formatter
 import sh.brf.filex.BuildConfig
 import sh.brf.filex.MainActivity
 import sh.brf.filex.R
+import sh.brf.filex.Words
 
 /**
  * The camera backup's and the background uploads' notifications, posted on
@@ -27,11 +28,11 @@ class BackgroundNotifier(context: Context) {
 
     fun channels() {
         manager.createNotificationChannel(
-            NotificationChannel(PROGRESS, context.getString(if (BuildConfig.CAMERA_BACKUP) R.string.transfer_channel_progress else R.string.upload_channel_progress), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(PROGRESS, Words.text(context, if (BuildConfig.CAMERA_BACKUP) R.string.transfer_channel_progress else R.string.upload_channel_progress), NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) },
         )
         manager.createNotificationChannel(
-            NotificationChannel(PROBLEMS, context.getString(if (BuildConfig.CAMERA_BACKUP) R.string.transfer_channel_problems else R.string.upload_channel_problems), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(PROBLEMS, Words.text(context, if (BuildConfig.CAMERA_BACKUP) R.string.transfer_channel_problems else R.string.upload_channel_problems), NotificationManager.IMPORTANCE_DEFAULT),
         )
     }
 
@@ -51,9 +52,9 @@ class BackgroundNotifier(context: Context) {
     }
 
     fun progressNotification(title: String, publicText: Int, done: Int, total: Int, bytesDone: Long, bytesTotal: Long, cancel: PendingIntent? = null): Notification {
-        val text = context.getString(
-            R.string.sync_progress_text, done, total,
-            Formatter.formatShortFileSize(context, bytesDone), Formatter.formatShortFileSize(context, bytesTotal),
+        val text = Words.text(
+            context, R.string.sync_progress_text, "done" to done, "total" to total,
+            "sent" to Formatter.formatShortFileSize(context, bytesDone), "size" to Formatter.formatShortFileSize(context, bytesTotal),
         )
         // In thousandths: a file can be larger than an Int counts.
         val part = if (bytesTotal > 0) (bytesDone * 1000 / bytesTotal).toInt().coerceIn(0, 1000) else 0
@@ -64,7 +65,7 @@ class BackgroundNotifier(context: Context) {
             .setProgress(1000, part, bytesTotal <= 0)
             .apply {
                 if (cancel != null) {
-                    addAction(Notification.Action.Builder(null, context.getString(R.string.upload_cancel), cancel).build())
+                    addAction(Notification.Action.Builder(null, Words.text(context, R.string.upload_cancel), cancel).build())
                 }
             }
             .build()
@@ -95,7 +96,7 @@ class BackgroundNotifier(context: Context) {
         val public = Notification.Builder(context, channel)
             .setSmallIcon(icon)
             .setContentTitle(context.getString(R.string.app_name))
-            .setContentText(context.getString(publicText))
+            .setContentText(Words.text(context, publicText))
             .build()
         return Notification.Builder(context, channel)
             .setSmallIcon(icon)

@@ -53,6 +53,7 @@ import sh.brf.filex.FilexNativePlugin
 import sh.brf.filex.LocalNetwork
 import sh.brf.filex.LocalNetworkException
 import sh.brf.filex.R
+import sh.brf.filex.Words
 import sh.brf.filex.transfer.BackgroundNotifier
 import sh.brf.filex.transfer.BackgroundOptions
 import sh.brf.filex.transfer.ServerCalls
@@ -195,7 +196,7 @@ class ServerFiles(private val sync: FolderSync) {
                             if (System.nanoTime() - began > SHOW_AFTER_NS) {
                                 notifier.progress(tag) {
                                     notifier.progressNotification(
-                                        context.getString(R.string.files_opening, entry.path.name),
+                                        Words.text(context, R.string.files_opening, "name" to entry.path.name),
                                         R.string.files_public_progress, 0, 1, done, entry.size,
                                     )
                                 }
@@ -240,7 +241,7 @@ class ServerFiles(private val sync: FolderSync) {
 
     /** Says no before anything is written: the account may not, or only the page can (an encrypted folder). */
     private fun mayChange(folder: ServerFolder, entry: ServerEntry? = null) {
-        if (folder.encrypted) throw FileNotFoundException(context.getString(R.string.files_encrypted))
+        if (folder.encrypted) throw FileNotFoundException(Words.text(context, R.string.files_encrypted))
         if (folder.readOnly || !(entry?.writable ?: folder.writable)) throw ServerException(403, "nothing can be changed there")
     }
 
@@ -433,8 +434,8 @@ class ServerFiles(private val sync: FolderSync) {
         val (late, young) = open.partition { System.currentTimeMillis() - it.made >= LATE_MS }
         for (edit in late) {
             // A locked account's file has no name outside the app.
-            val title = if (sync.shows(edit.account)) context.getString(R.string.sync_failed_title, edit.path.name) else context.getString(R.string.files_late_title)
-            notifier.outcome("save-${edit.id}", title, context.getString(R.string.files_late), R.string.files_public_problem, needsPerson = true)
+            val title = if (sync.shows(edit.account)) Words.text(context, R.string.sync_failed_title, "folder" to edit.path.name) else Words.text(context, R.string.files_late_title)
+            notifier.outcome("save-${edit.id}", title, Words.text(context, R.string.files_late), R.string.files_public_problem, needsPerson = true)
             edits.told(edit.id)
         }
         return young.isNotEmpty()
@@ -471,8 +472,8 @@ class ServerFiles(private val sync: FolderSync) {
                     // Not of an account that went, or got another id, while it was sent.
                     if (beside != null && sync.accountKey(edit.account) != null) {
                         notifier.outcome(
-                            unfinishedTag(edit.account) + digest("${edit.path.parent().child(beside)}"), context.getString(R.string.sync_failed_title, edit.path.name),
-                            context.getString(R.string.files_unfinished, beside), R.string.files_public_problem, needsPerson = true,
+                            unfinishedTag(edit.account) + digest("${edit.path.parent().child(beside)}"), Words.text(context, R.string.sync_failed_title, "folder" to edit.path.name),
+                            Words.text(context, R.string.files_unfinished, "name" to beside), R.string.files_public_problem, needsPerson = true,
                         )
                     }
                 } catch (error: CancellationException) {
@@ -490,8 +491,8 @@ class ServerFiles(private val sync: FolderSync) {
                     edits.refuse(edit.id, status)
                     if (edit.refused == null) {
                         notifier.outcome(
-                            "save-${edit.id}", context.getString(R.string.sync_failed_title, edit.path.name),
-                            context.getString(R.string.files_save_failed), R.string.files_public_problem, needsPerson = true,
+                            "save-${edit.id}", Words.text(context, R.string.sync_failed_title, "folder" to edit.path.name),
+                            Words.text(context, R.string.files_save_failed), R.string.files_public_problem, needsPerson = true,
                         )
                     }
                 }

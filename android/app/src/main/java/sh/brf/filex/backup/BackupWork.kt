@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import sh.brf.filex.LocalNetwork
 import sh.brf.filex.R
+import sh.brf.filex.Words
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.transfer.BackgroundOptions
 import sh.brf.filex.transfer.BackgroundStore
@@ -233,7 +234,7 @@ class BackupRun(private val context: Context) {
         refusable { sender.look() }
 
         val tag = center.tag(account)
-        val title = context.getString(R.string.backup_progress_title)
+        val title = Words.text(context, R.string.backup_progress_title)
         val bytesTotal = shots.sumOf { it.size }
         var bytes = 0L
         var failures = 0
@@ -287,6 +288,6 @@ class BackupRun(private val context: Context) {
     }
 
     private fun problem(account: String, text: Int) = center.notifier.outcome(
-        center.tag(account), context.getString(R.string.backup_problem_title), context.getString(text), R.string.backup_public_problem, needsPerson = true,
+        center.tag(account), Words.text(context, R.string.backup_problem_title), Words.text(context, text), R.string.backup_public_problem, needsPerson = true,
     )
 }

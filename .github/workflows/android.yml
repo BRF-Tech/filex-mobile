@@ -249,6 +249,58 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # Which language the app speaks: the account, the phone, the server's pack.
+  language:
+    name: android-language
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Android SDK
+        run: sh scripts/ci/android-sdk.sh
+      - name: APKs (this commit)
+        run: sh scripts/ci/build-apks.sh "$RUNNER_TEMP/apks"
+        env:
+          WITHOUT_OLD: 1
+      - name: Test server
+        run: sh scripts/ci/test-server.sh "$RUNNER_TEMP/server"
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Language
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 6000M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: node scripts/language-test.mjs --serial emulator-5554 --server http://10.0.2.2:5212 --host-server http://127.0.0.1:5212 --admin-email admin@example.org --admin-password-file "$RUNNER_TEMP/server/admin-password" --apk "$RUNNER_TEMP/apks/new-release.apk" --test-apk "$RUNNER_TEMP/apks/device-tests.apk" --container filex-device-tests --out "$RUNNER_TEMP/language"
+      - name: Pictures and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-language
+          path: ${{ runner.temp }}/language
+          retention-days: 14
+          if-no-files-found: ignore
+
   # Every screen of the app's own, to look at: light in English, dark in
   # Turkish. Not a gate; the pictures are the result.
   screens:

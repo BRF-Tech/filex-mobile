@@ -48,6 +48,8 @@ advertising, no advertising ID, no tracking and no crash reporting service.
 ## What stays on the phone
 
 - The address of each server you add and the account's name.
+- The language each account speaks and, from your server's language pack, the
+  app's texts in it.
 - The account's key, in the Android Keystore. You can lock it behind your
   fingerprint, face or screen lock.
 - Files you save offline and folders you keep on the phone.
@@ -151,6 +153,7 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
 ## Telefonda kalanlar
 
 - Eklediğiniz her sunucunun adresi ve hesabın adı.
+- Her hesabın dili ve sunucunuzun dil paketinden uygulamanın o dildeki metinleri.
 - Hesabın anahtarı, Android Keystore'da. İsterseniz parmak izi, yüz ya da ekran
   kilidiyle kilitlersiniz.
 - Çevrimdışı sakladığınız dosyalar ve telefonda tuttuğunuz klasörler.

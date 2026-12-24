@@ -82,7 +82,7 @@ object LocalNetwork {
         val before = change(context) { it + account }
         if (before.isNotEmpty()) return true
         BackgroundNotifier(context).also { it.channels() }.outcome(
-            TAG, context.getString(R.string.local_network_title), context.getString(R.string.local_network_text),
+            TAG, Words.text(context, R.string.local_network_title), Words.text(context, R.string.local_network_text),
             R.string.local_network_title, needsPerson = true,
         )
         return true

@@ -262,8 +262,8 @@ extension FilexNativePlugin {
                 askToTurnOn(folder)
                 return ["outcome": "kept", "pinId": folder.pinId]
             }
-            if !KeepGoing.start(title: AppGroup.say("Keeping \(folder.name) on this phone", "\(folder.name) bu telefona indiriliyor"),
-                                subtitle: AppGroup.say("Fetching its files", "Dosyaları alınıyor"),
+            if !KeepGoing.start(title: AppGroup.say("keep_title", "Keeping {folder} on this phone", "{folder} bu telefona indiriliyor", ["folder": folder.name]),
+                                subtitle: AppGroup.say("keep_text", "Fetching its files", "Dosyaları alınıyor"),
                                 work: { await FolderFiller.shared.fill(folder, $0).value },
                                 stop: { await FolderFiller.shared.stop(folder.pinId) }) { await FolderFiller.shared.fill(folder, nil) }
             return ["outcome": "kept", "pinId": folder.pinId]
@@ -287,12 +287,12 @@ extension FilexNativePlugin {
         guard let host = bridge?.viewController, host.presentedViewController == nil else { return false }
         return await withCheckedContinuation { answer in
             let alert = UIAlertController(
-                title: AppGroup.say("The lock does not cover kept folders", "Kilit, saklanan klasörleri kapsamaz"),
-                message: AppGroup.say("This folder will be in the Files app, where anyone who can unlock this phone can open it.",
+                title: AppGroup.say("lock_folders_title", "The lock does not cover kept folders", "Kilit, saklanan klasörleri kapsamaz"),
+                message: AppGroup.say("lock_folders_text", "This folder will be in the Files app, where anyone who can unlock this phone can open it.",
                                       "Bu klasör Dosyalar uygulamasında görünür; bu telefonun kilidini açabilen herkes onu açabilir."),
                 preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: AppGroup.say("Cancel", "Vazgeç"), style: .cancel) { _ in answer.resume(returning: false) })
-            alert.addAction(UIAlertAction(title: AppGroup.say("Keep on phone", "Telefonda sakla"), style: .default) { _ in answer.resume(returning: true) })
+            alert.addAction(UIAlertAction(title: AppGroup.say("cancel", "Cancel", "Vazgeç"), style: .cancel) { _ in answer.resume(returning: false) })
+            alert.addAction(UIAlertAction(title: AppGroup.say("keep_folder", "Keep on phone", "Telefonda sakla"), style: .default) { _ in answer.resume(returning: true) })
             host.present(alert, animated: true)
         }
     }
@@ -358,12 +358,15 @@ extension FilexNativePlugin {
         Task { @MainActor in
             guard let host = bridge?.viewController, host.presentedViewController == nil else { return }
             let alert = UIAlertController(
-                title: AppGroup.say("Turn on “\(name)” in the Files app", "“\(name)” konumunu Dosyalar uygulamasında aç"),
-                message: AppGroup.say("iPhone adds new places turned off. In Files, open Browse, tap filex and turn it on." + (fetched ? " The folder is fetched when you come back to filex." : ""),
-                                      "iPhone yeni konumları kapalı ekler. Dosyalar'da Göz At'ı aç, filex'e dokun ve onu etkinleştir." + (fetched ? " Klasör, filex'e döndüğünde indirilir." : "")),
+                title: AppGroup.say("turn_on_title", "Turn on “{folder}” in the Files app", "“{folder}” konumunu Dosyalar uygulamasında aç", ["folder": name]),
+                message: fetched
+                    ? AppGroup.say("turn_on_text", "iPhone adds new places turned off. In Files, open Browse, tap filex and turn it on. The folder is fetched when you come back to filex.",
+                                   "iPhone yeni konumları kapalı ekler. Dosyalar'da Göz At'ı aç, filex'e dokun ve onu etkinleştir. Klasör, filex'e döndüğünde indirilir.")
+                    : AppGroup.say("turn_on_server_text", "iPhone adds new places turned off. In Files, open Browse, tap filex and turn it on.",
+                                   "iPhone yeni konumları kapalı ekler. Dosyalar'da Göz At'ı aç, filex'e dokun ve onu etkinleştir."),
                 preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: AppGroup.say("Later", "Sonra"), style: .cancel))
-            alert.addAction(UIAlertAction(title: AppGroup.say("Open Files", "Dosyalar'ı aç"), style: .default) { _ in
+            alert.addAction(UIAlertAction(title: AppGroup.say("later", "Later", "Sonra"), style: .cancel))
+            alert.addAction(UIAlertAction(title: AppGroup.say("open_files", "Open Files", "Dosyalar'ı aç"), style: .default) { _ in
                 if let files = URL(string: "shareddocuments://") { UIApplication.shared.open(files) }
             })
             host.present(alert, animated: true)
