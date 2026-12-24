@@ -167,7 +167,7 @@ const TEXTS: Record<string, Record<string, string>> = {
     'android.unlock_detail': 'Confirmez que c’est bien vous pour utiliser ce compte.',
     'android.live_insecure': 'Connexion non chiffrée',
     'ios.unlock': 'Déverrouiller filex',
-    'ios.lock_account': 'Verrouiller ce compte',
+    'ios.lock_account': 'Protéger ce compte par un verrou',
     'ios.live_insecure': 'Connexion non chiffrée',
     'ios.cancel': 'Annuler',
     'ios.lock_folders_title': 'Le verrou ne protège pas les dossiers gardés',
