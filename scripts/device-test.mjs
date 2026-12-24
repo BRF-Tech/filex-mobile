@@ -225,11 +225,13 @@ async function enterPin() {
 }
 
 /** With a few accounts saved the address is below the edge of the screen. */
-async function lower(nodes) {
+const scrollConnect = (from, to) => async (nodes) => {
   if (!['accounts', 'scan-open', 'server'].some((id) => shown(byId(id)(nodes)))) return;
   const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
-  sh('input', 'swipe', ...[width / 2, height * 0.8, width / 2, height * 0.35, 400].map((n) => String(Math.round(n))));
-}
+  sh('input', 'swipe', ...[width / 2, height * from, width / 2, height * to, 400].map((n) => String(Math.round(n))));
+};
+const lower = scrollConnect(0.8, 0.35);
+const upper = scrollConnect(0.35, 0.8);
 
 async function toConnect() {
   await until('Connect', connectShown, 30, lower);
@@ -920,7 +922,7 @@ if (wants('upgrade')) {
     await until('the account it is about', (nodes) => { const n = byId('consent-email')(nodes); return shown(n) && n.text === sixth.email && n; }, 30);
     tap(await until('Cancel', (nodes) => { const n = byId('consent-no')(nodes); return shown(n) && n; }, 10));
     await toConnect();
-    tap(await until('the saved account', savedAccount(sixth.email), 20));
+    tap(await until('the saved account', (nodes) => { const n = savedAccount(sixth.email)(nodes); return shown(n) && n; }, 30, upper));
     await fileView(sixth.email);
     return `account=${sixth.email}`;
   }, { needs: ['UPGRADE'] });
