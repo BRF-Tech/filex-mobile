@@ -224,8 +224,15 @@ async function enterPin() {
   await sleep(1500);
 }
 
+/** With a few accounts saved the address is below the edge of the screen. */
+async function lower(nodes) {
+  if (!shown(byId('scan-open')(nodes)) && !shown(byId('server')(nodes))) return;
+  const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
+  sh('input', 'swipe', ...[width / 2, height * 0.8, width / 2, height * 0.35, 400].map((n) => String(Math.round(n))));
+}
+
 async function toConnect() {
-  await until('Connect', connectShown, 20);
+  await until('Connect', connectShown, 30, lower);
   await keyboardDown();
 }
 
@@ -278,7 +285,7 @@ async function signIn(who, withLock, { atBrowser, server = address } = {}) {
   } else if (shown(box) && box.checked) {
     tap(box);
   }
-  tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
+  tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
   let page = null;
   for (let attempt = 1; !page; attempt++) {
     page = await testBrowserPage(dev, 15).catch(() => null);
