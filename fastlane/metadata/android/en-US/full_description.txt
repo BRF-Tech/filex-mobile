@@ -3,8 +3,8 @@ filex is the app for your own filex server. Your files stay on the server you or
 You need the address of a filex server (version 0.54.0 or later) and an account on it. The app does not provide storage or accounts. filex is open source, and you can run the server yourself: https://filex.sh
 
 BROWSE AND PREVIEW
-• The same file view as on the web and in the desktop app, light and dark.
-• Preview supported files without downloading them first.
+• The file view you know from the web and the desktop app, light and dark.
+• Look at pictures, videos, text and other supported files in the app. Files it cannot show open in another app.
 • What you can see and do follows your account's permissions on the server.
 
 SEND FILES TO YOUR SERVER
@@ -17,7 +17,7 @@ KEEP FILES WITH YOU
 • When many files are deleted from a kept folder at once, the app asks you before it deletes them on the server.
 
 BACK UP YOUR PHOTOS
-• Copy new photos to a folder on your own server, in the background. Off until you turn it on.
+• Copy the photos in your camera folder, those you already have and every new one, to a folder on your own server, in the background. Off until you turn it on.
 • Choose Wi-Fi only, charging only, and whether videos are included.
 
 NOTIFICATIONS

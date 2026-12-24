@@ -45,8 +45,9 @@ server. Uninstalling the app deletes everything it kept.
   server's own sign-in page; that page is your server's, not ours.
 - Kept folders sync with your server in the background, about once an hour
   and soon after a change.
-- The camera backup, only when you turn it on: new photos (and videos, if you
-  choose) go to the folder you picked on your server, as they are, with the
+- The camera backup, only when you turn it on: the photos in the phone's
+  camera folder, those already there and every new one (and videos, if you
+  choose), go to the folder you picked on your server, as they are, with the
   place they were taken when the photo carries it.
 - Notifications while the app is closed, only when you turn them on. They come
   through a UnifiedPush app that you install and choose (ntfy or Sunup, for

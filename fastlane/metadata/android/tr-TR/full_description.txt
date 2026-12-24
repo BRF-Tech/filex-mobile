@@ -3,8 +3,8 @@ filex, kendi filex sunucunuzun uygulamasıdır. Dosyalarınız sizin ya da kurum
 Bir filex sunucusunun adresi (sürüm 0.54.0 veya üstü) ve o sunucuda bir hesap gerekir. Uygulama depolama alanı ya da hesap sağlamaz. filex açık kaynaktır, sunucuyu kendiniz de kurabilirsiniz: https://filex.sh
 
 GEZİN VE ÖNİZLEYİN
-• Web'deki ve masaüstü uygulamasındaki dosya görünümünün aynısı, açık ve koyu temada.
-• Desteklenen dosyaları önce indirmeden önizleyin.
+• Web'den ve masaüstü uygulamasından bildiğiniz dosya görünümü, açık ve koyu temada.
+• Resimlere, videolara, metinlere ve desteklenen diğer dosyalara uygulamanın içinde bakın. Gösteremediği dosyalar başka bir uygulamada açılır.
 • Neleri görüp neleri yapabileceğinizi hesabınızın sunucudaki izinleri belirler.
 
 SUNUCUNUZA DOSYA GÖNDERİN
@@ -17,7 +17,7 @@ DOSYALARINIZ YANINIZDA OLSUN
 • Telefonda tutulan bir klasörden aynı anda çok sayıda dosya silinirse uygulama, sunucudan silmeden önce size sorar.
 
 FOTOĞRAFLARINIZI YEDEKLEYİN
-• Yeni fotoğrafları arka planda kendi sunucunuzdaki bir klasöre kopyalayın. Siz açana kadar kapalıdır.
+• Kamera klasörünüzdeki fotoğrafları, eskileri ve her yenisini, arka planda kendi sunucunuzdaki bir klasöre kopyalayın. Siz açana kadar kapalıdır.
 • Yalnız Wi-Fi'da, yalnız şarjda ve videolar dahil seçenekleri sizde.
 
 BİLDİRİMLER

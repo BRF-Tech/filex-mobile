@@ -35,6 +35,8 @@
     <string name="sync_public_problem">Telefonda tutulan bir klasör seni bekliyor</string>
     <string name="transfer_channel_progress">Yüklemeler ve kamera yedeği</string>
     <string name="transfer_channel_problems">Yükleme ve yedek sorunları</string>
+    <string name="upload_channel_progress">Yüklemeler</string>
+    <string name="upload_channel_problems">Yükleme sorunları</string>
     <string name="backup_progress_title">Kamera rulon yedekleniyor</string>
     <string name="backup_problem_title">Kamera yedeği seni bekliyor</string>
     <string name="backup_key_text">Sunucu yedeğin anahtarını artık kabul etmiyor. filex\'i açıp yedeği yeniden başlat.</string>

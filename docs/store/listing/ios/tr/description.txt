@@ -3,8 +3,8 @@ filex, kendi filex sunucunuzun uygulamasıdır. Dosyalarınız sizin ya da kurum
 Bir filex sunucusunun adresi ve o sunucuda bir hesap gerekir. Uygulama depolama alanı ya da hesap sağlamaz. filex açık kaynaktır, sunucuyu kendiniz de kurabilirsiniz: https://filex.sh
 
 GEZİN VE ÖNİZLEYİN
-• Web'deki dosya görünümünün aynısı, açık ve koyu temada.
-• Desteklenen dosyaları önce indirmeden önizleyin.
+• Web'den bildiğiniz dosya görünümü, açık ve koyu temada.
+• Resimlere, videolara, metinlere ve desteklenen diğer dosyalara uygulamanın içinde bakın.
 • Neleri görüp neleri yapabileceğinizi hesabınızın sunucudaki izinleri belirler.
 
 IPHONE'UNUZUN PARÇASI
@@ -14,7 +14,7 @@ IPHONE'UNUZUN PARÇASI
 • Hesabı Face ID, Touch ID ya da parolanızla kilitleyin.
 
 FOTOĞRAFLARINIZI YEDEKLEYİN
-• Yeni fotoğraf ve videoları kendi sunucunuzdaki bir klasöre kopyalayın.
+• Arşivinizdeki fotoğraf ve videoları, eskileri ve her yenisini, kendi sunucunuzdaki bir klasöre kopyalayın.
 • Yalnız Wi-Fi'da, yalnız şarjda ve videolar dahil seçenekleri sizde.
 • Arka planda yedekleme iOS 26.1 ya da üstünü gerektirir.
 

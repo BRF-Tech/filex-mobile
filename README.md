@@ -53,8 +53,9 @@ dark theme.</sub>
   (an account behind the lock only while it is open in the app). Many
   deletions made on the phone at once wait for you before they reach the
   server. Notifications show a long sync and say when a folder needs you.
-- **Camera backup**: new photos (and videos, if you want) go to a folder on
-  your server by themselves, on Wi-Fi by default, also while the account is
+- **Camera backup**: the photos in the phone's camera folder, those already
+  there and every new one (and videos, if you want), go to a folder on your
+  server by themselves, on Wi-Fi by default, also while the account is
   locked. Nothing is deleted there and no file is replaced. A photo already in
   the folder is recognised by its SHA-256; on an older server whose file list
   carries none, a file with the same name and size counts as the same photo and
@@ -176,10 +177,11 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/native.ts` | The one native bridge (`FilexNative`) |
 | `scripts/copy-explorer.mjs` | Copies the published explorer into `public/explorer/`, byte for byte |
 | `scripts/build-android.sh` | The whole Android build and check, in order (below) |
+| `scripts/PageSize.java` | Whether the native libraries in an APK or a bundle load with 16 KB memory pages |
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
 | `scripts/device-test.mjs` | The device tests on an emulator with a throwaway server: the upgrade from the previous release, kept folders, the Files app, the lock, notifications (below) |
-| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with its three checks passed |
+| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with its three checks passed, or while the privacy page the app opens is not on the web |
 | `scripts/ci/` | The CI runner's part: the SDK, the APKs the device tests install, the throwaway server |
 | `.github/workflows/android.yml` | `android-checks`, `android-device-tests`, `android-oldest-server` and `android-screens`, on every push and pull request |
 | `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |

@@ -59,5 +59,7 @@ test('the privacy page the stores name is the one the app opens', () => {
   const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   assert.ok(read('src/main.ts').includes(`'${url}'`));
   assert.ok(read('docs/store/forms.md').includes(url));
+  // And no release is signed while it is not there.
+  assert.ok(read('scripts/release-gate.mjs').includes(`'${url}'`));
   assert.ok(existsSync(new URL('../docs/store/privacy-page.md', import.meta.url)));
 });

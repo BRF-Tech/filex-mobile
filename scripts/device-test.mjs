@@ -92,6 +92,8 @@ const CLASSES = [
   'DocumentsProviderTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
   'LockTest', 'LockAfterRestartTest',
 ];
+/** Words the build without the camera backup shows nowhere. */
+const BACKUP_WORDS = /back(?:s|ed|ing)? ?up|camera|yede[kğ]|kamera/i;
 const RUNNER = `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`;
 
 const args = parseArgs(process.argv.slice(2));
@@ -794,14 +796,22 @@ if (wants('upgrade')) {
       await menu('menu-settings', 40);
       const title = await inPage(async (page) => {
         await spot(dev, page, '#set-wifi');
-        const [backup, words] = await page.evaluate("[document.getElementById('set-backup-on').getClientRects().length, document.getElementById('settings-title').textContent]");
+        // innerText: what a person can read on the screen.
+        const [backup, words, all] = await page.evaluate("[document.getElementById('set-backup-on').getClientRects().length, document.getElementById('settings-title').textContent, document.getElementById('settings-sheet').innerText]");
+        const spoken = all.split('\n').filter((line) => BACKUP_WORDS.test(line));
+        if (spoken.length) throw new Error(`the settings speak of the backup: ${spoken.join(' / ')}`);
         if (backup) throw new Error('the camera backup is in the settings');
         return words;
       });
       if (!/^(Sync and notifications|Eşitleme ve bildirimler)$/.test(title)) throw new Error(`the settings are named "${title}"`);
       const asked = sh('dumpsys', 'package', APP).match(/READ_MEDIA_\w+|ACCESS_MEDIA_LOCATION|READ_EXTERNAL_STORAGE/g);
       if (asked) throw new Error(`the package asks for ${[...new Set(asked)].join(', ')}`);
-      return `title=${JSON.stringify(title)}`;
+      // The notification channels, as Android's settings list them: the kinds of the uploads, no backup.
+      const channels = [...sh('dumpsys', 'notification', '--noredact').matchAll(/NotificationChannel\{mId='(transfer-[a-z]+)', mName=([^,]*)/g)];
+      if (!channels.length) throw new Error('the notification channels were not read');
+      const wrong = channels.filter(([, , name]) => BACKUP_WORDS.test(name));
+      if (wrong.length) throw new Error(`a notification channel speaks of the backup: ${wrong[0][2]}`);
+      return `title=${JSON.stringify(title)} channels=${JSON.stringify([...new Set(channels.map(([, , name]) => name))])}`;
     }, { needs: ['UPGRADE'] });
   }
   push?.close();
