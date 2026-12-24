@@ -149,7 +149,7 @@ class ServerFilesTest {
         }
     }
 
-    /** The folder went while an app wrote: that save waits for the person, the next ones go at once. */
+    /** A folder took the file's name while an app wrote, which the server refuses: that save waits for the person, the next ones go at once. */
     @Test
     fun aRefusedSaveHoldsUpNoOther() {
         val person = Person.create("refused")
@@ -161,7 +161,8 @@ class ServerFilesTest {
             val next = requireNotNull(Docs.child(person.shown(stays), "next.txt"))
             val out = requireNotNull(resolver.openOutputStream(Docs.uri(lost.documentId), "wt"))
             out.write(text("written into nowhere"))
-            person.delete(gone)
+            person.delete(gone.child("lost.txt"))
+            runBlocking { person.api.mkdir(gone.child("lost.txt")) }
             out.close()
             eventually("the person is told of it", 60) { true.takeIf { notifications().activeNotifications.any { it.tag.orEmpty().startsWith("save-") } } }
             for (turn in 1..3) {

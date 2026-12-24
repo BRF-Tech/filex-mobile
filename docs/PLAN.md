@@ -355,7 +355,7 @@ In 1.0 on both platforms (decided).
   took the raw descriptor over (`detachFd`) may have left half a file: it goes
   beside the file as "(unfinished copy ...)", the file stays, and a
   notification says so. The phone's copy goes when the server is seen to have
-  it. A save the server refuses (no right, no room, the folder gone) waits for
+  it. A save the server refuses (no right, no room, a folder of that name) waits for
   the person and holds up no other: **Offline files** lists it, to try again,
   save a copy elsewhere or delete; opening the app tries it again. One that has
   waited an hour is told of. Signing out asks first when any is left.
