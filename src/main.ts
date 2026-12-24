@@ -5,7 +5,7 @@ import { FilexNative, hasNative, type OpenedNotification, type UploadState } fro
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsFolders, supportsPins, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, waitingSaves, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { explorerLocale, readAccountLocale } from './locale';
 import { revokeToken } from './revoke';
@@ -208,9 +208,12 @@ function closeWorkspace(): void {
 /**
  * Sign out of an account on this phone: its key is revoked on the server when
  * the server can (filex 0.70 and later), then forgotten here with its offline
- * files. `token` is null when the server already refused it.
+ * files. `token` is null when the server already refused it. What another app
+ * saved and only this phone has would go too: that is asked about first.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
+  const unsent = (await waitingSaves(keyOf(account))).length;
+  if (unsent > 0 && !(await ask(s.savesLost(unsent), s.signOutAnyway, 'danger'))) return;
   loading(s.loading, account.serverUrl);
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()

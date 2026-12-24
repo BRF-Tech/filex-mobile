@@ -104,6 +104,20 @@ async function typeAddress(value) {
   await keyboardDown();
   await clearSelection();
 }
+/** Two saves of other apps that the server refuses (their folder is not there), as sync/Edits.kt keeps them. For the picture only. */
+function waitingSaves() {
+  if (!emulator) return;
+  const home = `/data/data/${APP}`;
+  const id = sh('su', '0', 'cat', `${home}/shared_prefs/filex.sync.xml`).match(/name="a\.([0-9a-f-]{36})"/)?.[1];
+  if (!id) return console.log('NOTE=no account for the waiting saves');
+  const edits = `${home}/files/sync/edits`;
+  [['Budget 2027 with every department and its notes.ods', {}], ['Minutes.odt', { doubt: true }]].forEach(([name, over], n) => {
+    const at = `${edits}/00000000-0000-4000-8000-00000000000${n}`;
+    const about = Buffer.from(JSON.stringify({ account: id, path: `Files://Moved away/${name}`, base: '1:1', made: Date.now(), open: false, ...over })).toString('base64');
+    sh(`su 0 sh -c 'mkdir -p ${at} && echo ${about} | base64 -d > ${at}/about.json && echo x > ${at}/content'`);
+  });
+  sh(`su 0 sh -c 'chown -R $(stat -c %u:%g ${home}) ${edits} && restorecon -RF ${home}/files/sync'`);
+}
 /** The file view, its first-run tour skipped. */
 async function fileView() {
   await until('the file list', (nodes) => nodes.some((n) => n.pkg === APP && n.text === 'readme.txt') && nodes, 40, async (nodes) => {
@@ -237,6 +251,7 @@ try {
     await until('the status line', (nodes) => { const n = byId('transfer')(nodes); return shown(n) && n; }, 20);
     await shot('toast');
     await sleep(5500);
+    waitingSaves();
     await menu('menu-offline');
     // Shot either way, so the phases after this one start from the file view.
     const listed = await until('the saved file', (nodes) => nodes.some((n) => n.pkg === APP && n.text.includes('readme.txt') && n.cls === 'Button'), 10)

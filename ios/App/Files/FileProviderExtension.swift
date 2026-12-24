@@ -246,12 +246,15 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
         task = Task {
             do {
                 // The working set is where a whole server's opened folders are looked at again.
-                if let container { try await session.open(container) } else { try await session.refresh() }
+                // One storage without an answer: what the others changed is still told, and the error when there is nothing else.
+                var failed: Error?
+                if let container { try await session.open(container) } else { do { try await session.refresh() } catch { failed = error } }
                 let tree = await session.snapshot
                 guard let since = Int(String(decoding: anchor.rawValue, as: UTF8.self)), let changes = tree.changes(since: since) else {
                     observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired)); return
                 }
                 let updated = changes.updated.filter(mine)
+                if let failed, updated.isEmpty, changes.deleted.isEmpty { throw failed }
                 if !updated.isEmpty { observer.didUpdate(updated.map(Item.init)) }
                 if !changes.deleted.isEmpty { observer.didDeleteItems(withIdentifiers: changes.deleted.map { NSFileProviderItemIdentifier($0) }) }
                 observer.finishEnumeratingChanges(upTo: Self.anchor(tree), moreComing: false)

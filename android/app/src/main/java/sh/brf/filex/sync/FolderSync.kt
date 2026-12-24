@@ -83,14 +83,16 @@ class FolderSync private constructor(context: Context) {
     /**
      * An account the page has opened: the Files app can list it from now on
      * (FolderDocumentsProvider), without a folder kept. Its row in the
-     * engine's database comes with the first one ([ensureAccount]).
+     * engine's database comes with the first one ([ensureAccount]). ⚠ A new id
+     * each time: what another app was given of the account before it was signed
+     * out names the old one, and opens nothing again.
      */
     fun know(account: String, server: String) {
         if (accountId(account) == null) {
-            val id = UUID.nameUUIDFromBytes(account.toByteArray(Charsets.UTF_8)).toString().lowercase(Locale.ROOT)
+            val id = UUID.randomUUID().toString().lowercase(Locale.ROOT)
             registry.put(mapOf("id." + digest(account) to id, "a.$id" to account, "s.$id" to server))
         }
-        files.resume()
+        files.resume(again = true)
     }
 
     fun knownAccounts(): List<AccountId> =
@@ -106,6 +108,8 @@ class FolderSync private constructor(context: Context) {
     fun setFilesApp(account: String, on: Boolean): JSObject {
         val id = accountId(account) ?: throw FolderSyncException("failed", "unknown account")
         registry.put(mapOf("noserver.${id.value}" to if (on) null else "1"))
+        // What waits to be sent stays: it is the only copy.
+        if (!on) files.locked(id)
         rootsChanged()
         return filesApp(account)
     }
@@ -132,8 +136,8 @@ class FolderSync private constructor(context: Context) {
         val dao = database.accountDao()
         // One person has one row for a server, also when their address there changed since.
         val id = dao.getByServerAndUser(server, me.userId)?.id ?: known
-            ?: AccountId(UUID.nameUUIDFromBytes(account.toByteArray(Charsets.UTF_8)).toString().lowercase(Locale.ROOT))
-        if (known != null && known != id) registry.put(mapOf("a.${known.value}" to null, "s.${known.value}" to null))
+            ?: AccountId(UUID.randomUUID().toString().lowercase(Locale.ROOT))
+        val moved = known?.takeIf { it != id }
         val now = System.currentTimeMillis()
         dao.upsert(
             AccountRow(
@@ -151,6 +155,12 @@ class FolderSync private constructor(context: Context) {
             ),
         )
         registry.put(mapOf("id." + digest(account) to id.value, "a.${id.value}" to account, "s.${id.value}" to server))
+        if (moved != null) {
+            registry.put(mapOf("noserver.${id.value}" to registry.get("noserver.${moved.value}"), "noserver.${moved.value}" to null))
+            files.reassign(moved, id)
+            registry.put(mapOf("a.${moved.value}" to null, "s.${moved.value}" to null))
+            rootsChanged()
+        }
         return id
     }
 
@@ -164,6 +174,24 @@ class FolderSync private constructor(context: Context) {
     }
 
     // --- the page's calls ------------------------------------------------
+
+    /** Saves another app made through the Files app that are not on the server. */
+    fun waitingSaves(account: String): JSObject {
+        val saves = JSArray()
+        for (edit in accountId(account)?.let { files.waiting(it) }.orEmpty()) {
+            saves.put(
+                JSObject().put("id", edit.id).put("name", edit.path.name).put("path", edit.path.toString())
+                    .put("unfinished", edit.doubt).put("refused", edit.refused != null).put("made", edit.made),
+            )
+        }
+        return JSObject().put("saves", saves)
+    }
+
+    fun waitingSave(account: String, save: String): File? = accountId(account)?.let { files.waitingOne(it, save) }?.content
+
+    fun dropSave(account: String, save: String) {
+        accountId(account)?.let { files.letGo(it, save) }
+    }
 
     fun keep(account: String, server: String, token: String, path: String, device: String): JSObject = runBlocking {
         val folder = runCatching { RemotePath.parse(path) }.getOrNull()
@@ -253,6 +281,7 @@ class FolderSync private constructor(context: Context) {
         FolderSchedule.networkChanged(context, database.pinDao().observeAll().first().filter { it.offlineEnabled && it.kind == PinKind.DIR })
         UploadCenter.get(context).networkChanged()
         BackupCenter.get(context).networkChanged()
+        files.networkChanged()
     }
 
     /** The local network is allowed again (LocalNetwork): what stopped for it starts again. */
@@ -262,7 +291,7 @@ class FolderSync private constructor(context: Context) {
             FolderSchedule.enqueue(context, pin.accountId, pin.id, RunMode.SCHEDULED)
         }
         BackupCenter.get(context).goOn()
-        files.resume(now = true)
+        files.resume(again = false)
     }
 
     /** Lets a folder go; `pending` when changes made here are not on the server yet and [discard] is false. */
@@ -344,6 +373,7 @@ class FolderSync private constructor(context: Context) {
             if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
         }
         files.forget(id)
+        FolderDocumentsProvider.takeBack(context, id, all, everything = knownAccounts().all { it == id })
         database.accountDao().delete(id)
         File(File(syncDir, "pins"), id.value).deleteRecursively()
         registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null))

@@ -1373,6 +1373,55 @@ public class FilexNativePlugin extends Plugin {
         folderCall(call, "options failed", () -> folders().setFilesApp(account, on));
     }
 
+    /** What other apps saved through the Files app and the server does not have yet. */
+    @PluginMethod
+    public void waitingSaves(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "saves unavailable", () -> folders().waitingSaves(account));
+    }
+
+    @PluginMethod
+    public void retrySaves(PluginCall call) {
+        folderCall(call, "retry failed", () -> { folders().getFiles().resume(true); return null; });
+    }
+
+    @PluginMethod
+    public void dropSave(PluginCall call) {
+        String account = call.getString("account");
+        String id = call.getString("id");
+        if (openAccount(call) == null || id == null) { call.reject("locked"); return; }
+        folderCall(call, "delete failed", () -> { folders().dropSave(account, id); return null; });
+    }
+
+    /** A waiting save to where the person wants it, through the system's save dialog. It goes on waiting. */
+    @PluginMethod
+    public void exportSave(PluginCall call) {
+        String name = call.getString("name", "");
+        if (openAccount(call) == null || call.getString("id") == null) { call.reject("locked"); return; }
+        Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mimeOf(name)).putExtra(Intent.EXTRA_TITLE, name);
+        startActivityForResult(call, pick, "pickedForSave");
+    }
+
+    @ActivityCallback
+    private void pickedForSave(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri target = result.getResultCode() == Activity.RESULT_OK && result.getData() != null ? result.getData().getData() : null;
+        if (target == null) { call.resolve(new JSObject().put("saved", false)); return; }
+        folderCall(call, "save failed", () -> {
+            File from = openAccount(call) == null ? null : folders().waitingSave(call.getString("account"), call.getString("id"));
+            if (from == null) throw new IOException("gone");
+            try (InputStream in = new java.io.FileInputStream(from);
+                 OutputStream out = getContext().getContentResolver().openOutputStream(target, "wt")) {
+                if (out == null) throw new IOException("no stream");
+                byte[] buf = new byte[1 << 16];
+                for (int r; (r = in.read(buf)) > 0; ) out.write(buf, 0, r);
+            }
+            return new JSObject().put("saved", true);
+        });
+    }
+
     private JSObject syncOptions() {
         JSObject options = new JSObject();
         options.put("wifiOnly", BackgroundOptions.INSTANCE.wifiOnly(getContext()));
@@ -1401,6 +1450,7 @@ public class FilexNativePlugin extends Plugin {
         folderWork.execute(() -> {
             if (LocalNetwork.INSTANCE.regained(getContext())) folders().goOn();
             uploads().resume();
+            folders().getFiles().resume(true);
             folders().sweepLocked();
         });
         folders().rootsChanged();

@@ -794,6 +794,17 @@ body:has(#workspace:not([hidden])) {
   gap: var(--fe-gap-xs);
   padding: 0 4px 0 8px;
 }
+/* A file that waits for the server: the row itself does nothing, its buttons do. */
+.pin-save {
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+}
+.lines > .save-state {
+  white-space: normal;
+  color: var(--fe-text);
+  font-size: var(--fe-text-sm);
+}
 .pin-choices {
   display: flex;
   flex-wrap: wrap;

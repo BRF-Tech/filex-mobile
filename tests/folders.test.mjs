@@ -68,7 +68,7 @@ test('every native call the page makes exists on Android', () => {
   }
   // Listeners are Capacitor's own.
   for (const other of ['addListener', 'removeAllListeners']) used.delete(other);
-  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions']) {
+  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions', 'waitingSaves', 'retrySaves', 'exportSave', 'dropSave']) {
     assert.ok(used.has(name), `the page calls ${name}`);
   }
   for (const name of used) assert.ok(methods.has(name), `FilexNativePlugin.java has @PluginMethod ${name}`);
@@ -77,12 +77,23 @@ test('every native call the page makes exists on Android', () => {
 test('sign-out lets the folder keys go before the account key, and the lock hides the folders', () => {
   const main = read('src/main.ts');
   const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
+  assert.match(signOut, /^async function signOut\([^\n]*\n  const unsent = \(await waitingSaves\(keyOf\(account\)\)\)\.length;\n  if \(unsent > 0 && !\(await ask\(s\.savesLost\(unsent\), s\.signOutAnyway, 'danger'\)\)\) return;/, 'what only this phone has is asked about before anything goes');
   assert.ok(signOut.indexOf('forgetFolders') > 0 && signOut.indexOf('forgetFolders') < signOut.indexOf('revokeToken('));
   const lock = main.slice(main.indexOf('function lock(account: Account)'), main.indexOf('async function unlock()'));
   assert.match(lock, /FilexNative\.lockAccount\(/);
   // The native relock waits as long as the page's.
   assert.match(main, /RELOCK_AFTER_MS = 5 \* 60 \* 1000/);
   assert.match(read('android/app/src/main/java/sh/brf/filex/sync/LockState.kt'), /RELOCK_AFTER_MS = 5L \* 60L \* 1000L/);
+});
+
+test('a save that waits says what for', async () => {
+  const save = (over = {}) => ({ id: 'a', name: 'a.txt', path: 'Files://a.txt', unfinished: false, refused: false, made: 0, ...over });
+  assert.equal(offline.saveLine(save()), s.saveWaiting);
+  assert.equal(offline.saveLine(save({ unfinished: true })), s.saveUnfinished);
+  assert.equal(offline.saveLine(save({ unfinished: true, refused: true })), s.saveRefused);
+  assert.match(s.savesLost(1), /^1 file you saved is /);
+  assert.match(s.savesLost(3), /^3 files you saved are /);
+  assert.deepEqual(await offline.waitingSaves('x'), [], 'none outside the Android app');
 });
 
 test('the Files app provider is bound only by the system, and no foreground service is declared', () => {

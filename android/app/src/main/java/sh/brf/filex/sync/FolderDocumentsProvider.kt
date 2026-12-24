@@ -7,6 +7,7 @@
 package sh.brf.filex.sync
 
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import androidx.core.net.toUri
@@ -116,7 +117,8 @@ open class FolderDocumentsProvider : DocumentsProvider() {
                 columns,
                 mapOf(
                     DocumentsContract.Root.COLUMN_ROOT_ID to accountDocumentId(account.id),
-                    DocumentsContract.Root.COLUMN_DOCUMENT_ID to accountDocumentId(account.id),
+                    // Leave to a tree given while only kept folders are shown is leave to those.
+                    DocumentsContract.Root.COLUMN_DOCUMENT_ID to if (backend.server(account.id) != null) rootDocumentId(account.id) else accountDocumentId(account.id),
                     DocumentsContract.Root.COLUMN_TITLE to rootTitle(account),
                     DocumentsContract.Root.COLUMN_SUMMARY to account.email,
                     DocumentsContract.Root.COLUMN_FLAGS to ROOT_FLAGS,
@@ -142,7 +144,9 @@ open class FolderDocumentsProvider : DocumentsProvider() {
             val folder = if (doc.path.isRoot) null else answered { files.look(doc.accountId, doc.path.parent()) }
             val entry = if (doc.path.isRoot) ServerEntry(doc.path, true, 0, 0, null)
             else folder?.entries?.firstOrNull { it.path == doc.path } ?: throw FileNotFoundException("document does not exist")
-            cursor.addServerRow(columns, doc.accountId, entry, fixed = doc.path.isRoot || folder?.readOnly == true || folder?.encrypted == true, waiting)
+            // A storage may be written to until its listing says no.
+            val root = if (doc.path.isRoot) files.lastSeen(doc.accountId, doc.path) else null
+            cursor.addServerRow(columns, doc.accountId, if (root == null) entry else entry.copy(perm = if (root.takes) null else "viewer"), fixed = doc.path.isRoot || folder?.readOnly == true || folder?.encrypted == true, waiting)
             return cursor
         }
         val resolved = resolveDocument(documentId)
@@ -178,7 +182,7 @@ open class FolderDocumentsProvider : DocumentsProvider() {
             for ((_, row) in pins) {
                 cursor.addDocumentRow(columns, row.documentId, row.displayName, row.file, directory = true, mutableDocument = false, supportsCreate = true)
             }
-            val files = backend.server(accountRoot.id) ?: return cursor
+            val files = (if (isWhole(parentDocumentId)) backend.server(accountRoot.id) else null) ?: return cursor
             try {
                 val kept = backend.listPins(accountRoot.id).map { it.remotePath }.toSet()
                 for (storage in files.storages(accountRoot.id)) {
@@ -311,7 +315,7 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         if (parentDocumentId == documentId) return false
         parseServerId(documentId)?.let { child ->
             val root = resolveAccountRoot(parentDocumentId)
-            if (root != null) return root.id == child.accountId
+            if (root != null) return isWhole(parentDocumentId) && root.id == child.accountId
             val parent = parseServerId(parentDocumentId) ?: return false
             return parent.accountId == child.accountId && Edits.inside(parent.path, child.path) != null
         }
@@ -323,7 +327,8 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         val accountRoot = resolveAccountRoot(parentDocumentId)
         if (accountRoot != null) {
             val child = runCatching { resolveDocument(documentId) }.getOrNull() ?: return false
-            return child.pinRoot && child.pin.accountId == accountRoot.id
+            // The old id keeps the meaning it was given with.
+            return (child.pinRoot || isWhole(parentDocumentId)) && child.pin.accountId == accountRoot.id
         }
         val parent = runCatching { resolveDocument(parentDocumentId) }.getOrNull() ?: return false
         val child = runCatching { resolveDocument(documentId) }.getOrNull() ?: return false
@@ -402,11 +407,11 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         var flags = 0
         if (entry.dir) {
             // Whether a storage takes files is known once it is listed; it says no itself.
-            if (!fixed || entry.path.isRoot) flags = flags or DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE
-        } else if (!fixed) {
+            if ((!fixed || entry.path.isRoot) && entry.writable) flags = flags or DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE
+        } else if (!fixed && entry.writable) {
             flags = flags or DocumentsContract.Document.FLAG_SUPPORTS_WRITE
         }
-        if (!fixed) flags = flags or DocumentsContract.Document.FLAG_SUPPORTS_DELETE or DocumentsContract.Document.FLAG_SUPPORTS_RENAME
+        if (!fixed && entry.writable) flags = flags or DocumentsContract.Document.FLAG_SUPPORTS_DELETE or DocumentsContract.Document.FLAG_SUPPORTS_RENAME
         val name = entry.path.name.ifEmpty { entry.path.storage }
         addRow(
             columns,
@@ -431,9 +436,8 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         val edit = answered { files.edit(doc.accountId, doc.path, keep = mode == "rw", signal) }
         val how = if (mode == "rw") ParcelFileDescriptor.MODE_READ_WRITE else ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE
         return try {
-            ParcelFileDescriptor.open(edit.content, how, Handler(Looper.getMainLooper())) { files.through(edit) }
+            files.hand(edit, how)
         } catch (error: IOException) {
-            files.through(edit)
             throw FileNotFoundException(error.message ?: "cannot open document").apply { initCause(error) }
         }
     }
@@ -451,9 +455,11 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         return resolved
     }
 
+    private fun isWhole(rootDocumentId: String) = rootDocumentId.startsWith(ROOT_DOCUMENT_PREFIX)
+
     private fun resolveAccountRoot(documentId: String): ProviderAccount? {
-        if (!documentId.startsWith(ACCOUNT_DOCUMENT_PREFIX)) return null
-        val accountId = runCatching { AccountId(documentId.removePrefix(ACCOUNT_DOCUMENT_PREFIX)) }.getOrNull() ?: return null
+        val prefix = listOf(ROOT_DOCUMENT_PREFIX, ACCOUNT_DOCUMENT_PREFIX).firstOrNull(documentId::startsWith) ?: return null
+        val accountId = runCatching { AccountId(documentId.removePrefix(prefix)) }.getOrNull() ?: return null
         return backend.listAccounts().firstOrNull { it.id == accountId }
     }
 
@@ -611,7 +617,11 @@ open class FolderDocumentsProvider : DocumentsProvider() {
     private enum class TrackedType { FILE, DIRECTORY }
 
     companion object {
+        /** The kept folders alone: what this id meant before the Files app had the whole server. ⚠ Leave given to it then stays leave to those. */
         private const val ACCOUNT_DOCUMENT_PREFIX = "account:"
+
+        /** The kept folders and the server. */
+        private const val ROOT_DOCUMENT_PREFIX = "root:"
         private const val SERVER_DOCUMENT_PREFIX = "srv:"
         private const val PARTIAL_PREFIX = ".filex-part-"
         private const val MAX_NAME_BYTES = 255
@@ -637,6 +647,17 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         )
 
         internal fun accountDocumentId(accountId: AccountId): String = "$ACCOUNT_DOCUMENT_PREFIX${accountId.value}"
+
+        internal fun rootDocumentId(accountId: AccountId): String = "$ROOT_DOCUMENT_PREFIX${accountId.value}"
+
+        /** Signed out: other apps lose what they were given of the account ([everything]: it was the last one). Its id is not used again (FolderSync.know). */
+        internal fun takeBack(context: Context, id: AccountId, pins: Set<Long>, everything: Boolean) {
+            val authority = authority(context)
+            val documents = listOf(accountDocumentId(id), rootDocumentId(id)) + pins.map { documentId(id, it, "") }
+            val uris = if (everything) listOf("content://$authority".toUri())
+            else documents.flatMap { listOf(DocumentsContract.buildDocumentUri(authority, it), DocumentsContract.buildTreeDocumentUri(authority, it)) }
+            for (uri in uris) context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
 
         internal fun documentId(accountId: AccountId, pinId: Long, rel: String): String = "pin:${accountId.value}:$pinId:$rel"
 

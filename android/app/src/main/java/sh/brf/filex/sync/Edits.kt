@@ -16,6 +16,11 @@ import kotlinx.serialization.json.put
  * Files another app wrote through the Files app (ServerFiles) that are not on
  * the server yet: a folder each under [home], with the bytes and a line about
  * them, so that a save outlives the process it was made in.
+ *
+ * ⚠ Only a file the app closed itself is a save ([close]). One that ended in
+ * any other way may be half of one ([abandon]): it is kept, and never takes the
+ * place of the file. Large files are copied and hashed outside the lock, since
+ * a listing waits for it.
  */
 internal class Edits(private val home: File, private val clock: () -> Long = System::currentTimeMillis) {
     /** @property base the server's version it replaces, or `after:<id>` of the save before it. */
@@ -29,52 +34,106 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
         /** SHA-256 of what it began with; closed with the same bytes there is nothing to send. */
         val was: String?,
         val content: File,
+        /** Nobody saw the app finish it: it goes beside the file, not in its place. */
+        val doubt: Boolean = false,
+        /** The status the server refused it with: it waits for the person. */
+        val refused: Int? = null,
+        /** The person was told that it still waits. */
+        val told: Boolean = false,
     )
 
-    /** Open in this process: an app holds the file. */
+    /** Being made or open in this process: an app holds the file. */
     private val held = HashSet<String>()
 
-    @Synchronized
     fun begin(account: AccountId, path: RemotePath, base: String, from: File?): Edit {
         val id = UUID.randomUUID().toString()
-        val content = File(File(home, id).apply { mkdirs() }, "content")
-        if (from != null) from.copyTo(content) else content.createNewFile()
-        val made = maxOf(clock(), (all().maxOfOrNull { it.made } ?: 0L) + 1)
-        val edit = Edit(id, account, path, base, made, open = true, was = from?.let { sha256(it) }, content = content)
-        held += id
-        write(edit)
-        return edit
+        synchronized(this) { held += id }
+        try {
+            val content = File(File(home, id).apply { mkdirs() }, "content")
+            val was = if (from != null) copied(from, content) else null.also { content.createNewFile() }
+            return synchronized(this) {
+                val made = maxOf(clock(), (all().maxOfOrNull { it.made } ?: 0L) + 1)
+                Edit(id, account, path, base, made, open = true, was = was, content = content).also(::write)
+            }
+        } catch (error: Exception) {
+            synchronized(this) { held -= id }
+            File(home, id).deleteRecursively()
+            throw error
+        }
     }
 
-    /** The app closed the file. False: nothing to send. */
+    /** The app closed the file: it is whole. False: nothing to send. */
+    fun close(edit: Edit): Boolean = ended(edit) { it.was != null && it.was == sha256(it.content) }
+
+    /**
+     * The app let go of the file without saying that it was through: it
+     * stopped, gave up, or wrote past us. What there is of it is kept as
+     * [Edit.doubt]. False: it wrote nothing.
+     */
+    fun abandon(edit: Edit): Boolean = ended(edit, doubt = true) { it.content.length() == 0L || (it.was != null && it.was == sha256(it.content)) }
+
+    private fun ended(edit: Edit, doubt: Boolean = false, nothing: (Edit) -> Boolean): Boolean {
+        val before = read(edit.id)
+        val same = before != null && nothing(before)
+        return synchronized(this) {
+            held -= edit.id
+            // Read again: a rename may have moved it meanwhile.
+            val now = read(edit.id) ?: return false
+            if (same) done(now, now.base) else write(now.copy(open = false, doubt = doubt))
+            !same
+        }
+    }
+
+    /** It was never given to an app. */
     @Synchronized
-    fun close(edit: Edit): Boolean {
+    fun drop(edit: Edit) {
         held -= edit.id
-        val now = read(edit.id) ?: return false
-        if (now.was != null && now.was == sha256(now.content)) {
-            done(now, now.base)
-            return false
-        }
-        write(now.copy(open = false))
-        return true
+        File(home, edit.id).deleteRecursively()
     }
 
-    /** What the file holds for whoever opens it now: the last save that is through. */
+    /** What the file holds for whoever opens it now: the last save that is whole. */
     @Synchronized
-    fun latest(account: AccountId, path: RemotePath): Edit? = all().lastOrNull { !it.open && it.account == account && it.path == path }
+    fun latest(account: AccountId, path: RemotePath): Edit? = all().lastOrNull { !it.open && !it.doubt && it.account == account && it.path == path }
 
-    /** To send, oldest first. One left open by a process that is gone counts once nobody wrote to it for a minute. */
-    @Synchronized
+    /** To send, oldest first. One left open by a process that is gone is given up on once nobody wrote to it for a minute. */
     fun ready(): List<String> {
-        for (edit in all()) {
-            if (edit.open && edit.id !in held && clock() - edit.content.lastModified() > ABANDONED_MS) write(edit.copy(open = false))
+        val left = synchronized(this) {
+            for (name in home.list().orEmpty()) {
+                // Its process ended while it was being made.
+                if (name !in held && !File(File(home, name), "about.json").exists()) File(home, name).deleteRecursively()
+            }
+            all().filter { it.open && it.id !in held && clock() - it.content.lastModified() > ABANDONED_MS }
         }
-        return all().filter { !it.open }.map { it.id }
+        left.forEach(::abandon)
+        return synchronized(this) { all().filter { !it.open }.map { it.id } }
     }
 
-    /** Left open by a process that is gone, and not yet given up on. */
+    /** What the person has not on the server yet, open files apart. */
     @Synchronized
-    fun anyOpen(): Boolean = all().any { it.open && it.id !in held }
+    fun waiting(account: AccountId): List<Edit> = all().filter { !it.open && it.account == account }
+
+    /** Every account's. */
+    @Synchronized
+    fun waiting(): List<Edit> = all().filter { !it.open }
+
+    @Synchronized
+    fun anyOpen(): Boolean = all().any { it.open }
+
+    @Synchronized
+    fun refuse(id: String, status: Int) {
+        read(id)?.let { write(it.copy(refused = status)) }
+    }
+
+    @Synchronized
+    fun told(id: String) {
+        read(id)?.let { write(it.copy(told = true)) }
+    }
+
+    /** The account goes by another id now. */
+    @Synchronized
+    fun reassign(from: AccountId, to: AccountId) {
+        for (edit in all()) if (edit.account == from) write(edit.copy(account = to))
+    }
 
     @Synchronized
     fun any(): Boolean = all().any { it.id !in held }
@@ -119,6 +178,9 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
             open = text("open") == "true",
             was = text("was"),
             content = File(File(home, id), "content"),
+            doubt = text("doubt") == "true",
+            refused = text("refused")?.toIntOrNull(),
+            told = text("told") == "true",
         ).takeIf { it.content.isFile }
     }.getOrNull()
 
@@ -134,6 +196,9 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
                 put("made", edit.made)
                 put("open", edit.open)
                 edit.was?.let { put("was", it) }
+                if (edit.doubt) put("doubt", true)
+                edit.refused?.let { put("refused", it) }
+                if (edit.told) put("told", true)
             }.toString(),
         )
         check(next.renameTo(File(folder, "about.json"))) { "could not write down a save" }
@@ -151,7 +216,12 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
             else -> null
         }
 
-        fun sha256(file: File): String {
+        fun sha256(file: File): String = read(file) { _, _ -> }
+
+        /** Copies [from], and returns the SHA-256 of what was copied. */
+        private fun copied(from: File, to: File): String = to.outputStream().use { out -> read(from) { bytes, n -> out.write(bytes, 0, n) } }
+
+        private fun read(file: File, each: (ByteArray, Int) -> Unit): String {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             file.inputStream().use { input ->
                 val buffer = ByteArray(256 * 1024)
@@ -159,6 +229,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
                     val n = input.read(buffer)
                     if (n < 0) break
                     digest.update(buffer, 0, n)
+                    each(buffer, n)
                 }
             }
             return digest.digest().joinToString("") { "%02x".format(it) }

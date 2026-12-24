@@ -107,7 +107,7 @@ into this repository. What is platform-specific:
 | Share to filex | `ACTION_SEND` / `SEND_MULTIPLE` intent filter (**in the PoC**) | Share Extension target + App Group (`ios/App/Share`) |
 | Token store | Android Keystore AES-GCM (**in the PoC**) | Keychain, this device only |
 | Sign-in browser | Custom Tab opened from the app's own activity (`FilexNativePlugin.openAuth`; the PoC used `@capacitor/browser`, whose 9.0.2 starts its own activity before setting the listener that activity reads, and on an Android 16 emulator opened nothing) | `ASWebAuthenticationSession` (small local plugin; `@capacitor/browser` is SFSafariViewController) |
-| Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+; `ios/App/Files`): one place in the Files app for each folder kept on the phone |
+| Files app | `DocumentsProvider` (SAF) | File Provider extension (`NSFileProviderReplicatedExtension`, iOS 16+; `ios/App/Files`): one place in the Files app for each folder kept on the phone, and one for the account's whole server when the person turns it on. Android shows both under the account's one root |
 | Camera-roll backup | WorkManager over MediaStore: when a photo is added, and every six hours | PhotoKit background upload extension (iOS 26.1+), `BGContinuedProcessingTask` for "Back up now" |
 | Uploads in the background | user-initiated data transfer job (API 34+) | `BGContinuedProcessingTask` (iOS 26+); on an older iOS while the app runs, and what is left at its next start |
 | Unlock | BiometricPrompt gating the Keystore key | Face ID / Touch ID gating the Keychain item |
@@ -350,13 +350,28 @@ In 1.0 on both platforms (decided).
   connection. When the file changed on the server meanwhile, the kept folders'
   rule holds: this phone's version keeps the name, the server's is put beside
   it as "(server copy ...)". A kept folder met on the way is the kept one.
+- **What counts as a save** (Android). Only a file its app closed itself takes
+  the place of the one on the server. An app that stopped, reported an error or
+  took the raw descriptor over (`detachFd`) may have left half a file: it goes
+  beside the file as "(unfinished copy ...)", the file stays, and a
+  notification says so. The phone's copy goes when the server is seen to have
+  it. A save the server refuses (no right, no room, the folder gone) waits for
+  the person and holds up no other: **Offline files** lists it, to try again,
+  save a copy elsewhere or delete; opening the app tries it again. One that has
+  waited an hour is told of. Signing out asks first when any is left.
+- **What an app was given** (Android). The account's root has an id of its own
+  since the whole server is in it (`root:`). Leave to a tree that an app was
+  given earlier names the old id (`account:`) and stays leave to the kept
+  folders; so does leave given while the switch is off. Signing out takes back
+  what was given, and the account gets another id the next time.
 - **Keys.** No new key and no other way of keeping one: Android uses the
   account's key where it can be had without asking the person, which for an
   account behind the lock is only while it is open in the app. iOS runs its
   extension apart from the app, so it gets keys of the kind kept folders have
   (held to one storage each, in the same Keychain group).
 - **The lock.** Android hides the account as it hides kept folders and deletes
-  the fetched copies. iOS has no way to hide a place for a while, so an account
+  the fetched copies. A save that has not reached the server is the only copy,
+  so it stays in the app's own storage meanwhile, not encrypted by the app. iOS has no way to hide a place for a while, so an account
   behind the lock is not offered there, and one that gets the lock loses it.
 
 ### What iOS does differently

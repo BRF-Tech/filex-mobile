@@ -9,7 +9,7 @@ BROWSE AND PREVIEW
 
 PART OF YOUR IPHONE
 • Send files to your server from the share sheet of any app.
-• Folders you keep appear in the Files app.
+• Folders you keep appear in the Files app. Turn on your whole server there too, and open and save its files from other apps.
 • Save files offline and open them without a connection.
 • Lock an account with Face ID, Touch ID or your passcode.
 

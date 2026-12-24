@@ -1,18 +1,21 @@
 package sh.brf.filex.sync
 
 import android.content.Context
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
 import android.provider.DocumentsContract
-import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import io.github.mgarmash.filex.api.FilexApiException
 import io.github.mgarmash.filex.api.FilexClient
 import io.github.mgarmash.filex.api.PreconditionFailedException
@@ -30,8 +33,11 @@ import java.time.ZonedDateTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -61,7 +67,8 @@ import sh.brf.filex.transfer.ServerException
  * the person (FilexNativePlugin.tokenAtHand): stored without the lock, or
  * open in the app. No other key is made or stored for it. A locked account is
  * not here at all (FolderSync.shows), and what was fetched of it goes when it
- * locks.
+ * locks. A save that has not reached the server stays, also then: it is the
+ * only copy.
  */
 class ServerFiles(private val sync: FolderSync) {
     private val context: Context = sync.context
@@ -150,7 +157,7 @@ class ServerFiles(private val sync: FolderSync) {
                 download(id, entry, part, signal)
                 if (!part.renameTo(target)) throw IOException("could not keep the file")
                 // Locked while it came: nothing of it stays.
-                if (!sync.shows(id)) {
+                if (!may(id)) {
                     target.delete()
                     throw FileNotFoundException("account is not available")
                 }
@@ -207,14 +214,20 @@ class ServerFiles(private val sync: FolderSync) {
         }
     }
 
+    /** Whether the Files app may have anything of the account's now. */
+    private fun may(id: AccountId) = sync.shows(id) && sync.showsServer(id)
+
     private fun copies(id: AccountId) = File(File(context.cacheDir, "server-files"), id.value)
 
     private fun copyOf(id: AccountId, path: RemotePath, signature: String) = File(copies(id), digest("$path\n$signature"))
 
     /** Fetched copies stay under 512 MB together; the ones not opened longest go first. */
     private fun makeRoom(bytes: Long) {
-        val all = File(context.cacheDir, "server-files").listFiles().orEmpty().flatMap { it.listFiles().orEmpty().asList() }
-            .filter { !it.name.endsWith(".part") }.sortedBy { it.lastModified() }
+        val (parts, whole) = File(context.cacheDir, "server-files").listFiles().orEmpty().flatMap { it.listFiles().orEmpty().asList() }
+            .partition { it.name.endsWith(".part") }
+        // Left by a process that ended while it fetched.
+        for (part in parts) if (!fetching.containsKey(part.name.removeSuffix(".part"))) part.delete()
+        val all = whole.sortedBy { it.lastModified() }
         var held = all.sumOf { it.length() }
         for (file in all) {
             if (held + bytes <= MAX_COPIES) return
@@ -225,6 +238,12 @@ class ServerFiles(private val sync: FolderSync) {
 
     // --- changes ---------------------------------------------------------
 
+    /** Says no before anything is written: the account may not, or only the page can (an encrypted folder). */
+    private fun mayChange(folder: ServerFolder, entry: ServerEntry? = null) {
+        if (folder.encrypted) throw FileNotFoundException(context.getString(R.string.files_encrypted))
+        if (folder.readOnly || !(entry?.writable ?: folder.writable)) throw ServerException(403, "nothing can be changed there")
+    }
+
     /** An empty file, on the server at once: whether the person may make one there is known before the app writes it. */
     fun create(id: AccountId, folder: RemotePath, name: String): RemotePath {
         val (server, token) = key(id)
@@ -232,7 +251,7 @@ class ServerFiles(private val sync: FolderSync) {
         try {
             for (n in 0..50) {
                 val there = look(id, folder, maxAge = 0)
-                if (there.readOnly || there.encrypted) throw FileNotFoundException("nothing can be put there")
+                mayChange(there)
                 val free = sh.brf.filex.transfer.Names.numbered(name, n)
                 if (there.entries.any { it.path.name.equals(free, ignoreCase = true) }) continue
                 try {
@@ -252,7 +271,9 @@ class ServerFiles(private val sync: FolderSync) {
     fun makeFolder(id: AccountId, folder: RemotePath, name: String): RemotePath {
         val (server, token) = key(id)
         val made = folder.child(name)
-        if (look(id, folder, maxAge = 0).entries.any { it.path.name.equals(name, ignoreCase = true) }) throw FileNotFoundException("document already exists")
+        val there = look(id, folder, maxAge = 0)
+        mayChange(there)
+        if (there.entries.any { it.path.name.equals(name, ignoreCase = true) }) throw FileNotFoundException("document already exists")
         runBlocking { client(server, token, long = false).mkdir(made) }
         changed(id, folder)
         return made
@@ -262,7 +283,9 @@ class ServerFiles(private val sync: FolderSync) {
         val (server, token) = key(id)
         val to = path.parent().child(name)
         if (to == path) return to
-        if (look(id, path.parent(), maxAge = 0).entries.any { it.path == to }) throw FileNotFoundException("document already exists")
+        val there = look(id, path.parent(), maxAge = 0)
+        mayChange(there, there.entries.firstOrNull { it.path == path })
+        if (there.entries.any { it.path == to }) throw FileNotFoundException("document already exists")
         calls.json(
             "POST", server, "api/files/manager", token,
             body = buildJsonObject { put("path", path.parent().toString()); put("item", path.toString()); put("name", name) },
@@ -276,6 +299,8 @@ class ServerFiles(private val sync: FolderSync) {
     /** To the server's own trash. */
     fun delete(id: AccountId, path: RemotePath) {
         val (server, token) = key(id)
+        val there = look(id, path.parent())
+        mayChange(there, there.entries.firstOrNull { it.path == path })
         runBlocking { client(server, token, long = false).delete(path) }
         edits.forget(id, path)
         changed(id, path.parent())
@@ -283,73 +308,206 @@ class ServerFiles(private val sync: FolderSync) {
 
     /**
      * A copy for an app to write into. [keep]: it starts with what the file
-     * holds now, else empty. [through] sends it.
+     * holds now, else empty. [hand] gives it to the app.
      */
     internal fun edit(id: AccountId, path: RemotePath, keep: Boolean, signal: CancellationSignal?): Edits.Edit {
         val waiting = edits.latest(id, path)
         val now = if (waiting == null) entry(id, path, maxAge = 0) ?: throw FileNotFoundException("not on the server") else null
-        if (now != null && (now.dir || look(id, path.parent()).let { it.readOnly || it.encrypted })) throw FileNotFoundException("the file cannot be written")
+        if (now?.dir == true) throw FileNotFoundException("document is not a file")
+        // With a save that waits the server may be away; what was last seen has to do then.
+        val folder = try { look(id, path.parent()) } catch (error: IOException) { if (waiting == null) throw error else lastSeen(id, path.parent()) }
+        if (folder != null) mayChange(folder, folder.entries.firstOrNull { it.path == path })
         val from = if (keep) fetch(id, path, signal) else null
         return edits.begin(id, path, base = waiting?.let { "$AFTER${it.id}" } ?: requireNotNull(now).signature, from = from)
     }
 
-    internal fun through(edit: Edits.Edit) {
-        later.execute {
-            if (edits.close(edit)) schedule()
+    /**
+     * The file for the app to write into. Closed by the app it is a save; let
+     * go of in any other way it is what there is of one (Edits.abandon).
+     */
+    internal fun hand(edit: Edits.Edit, mode: Int): ParcelFileDescriptor {
+        val watch = Watch(edit)
+        watches[edit.id] = watch
+        watch.startWatching()
+        // This process may end while the app writes: a later run finds what is left.
+        plan(AGAIN, ExistingWorkPolicy.KEEP, afterMs = OPEN_MS)
+        return try {
+            ParcelFileDescriptor.open(edit.content, mode, Handler(Looper.getMainLooper())) { error ->
+                // Taken over whole (detachFd): only the system sees that one closed.
+                if (error is ParcelFileDescriptor.FileDescriptorDetachedException) watch.whenClosed { ended(edit, whole = false) }
+                else ended(edit, whole = error == null)
+            }
+        } catch (error: IOException) {
+            unwatch(edit)
+            edits.drop(edit)
+            throw error
         }
     }
 
-    /** An account's key is at hand again, or the app started: saves that waited go on. [now]: also when the next try is hours away. */
-    fun resume(now: Boolean = false) {
-        later.execute { if (edits.any()) schedule(now) }
+    private fun ended(edit: Edits.Edit, whole: Boolean) {
+        unwatch(edit)
+        later.execute {
+            if (if (whole) edits.close(edit) else edits.abandon(edit)) schedule()
+        }
     }
 
-    private fun schedule(now: Boolean = false) {
+    private fun unwatch(edit: Edits.Edit) {
+        watches.remove(edit.id)?.stopWatching()
+    }
+
+    /** Notices the last writer of a file close it, whichever app that is. */
+    @Suppress("DEPRECATION") // The one with a File needs Android 10.
+    private class Watch(edit: Edits.Edit) : FileObserver(edit.content.path, CLOSE_WRITE) {
+        private var closed = false
+        private var then: (() -> Unit)? = null
+
+        override fun onEvent(event: Int, path: String?) {
+            val next = synchronized(this) { closed = true; then.also { then = null } }
+            next?.invoke()
+        }
+
+        fun whenClosed(work: () -> Unit) {
+            val now = synchronized(this) { if (!closed) then = work; closed }
+            if (now) work()
+        }
+    }
+
+    /**
+     * What waits is sent now, however far off the next try was. [again]: the
+     * refused ones too (the app was opened, or the person asked).
+     */
+    fun resume(again: Boolean) {
+        later.execute { if (edits.any()) schedule(again) }
+    }
+
+    /** "Only on Wi-Fi" changed: a run going on stops, and what is left goes under the new rule. */
+    fun networkChanged() {
+        later.execute {
+            if (!edits.any()) return@execute
+            WorkManager.getInstance(context).cancelUniqueWork(AGAIN)
+            plan(WORK, ExistingWorkPolicy.REPLACE)
+        }
+    }
+
+    private fun schedule(again: Boolean = false) {
+        plan(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, again = again)
+        plan(LATE, ExistingWorkPolicy.KEEP, afterMs = LATE_MS)
+    }
+
+    /**
+     * Three jobs, none of which ever waits in the other's way: [WORK] at once,
+     * [AGAIN] after a try that did not get through, and [LATE], which needs no
+     * network and tells the person of what still waits.
+     */
+    private fun plan(name: String, policy: ExistingWorkPolicy, afterMs: Long = 0, turn: Int = 0, again: Boolean = false) {
         val network = if (BackgroundOptions.wifiOnly(context)) NetworkType.UNMETERED else NetworkType.CONNECTED
         val request = OneTimeWorkRequestBuilder<ServerEditWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .setInputData(workDataOf("what" to name, "turn" to turn, "again" to again))
+            .setInitialDelay(afterMs, TimeUnit.MILLISECONDS)
+            .apply { if (name != LATE) setConstraints(Constraints.Builder().setRequiredNetworkType(network).build()) }
             .build()
-        // A run going now may have passed this one already; behind a failed one a new one starts.
-        val work = WorkManager.getInstance(context)
-        val waits = now && work.getWorkInfosForUniqueWork(WORK).get().none { it.state == WorkInfo.State.RUNNING }
-        work.enqueueUniqueWork(WORK, if (waits) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE, request).result.get()
+        WorkManager.getInstance(context).enqueueUniqueWork(name, policy, request).result.get()
     }
 
-    /** Sends every save that is through, oldest first. False: something is left to try again. */
-    suspend fun send(): Boolean = withContext(Dispatchers.IO) {
-        var clear = true
-        for (id in edits.ready()) {
-            // Read now: the save before it may have moved what it replaces.
-            val edit = edits.read(id)?.takeIf { !it.open } ?: continue
-            val account = sync.accountKey(edit.account)
-            if (account == null) {
-                edits.done(edit, null)
-                continue
-            }
-            // Behind the lock again: it goes when the person opens the account (resume).
-            if (FilexNativePlugin.tokenAtHand(context, account) == null) continue
-            // Android keeps the app from the server: the person is told, once (LocalNetwork).
-            if (sync.server(edit.account)?.let { LocalNetwork.stops(context, account, it) } == true) {
-                clear = false
-                continue
-            }
-            try {
-                sendOne(edit)
-                notifier.outcomeGone("save-${edit.id}")
-            } catch (error: IOException) {
-                clear = false
-                val lost = error !is FilexApiException && error !is ServerException
-                if (!lost) {
-                    notifier.outcome(
-                        "save-${edit.id}", context.getString(R.string.sync_failed_title, edit.path.name),
-                        context.getString(R.string.files_save_failed), R.string.files_public_problem, needsPerson = true,
-                    )
+    /** One run of [plan]'s jobs. */
+    internal suspend fun run(what: String, turn: Int, again: Boolean) = withContext(Dispatchers.IO) {
+        if (what == LATE) {
+            if (tellLate()) plan(LATE, ExistingWorkPolicy.APPEND_OR_REPLACE, afterMs = LATE_MS)
+            return@withContext
+        }
+        val left = !send(again)
+        val wait = when {
+            left -> (TRY_MS shl turn.coerceAtMost(10)).coerceAtMost(LONGEST_MS)
+            edits.anyOpen() -> OPEN_MS
+            else -> return@withContext
+        }
+        // Behind this one when it is that job itself, which replacing would end.
+        val policy = if (what == AGAIN) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
+        plan(AGAIN, policy, afterMs = wait, turn = if (left) turn + 1 else 0)
+    }
+
+    /** True: some are not late yet. */
+    private fun tellLate(): Boolean {
+        val open = edits.waiting().filter { it.refused == null && !it.told }
+        val (late, young) = open.partition { System.currentTimeMillis() - it.made >= LATE_MS }
+        for (edit in late) {
+            // A locked account's file has no name outside the app.
+            val title = if (sync.shows(edit.account)) context.getString(R.string.sync_failed_title, edit.path.name) else context.getString(R.string.files_late_title)
+            notifier.outcome("save-${edit.id}", title, context.getString(R.string.files_late), R.string.files_public_problem, needsPerson = true)
+            edits.told(edit.id)
+        }
+        return young.isNotEmpty()
+    }
+
+    /**
+     * Sends every save that is through, oldest first; one that does not get
+     * through does not hold up the others. False: something is left to try
+     * again. What the server refused is not: it waits for the person, or for
+     * [again].
+     */
+    suspend fun send(again: Boolean = false): Boolean = sending.withLock {
+        withContext(Dispatchers.IO) {
+            var clear = true
+            for (id in edits.ready()) {
+                // Read now: the save before it may have moved what it replaces.
+                val edit = edits.read(id)?.takeIf { !it.open } ?: continue
+                if (edit.refused != null && !again) continue
+                val account = sync.accountKey(edit.account) ?: continue
+                // Behind the lock again: it goes when the person opens the account (resume).
+                if (FilexNativePlugin.tokenAtHand(context, account) == null) continue
+                // Android keeps the app from the server: the person is told, once (LocalNetwork).
+                if (sync.server(edit.account)?.let { LocalNetwork.stops(context, account, it) } == true) {
+                    clear = false
+                    continue
+                }
+                try {
+                    val beside = if (edit.doubt) sendBeside(edit) else null.also { sendOne(edit) }
+                    notifier.outcomeGone("save-${edit.id}")
+                    if (beside != null) {
+                        notifier.outcome(
+                            "unfinished-${edit.id}", context.getString(R.string.sync_failed_title, edit.path.name),
+                            context.getString(R.string.files_unfinished, beside), R.string.files_public_problem, needsPerson = true,
+                        )
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // Locked while it went: that was the phone's no, not the server's.
+                    if (FilexNativePlugin.tokenAtHand(context, account) == null) continue
+                    val status = refusal(error)
+                    if (status == null) {
+                        clear = false
+                        continue
+                    }
+                    edits.refuse(edit.id, status)
+                    if (edit.refused == null) {
+                        notifier.outcome(
+                            "save-${edit.id}", context.getString(R.string.sync_failed_title, edit.path.name),
+                            context.getString(R.string.files_save_failed), R.string.files_public_problem, needsPerson = true,
+                        )
+                    }
                 }
             }
+            clear
         }
-        clear && !edits.anyOpen()
     }
+
+    /** What an app left without finishing: next to the file, which stays as it is. Returns its name. */
+    private suspend fun sendBeside(edit: Edits.Edit): String {
+        val (server, token) = key(edit.account)
+        val api = client(server, token, long = true)
+        val bookmarks = RoomUploadBookmarkStore(sync.database.uploadBookmarkDao(), edit.account)
+        val stamp = stamp(edit.content)
+        val name = putBeside(Uploader(api, server), bookmarks, edit.account, edit.path.parent(), unfinishedName(edit.path.name, ZonedDateTime.now()), edit.content)
+        changed(edit.account, edit.path.parent())
+        val there = entry(edit.account, edit.path.parent().child(name), maxAge = 0)
+        if (there?.size != edit.content.length()) throw IOException("the server has ${there?.size} bytes of what there is")
+        if (stamp(edit.content) != stamp) throw IOException("the file is still being written")
+        edits.done(edit, null)
+        return name
+    }
+
+    private fun stamp(file: File) = "${file.length()}:${file.lastModified()}"
 
     /**
      * The rules of the kept folders (android/core SyncEngine): when the file
@@ -363,18 +521,30 @@ class ServerFiles(private val sync: FolderSync) {
         val uploader = Uploader(api, server)
         val bookmarks = RoomUploadBookmarkStore(sync.database.uploadBookmarkDao(), edit.account)
         // One change at a time of one file: the edit before it did not get through.
-        val before = edit.base.takeIf { it.startsWith(AFTER) }?.removePrefix(AFTER)
-        if (before != null && edits.read(before) != null) throw IOException("the save before this one is still waiting")
-        // It got through just as this one began, so what it made there is not
-        // known: "none" has the server's file compared, and kept when it differs.
-        var base = if (before != null) "none" else edit.base
+        // One the server refused is no such change: this save takes its place.
+        val instead = ArrayList<Edits.Edit>()
+        var base = edit.base
+        while (base.startsWith(AFTER)) {
+            val before = edits.read(base.removePrefix(AFTER))
+            if (before != null && before.refused == null) throw IOException("the save before this one is still waiting")
+            // Gone: it got through just as this one began, so what it made there is
+            // not known. "none" has the server's file compared, and kept when it differs.
+            base = before?.base ?: "none"
+            if (before != null) instead += before
+        }
         for (turn in 0..3) {
             try {
                 val sent = uploader.upload(folder, edit.path.name, FileUploadSource(edit.content), edit.content.path, edit.content.lastModified(), base, bookmarks)
                 changed(edit.account, folder)
-                val now = sent.entry?.let { "${it.size}:${it.lastModified}" } ?: runCatching { entry(edit.account, edit.path, maxAge = 0)?.signature }.getOrNull()
-                // The copy just sent is the one the server has now: opening it again fetches nothing.
-                if (now != null) copyOf(edit.account, edit.path, now).let { copy -> copy.parentFile?.mkdirs(); edit.content.copyTo(copy, overwrite = true) }
+                val (size, now) = sent.entry?.let { it.size to "${it.size}:${it.lastModified}" } ?: entry(edit.account, edit.path, maxAge = 0)?.let { it.size to it.signature }
+                    ?: throw IOException("the server does not list the save")
+                // ⚠ The only copy goes when the server is seen to have it, not before.
+                if (size != edit.content.length()) throw IOException("the server has $size bytes of the save")
+                remember(edit, now)
+                for (one in instead) {
+                    notifier.outcomeGone("save-${one.id}")
+                    edits.done(one, null)
+                }
                 edits.done(edit, now)
                 return
             } catch (crossed: PreconditionFailedException) {
@@ -401,14 +571,23 @@ class ServerFiles(private val sync: FolderSync) {
         throw IOException("the file keeps changing on the server")
     }
 
-    private suspend fun putBeside(uploader: Uploader, bookmarks: RoomUploadBookmarkStore, id: AccountId, folder: RemotePath, name: String, file: File) {
+    /** The copy just sent is the one the server has now: opening it again fetches nothing. Not of an account that locked meanwhile. */
+    private fun remember(edit: Edits.Edit, signature: String) {
+        if (!may(edit.account)) return
+        val copy = copyOf(edit.account, edit.path, signature)
+        copy.parentFile?.mkdirs()
+        edit.content.copyTo(copy, overwrite = true)
+        if (!may(edit.account)) copy.delete()
+    }
+
+    private suspend fun putBeside(uploader: Uploader, bookmarks: RoomUploadBookmarkStore, id: AccountId, folder: RemotePath, name: String, file: File): String {
         val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
         for (n in 1..50) {
             val free = if (n == 1) name else "${name.substring(0, dot)} ($n)${name.substring(dot)}"
             if (look(id, folder, maxAge = 0).entries.any { it.path.name.equals(free, ignoreCase = true) }) continue
             try {
                 uploader.upload(folder, free, FileUploadSource(file), "$id beside $folder/$free", file.lastModified(), "none", bookmarks)
-                return
+                return free
             } catch (taken: PreconditionFailedException) {
                 continue
             }
@@ -416,9 +595,23 @@ class ServerFiles(private val sync: FolderSync) {
         throw IOException("no free name for the server's copy")
     }
 
+    // --- what waits, in the app ------------------------------------------
+
+    internal fun waiting(id: AccountId): List<Edits.Edit> = edits.waiting(id)
+
+    internal fun waitingOne(id: AccountId, edit: String): Edits.Edit? = edits.waiting(id).firstOrNull { it.id == edit }
+
+    /** The person let it go. */
+    fun letGo(id: AccountId, edit: String) {
+        val one = waitingOne(id, edit) ?: return
+        edits.done(one, null)
+        notifier.outcomeGone("save-$edit")
+        changed(id, one.path.parent())
+    }
+
     // --- the account goes ------------------------------------------------
 
-    /** Locked: the copies fetched of it go. A save that is through waits for the lock to open. */
+    /** Locked, or taken out of the Files app: the copies fetched of it go. A save that is through waits for the lock to open. */
     fun locked(id: AccountId) {
         copies(id).deleteRecursively()
         listings.keys.removeAll { it.startsWith(id.value) }
@@ -427,7 +620,14 @@ class ServerFiles(private val sync: FolderSync) {
     /** Signed out. */
     fun forget(id: AccountId) {
         locked(id)
+        for (edit in edits.waiting(id)) notifier.outcomeGone("save-${edit.id}")
         edits.forget(id, null)
+    }
+
+    /** The server's account has another id here now: what waits goes along. */
+    fun reassign(from: AccountId, to: AccountId) {
+        locked(from)
+        edits.reassign(from, to)
     }
 
     companion object {
@@ -439,11 +639,34 @@ class ServerFiles(private val sync: FolderSync) {
         private const val MAX_COPIES = 512L shl 20
         private const val SHOW_AFTER_NS = 2_000_000_000L
         private const val WORK = "server-edits"
+        private const val AGAIN = "server-edits-again"
+        private const val LATE = "server-edits-late"
+        private const val TRY_MS = 30_000L
+        private const val LONGEST_MS = 60 * 60_000L
+        private const val OPEN_MS = 15 * 60_000L
+        internal const val LATE_MS = 60 * 60_000L
         internal const val AFTER = "after:"
 
         /** The tag of the conflict notification; kept folders count from 1. */
         private const val CONFLICTS = 0L
         private val later = Executors.newSingleThreadExecutor()
+        private val sending = Mutex()
+        private val watches = ConcurrentHashMap<String, Watch>()
+
+        /**
+         * The status of a no that trying again does not change: no right, no
+         * room, too large, the folder gone. Null for what may pass by itself.
+         */
+        internal fun refusal(error: Exception): Int? {
+            val status = (error as? ServerException)?.status ?: (error as? FilexApiException)?.status ?: return null
+            return status.takeIf { it == 507 || (it in 400..499 && it !in setOf(408, 412, 423, 425, 429)) }
+        }
+
+        internal fun unfinishedName(name: String, now: ZonedDateTime): String {
+            val beside = conflictName(name, now)
+            val at = beside.lastIndexOf("(server copy ")
+            return beside.replaceRange(at, at + "(server copy ".length, "(unfinished copy ")
+        }
 
         internal fun digest(text: String): String =
             MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
@@ -464,7 +687,9 @@ class ServerFiles(private val sync: FolderSync) {
 }
 
 /** One line of a server listing. */
-data class ServerEntry(val path: RemotePath, val dir: Boolean, val size: Long, val modified: Long, val mime: String?) {
+data class ServerEntry(val path: RemotePath, val dir: Boolean, val size: Long, val modified: Long, val mime: String?, val perm: String? = null) {
+    val writable: Boolean get() = writes(perm)
+
     /** What an upload's `expect` names this version by. */
     val signature: String get() = "$size:$modified"
 }
@@ -474,8 +699,15 @@ data class ServerFolder(
     val readOnly: Boolean,
     /** End-to-end encrypted, or inside a vault: only the page can read it, it holds the key. */
     val encrypted: Boolean,
+    val perm: String? = null,
 ) {
+    val writable: Boolean get() = writes(perm)
+    val takes: Boolean get() = writable && !readOnly && !encrypted
+
     companion object {
+        /** An older server says no level. */
+        fun writes(perm: String?): Boolean = perm.isNullOrEmpty() || perm == "editor" || perm == "owner"
+
         fun parse(folder: RemotePath, answer: JsonObject): ServerFolder {
             fun JsonObject.text(name: String) = (this[name] as? JsonPrimitive)?.contentOrNull
             fun JsonObject.number(name: String) = (this[name] as? JsonPrimitive)?.longOrNull ?: 0L
@@ -484,17 +716,23 @@ data class ServerFolder(
                 entries = rows.mapNotNull { it as? JsonObject }.mapNotNull { row ->
                     val name = row.text("basename")?.takeIf { it.isNotEmpty() && it != "." && it != ".." && !it.contains('/') } ?: return@mapNotNull null
                     val dir = row.text("type") == "dir"
-                    ServerEntry(folder.child(name), dir, if (dir) 0 else row.number("size"), row.number("last_modified"), row.text("mime_type")?.takeIf { it.isNotEmpty() })
+                    ServerEntry(folder.child(name), dir, if (dir) 0 else row.number("size"), row.number("last_modified"), row.text("mime_type")?.takeIf { it.isNotEmpty() }, row.text("perm") ?: answer.text("perm"))
                 },
                 readOnly = (answer["read_only"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 encrypted = !answer.text("e2e_root").isNullOrEmpty() || !answer.text("e2e_vault_root").isNullOrEmpty(),
+                perm = answer.text("perm"),
             )
         }
     }
 }
 
-/** Sends the saves; tried again, later each time, until each is on the server. */
+private fun writes(perm: String?) = ServerFolder.writes(perm)
+
+/** Sends the saves (ServerFiles.run), which plans the next try itself: a job that waits to be repeated would hold up the ones behind it. */
 class ServerEditWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result =
-        if (FolderSync.get(applicationContext).files.send()) Result.success() else Result.retry()
+    override suspend fun doWork(): Result {
+        val what = inputData.getString("what") ?: return Result.success()
+        FolderSync.get(applicationContext).files.run(what, inputData.getInt("turn", 0), inputData.getBoolean("again", false))
+        return Result.success()
+    }
 }

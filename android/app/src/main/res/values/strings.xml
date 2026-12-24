@@ -22,7 +22,10 @@
     <string name="files_opening">Opening %1$s</string>
     <string name="files_public_progress">Fetching a file</string>
     <string name="files_public_problem">A saved file needs you</string>
-    <string name="files_save_failed">The server did not take the file you saved. It is kept on this phone, and filex tries again.</string>
+    <string name="files_save_failed">The server did not take the file you saved. It is kept on this phone: open filex, then Offline files, to try again or to save a copy elsewhere.</string>
+    <string name="files_unfinished">An app stopped before it had finished saving. What there is of it is beside the file as “%1$s”. The file itself did not change.</string>
+    <string name="files_late">The file you saved is on this phone and not on the server yet. filex keeps trying. Open filex, then Offline files, to see it.</string>
+    <string name="files_late_title">A saved file has not reached the server</string>
     <string name="files_local_network">Your server is on the local network, and filex may not use it. Allow “Nearby devices” for filex in the phone’s settings, then try again.</string>
 
     <!-- Folder sync notifications (sync/SyncNotifier). -->

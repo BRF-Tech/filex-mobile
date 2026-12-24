@@ -97,11 +97,11 @@ class TestServer(val base: String) {
         }
     }
 
-    fun createUser(adminCookie: String, email: String, password: String) {
+    fun createUser(adminCookie: String, email: String, password: String, role: String = "user") {
         val body = buildJsonObject {
             put("email", email)
             put("display_name", email.substringBefore('@'))
-            put("role", "user")
+            put("role", role)
             put("password", password)
         }.toString()
         val (code, text) = call("POST", "/api/admin/users", body, cookie = adminCookie)
@@ -191,10 +191,10 @@ class Person private constructor(val email: String, val token: String) {
 
     companion object {
         /** A new account on the server and its phone key; `tag` names it in the server's user list. */
-        fun create(tag: String): Person {
+        fun create(tag: String, role: String = "user"): Person {
             val email = "dt-$tag-${TestServer.random(4).lowercase().filter { it.isLetterOrDigit() }}@example.org"
             val password = TestServer.random(18)
-            DeviceEnv.api.createUser(DeviceEnv.adminCookie, email, password)
+            DeviceEnv.api.createUser(DeviceEnv.adminCookie, email, password, role)
             val session = DeviceEnv.api.login(email, password)
             return Person(email, DeviceEnv.api.pair(session, "filex Android - Device test"))
         }

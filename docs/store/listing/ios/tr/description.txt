@@ -9,7 +9,7 @@ GEZİN VE ÖNİZLEYİN
 
 IPHONE'UNUZUN PARÇASI
 • Herhangi bir uygulamanın paylaşım sayfasından sunucunuza dosya gönderin.
-• Telefonda tuttuğunuz klasörler Dosyalar uygulamasında görünür.
+• Telefonda tuttuğunuz klasörler Dosyalar uygulamasında görünür. İsterseniz sunucunuzun tamamını da orada açın; dosyalarını başka uygulamalardan açıp kaydedin.
 • Dosyaları çevrimdışı saklayın, bağlantı yokken de açın.
 • Hesabı Face ID, Touch ID ya da parolanızla kilitleyin.
 

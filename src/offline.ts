@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { keyOf, type Account } from './account';
 import { icon, iconButton, type IconName } from './icons';
-import { FilexNative, hasNative, type FolderPin } from './native';
+import { FilexNative, hasNative, type FolderPin, type WaitingSave } from './native';
 import { s } from './strings';
 
 export const supportsPins = () => hasNative() && Capacitor.isNativePlatform();
@@ -51,6 +51,18 @@ export function folderLine(folder: FolderPin, now: number, locale?: string): str
     case 'local_missing': return s.folderLocalGone;
     default: return folder.lastSync ? s.folderSynced(syncedWhen(folder.lastSync, now, locale)) : s.folderNever;
   }
+}
+
+/** Files other apps saved that are only on this phone; none where the system keeps them itself (iOS). */
+export async function waitingSaves(account: string): Promise<WaitingSave[]> {
+  if (!hasNative() || Capacitor.getPlatform() !== 'android') return [];
+  return (await FilexNative.waitingSaves({ account }).catch(() => ({ saves: [] }))).saves;
+}
+
+/** The line under a file that waits. */
+export function saveLine(save: WaitingSave): string {
+  if (save.refused) return s.saveRefused;
+  return save.unfinished ? s.saveUnfinished : s.saveWaiting;
 }
 
 /** What the person can do about a kept folder now, besides Sync now and Remove. */
@@ -241,16 +253,58 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
     }
     return row;
   };
+  const saveRow = (save: WaitingSave): HTMLElement => {
+    const row = document.createElement('div');
+    row.className = 'pin save';
+    const main = document.createElement('div');
+    main.className = 'pin-row pin-save';
+    const lines = document.createElement('span');
+    lines.className = 'lines';
+    const title = document.createElement('span');
+    title.className = 'pin-name';
+    title.textContent = save.name;
+    const where = document.createElement('span');
+    where.className = 'pin-where';
+    where.textContent = folderOf(save.path);
+    const state = document.createElement('span');
+    state.className = 'save-state';
+    state.textContent = saveLine(save);
+    lines.append(title, where, state);
+    main.append(icon('file'), lines);
+    const decide = document.createElement('div');
+    decide.className = 'pin-choices';
+    const base = { account: id, serverUrl: account.serverUrl, id: save.id };
+    decide.append(
+      wireButton(choiceButton(s.retry, 'secondary'), async () => {
+        await FilexNative.retrySaves();
+        ui.notify(s.saveRetrying, true);
+      }, ui),
+      wireButton(choiceButton(s.saveCopy, 'secondary'), async () => {
+        const { saved } = await FilexNative.exportSave({ ...base, name: save.name });
+        if (saved) ui.notify(s.saveCopied, true);
+      }, ui),
+      wireButton(choiceButton(s.saveDrop), async () => {
+        if (!(await ui.ask(s.saveDropConfirm(save.name), s.saveDrop, 'danger'))) return;
+        await FilexNative.dropSave(base);
+        await refresh();
+      }, ui),
+    );
+    row.append(main, decide);
+    return row;
+  };
   const refresh = async (): Promise<void> => {
-    const [{ files }, { folders }] = await Promise.all([
+    const [{ files }, { folders }, saves] = await Promise.all([
       FilexNative.listPins({ account: id }),
       supportsFolders()
         ? FilexNative.folderPins({ account: id }).catch(() => ({ folders: [] as FolderPin[] }))
         : { folders: [] as FolderPin[] },
+      waitingSaves(id),
     ]);
     if (!live()) return;
     ui.list.replaceChildren();
-    if (!files.length && !folders.length) ui.list.append(emptyPins());
+    if (!files.length && !folders.length && !saves.length) ui.list.append(emptyPins());
+    // Only here, and nowhere else yet: first.
+    for (const save of saves) ui.list.append(saveRow(save));
     for (const folder of folders) ui.list.append(folderRow(folder));
     for (const file of files) {
       const row = document.createElement('div');

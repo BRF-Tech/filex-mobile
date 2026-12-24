@@ -111,22 +111,30 @@ actor FolderSession {
     }
 
     /// A whole server is never walked: the folders opened last are listed
-    /// again where their storage says something changed.
+    /// again where their storage says something changed. A storage that does
+    /// not answer holds up no other; its error is told once they are through.
     private func lookAgain(_ clients: [String: ServerClient], force: Bool) async throws -> Bool {
         try setStorages(clients)
         let before = tree.rev
         let opened = (tree.seen ?? [:]).sorted { $0.value > $1.value }.prefix(Self.watched).map(\.key)
+        var failed: Error?
         for (name, client) in clients {
-            let answer = try await client.changes(name + "://", since: tree.cursors?[name])
-            if force || answer?.changed != false || tree.cursors?[name] == nil {
-                try await reread(opened.filter { tree.path(of: $0)?.split(separator: "/").first.map(String.init) == name }, marking: false)
+            do {
+                let answer = try await client.changes(name + "://", since: tree.cursors?[name])
+                if force || answer?.changed != false || tree.cursors?[name] == nil {
+                    try await reread(opened.filter { tree.path(of: $0)?.split(separator: "/").first.map(String.init) == name }, marking: false)
+                }
+                // The cursor from before the listings: a change during them is seen next time.
+                var cursors = tree.cursors ?? [:]
+                cursors[name] = answer?.cursor
+                tree.cursors = cursors
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw error }
+                failed = failed ?? error
             }
-            // The cursor from before the listings: a change during them is seen next time.
-            var cursors = tree.cursors ?? [:]
-            cursors[name] = answer?.cursor
-            tree.cursors = cursors
         }
         try shelf.change { $0 = tree }
+        if let failed { throw failed }
         return tree.rev != before
     }
 

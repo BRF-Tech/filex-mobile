@@ -1,8 +1,12 @@
 package sh.brf.filex.device
 
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
+import android.system.Os
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,6 +14,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
+import androidx.work.NetworkType
+import androidx.work.WorkManager
 import io.github.mgarmash.filex.model.RemotePath
 import java.io.FileNotFoundException
 import java.util.concurrent.ArrayBlockingQueue
@@ -32,7 +38,10 @@ import sh.brf.filex.MainActivity
 @RunWith(AndroidJUnit4::class)
 class ServerFilesTest {
     @Before
-    fun setUp() = DeviceEnv.requireServer()
+    fun setUp() {
+        DeviceEnv.requireServer()
+        grantNotifications()
+    }
 
     private val resolver get() = DeviceEnv.context.contentResolver
 
@@ -107,6 +116,165 @@ class ServerFilesTest {
         }
     }
 
+    /** Only a file its app closed itself is a save. Anything else may be half of one: beside the file, which stays. */
+    @Test
+    fun whatAnAppDidNotFinishNeverReplacesTheFile() {
+        val person = Person.create("unfinished")
+        try {
+            val names = listOf("taken.txt", "failed.txt", "nothing.txt")
+            val folder = person.folder(unique("dt-unfinished"), names.associateWith { text("the original") })
+            person.signedInHere()
+            val shown = person.shown(folder)
+            fun open(name: String) = requireNotNull(resolver.openFileDescriptor(Docs.uri(requireNotNull(Docs.child(shown, name)).documentId), "wt"))
+
+            // Native code takes the descriptor over, and writes where nobody hears of it.
+            val taken = ParcelFileDescriptor.adoptFd(open("taken.txt").detachFd())
+            Thread.sleep(3000)
+            ParcelFileDescriptor.AutoCloseOutputStream(taken).use { it.write(text("late")) }
+            // The app says that it failed.
+            open("failed.txt").let { file ->
+                Os.write(file.fileDescriptor, text("ha"), 0, 2)
+                file.closeWithError("no more")
+            }
+            ParcelFileDescriptor.adoptFd(open("nothing.txt").detachFd()).close()
+
+            fun beside(name: String) = person.names(folder).firstOrNull { it.startsWith(name.removeSuffix(".txt") + " (unfinished copy") }
+            assertArrayEquals(text("late"), person.read(folder.child(eventually("what was taken over") { beside("taken.txt") })))
+            assertArrayEquals(text("ha"), person.read(folder.child(eventually("what failed") { beside("failed.txt") })))
+            for (name in names) assertArrayEquals(name, text("the original"), person.read(folder.child(name)))
+            assertEquals("nothing written, nothing sent", names.size + 2, person.names(folder).size)
+            assertTrue("the person is told", notifications().activeNotifications.count { it.tag.orEmpty().startsWith("unfinished-") } >= 2)
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** The folder went while an app wrote: that save waits for the person, the next ones go at once. */
+    @Test
+    fun aRefusedSaveHoldsUpNoOther() {
+        val person = Person.create("refused")
+        try {
+            val gone = person.folder(unique("dt-gone"), mapOf("lost.txt" to text("old")))
+            val stays = person.folder(unique("dt-stays"), mapOf("next.txt" to text("old")))
+            person.signedInHere()
+            val lost = requireNotNull(Docs.child(person.shown(gone), "lost.txt"))
+            val next = requireNotNull(Docs.child(person.shown(stays), "next.txt"))
+            val out = requireNotNull(resolver.openOutputStream(Docs.uri(lost.documentId), "wt"))
+            out.write(text("written into nowhere"))
+            person.delete(gone)
+            out.close()
+            eventually("the person is told of it", 60) { true.takeIf { notifications().activeNotifications.any { it.tag.orEmpty().startsWith("save-") } } }
+            for (turn in 1..3) {
+                write(next.documentId, text("save $turn"))
+                eventually("save $turn, not hours later", 25) { true.takeIf { person.read(stays.child("next.txt")).contentEquals(text("save $turn")) } }
+            }
+            // The rule of the network holds for these too.
+            DeviceEnv.sync.setWifiOnly(true)
+            eventually("what waits, under the new rule") {
+                true.takeIf {
+                    WorkManager.getInstance(DeviceEnv.context).getWorkInfosForUniqueWork("server-edits").get()
+                        .any { it.constraints.requiredNetworkType == NetworkType.UNMETERED }
+                }
+            }
+        } finally {
+            DeviceEnv.sync.setWifiOnly(false)
+            person.forgetHere()
+        }
+    }
+
+    private fun under(tree: String, documentId: String): Uri =
+        DocumentsContract.buildDocumentUriUsingTree(DocumentsContract.buildTreeDocumentUri(Docs.authority, tree), documentId)
+
+    private fun opens(uri: Uri): Boolean = try {
+        requireNotNull(resolver.openInputStream(uri)).use { it.readBytes() }.isNotEmpty()
+    } catch (refused: SecurityException) {
+        false
+    } catch (refused: FileNotFoundException) {
+        false
+    }
+
+    /** An app that was given the account while it was its kept folders has those, also after the update. */
+    @Test
+    fun leaveGivenBeforeTheUpdateDoesNotGrow() {
+        val person = Person.create("update")
+        try {
+            val folder = person.folder(unique("dt-update"), mapOf("server.txt" to text("on the server")))
+            val kept = person.keep(unique("dt-update-kept"), mapOf("k.txt" to text("kept")))
+            person.signedInHere()
+            val server = requireNotNull(Docs.child(person.shown(folder), "server.txt")).documentId
+            val file = requireNotNull(Docs.child(Docs.folder(kept), "k.txt")).documentId
+            val before = "account:${kept.accountId.value}"
+            assertFalse("the old leave opens nothing of the server", opens(under(before, server)))
+            assertEquals("nor does it list it", listOf(kept.name), Docs.children(before).map { it.name })
+            assertTrue("the kept folder is still there", resolver.query(under(before, Docs.folder(kept).documentId), null, null, null, null).use { it?.moveToFirst() == true })
+
+            val now = requireNotNull(Docs.root(person)).documentId
+            assertTrue("given now: the server's files", opens(under(now, server)))
+            assertTrue("and those in a kept folder", opens(under(now, file)))
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    @Test
+    fun signingOutTakesBackWhatOtherAppsWereGiven() {
+        val person = Person.create("takeback")
+        val app = InstrumentationRegistry.getInstrumentation().context
+        try {
+            val folder = person.folder(unique("dt-takeback"), mapOf("a.txt" to text("a")))
+            person.signedInHere()
+            val file = requireNotNull(Docs.child(person.shown(folder), "a.txt")).documentId
+            val root = Docs.uri(requireNotNull(Docs.root(person)).documentId)
+            DeviceEnv.context.grantUriPermission(app.packageName, root, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            fun has() = DeviceEnv.context.checkUriPermission(root, -1, app.applicationInfo.uid, Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
+            assertTrue("given", has())
+            person.forgetHere()
+            assertFalse("taken back", has())
+            // The same person again: what was given before names nobody now.
+            person.signedInHere()
+            assertNotNull(Docs.root(person))
+            assertFalse(opens(Docs.uri(file)))
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** What the account may not do is not offered, and refused before an app writes anything. */
+    @Test
+    fun aViewerIsOfferedNoChanges() {
+        val owner = Person.create("owner")
+        val folder = owner.folder(unique("dt-viewer"), mapOf("read.txt" to text("read me")))
+        val viewer = Person.create("viewer", role = "viewer")
+        try {
+            viewer.signedInHere()
+            val shown = viewer.shown(folder)
+            val file = requireNotNull(Docs.child(shown, "read.txt"))
+            val changes = Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or Document.FLAG_DIR_SUPPORTS_CREATE
+            assertEquals("the file", 0, file.flags and changes)
+            assertEquals("its folder", 0, shown.flags and changes)
+            assertArrayEquals(text("read me"), Docs.read(file.documentId))
+            assertThrows(FileNotFoundException::class.java) { resolver.openOutputStream(Docs.uri(file.documentId), "wt")?.close() }
+        } finally {
+            viewer.forgetHere()
+        }
+    }
+
+    @Test
+    fun anEncryptedFolderTakesNoFolderEither() {
+        val person = Person.create("sealed")
+        try {
+            val folder = person.folder(unique("dt-sealed"), mapOf(".filex-e2e.json" to text("{\"v\":2,\"salt\":\"c2FsdA==\"}")))
+            person.signedInHere()
+            val shown = person.shown(folder)
+            for (type in listOf(Document.MIME_TYPE_DIR, "text/plain")) {
+                assertNull(type, runCatching { DocumentsContract.createDocument(resolver, Docs.uri(shown.documentId), type, "plain") }.getOrNull())
+            }
+            assertFalse(person.names(folder).any { it.startsWith("plain") })
+        } finally {
+            person.forgetHere()
+        }
+    }
+
     /** A kept folder met on the way through the server is the kept one: its copy, its rules. */
     @Test
     fun aKeptFolderIsTheSameOneInItsPlace() {
@@ -151,7 +319,12 @@ class ServerFilesTest {
             person.signedInHere()
             val root = requireNotNull(Docs.root(person))
             assertEquals(setOf(kept.name, person.storage), Docs.children(root.documentId).map { it.name }.toSet())
+            val folder = person.folder(unique("dt-off-server"), mapOf("s.txt" to text("fetched")))
+            assertArrayEquals(text("fetched"), Docs.read(requireNotNull(Docs.child(person.shown(folder), "s.txt")).documentId))
+            val copies = DeviceEnv.context.cacheDir.resolve("server-files/${kept.accountId.value}")
+            assertTrue(copies.list().orEmpty().isNotEmpty())
             DeviceEnv.sync.setFilesApp(person.account, false)
+            assertFalse("no fetched copy stays", copies.exists())
             assertEquals(setOf(kept.name), Docs.children(root.documentId).map { it.name }.toSet())
         } finally {
             person.forgetHere()

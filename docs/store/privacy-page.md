@@ -39,7 +39,9 @@ advertising, no advertising ID, no tracking and no crash reporting service.
   Your server's own web interface, when you open it in the app, loads what that
   server tells it to, as in a browser.
 - **To apps you choose:** a file you share with or open in another app goes to
-  that app.
+  that app. Your server's folders are in the phone's Files app: another app
+  reads one of their files only when you pick it there. You can turn this off in
+  the app's settings, and signing out takes back what apps were given.
 - **To your browser:** signing in opens your server's own page in your phone's
   browser.
 
@@ -53,6 +55,9 @@ advertising, no advertising ID, no tracking and no crash reporting service.
   background, a key of its own that opens that folder only. These work while
   the account is locked, so they are kept without the lock.
 - A copy of a file you upload in the background, until the server has it.
+- A file you open through the Files app, until room is needed or the account
+  locks. A file another app saves there, until the server has it, also while the
+  account is locked; the app does not encrypt that copy itself.
 
 They stay until you remove them. Removing an account deletes them from the
 phone and revokes its keys on servers that support this. Uninstalling the app
@@ -133,7 +138,10 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
   draw.io adresiyle açılır. Sunucunuzun kendi web arayüzünü uygulamada açarsanız
   o arayüz, tarayıcıda olduğu gibi sunucunuzun belirlediği şeyleri yükler.
 - **Seçtiğiniz uygulamalara:** başka bir uygulamayla paylaştığınız ya da orada
-  açtığınız dosya o uygulamaya gider.
+  açtığınız dosya o uygulamaya gider. Sunucunuzun klasörleri telefonun Dosyalar
+  uygulamasında görünür: başka bir uygulama oradaki bir dosyayı yalnız siz
+  seçince okur. Bunu uygulamanın ayarlarından kapatabilirsiniz; hesaptan çıkınca
+  uygulamalara verilen izinler geri alınır.
 - **Tarayıcınıza:** oturum açarken sunucunuzun kendi sayfası telefonunuzun
   tarayıcısında açılır.
 
@@ -147,6 +155,9 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
   yalnız o klasörü açan ayrı bir anahtar. Bunlar hesap kilitliyken de çalışır,
   bu yüzden kilitsiz saklanır.
 - Arka planda yüklediğiniz dosyanın, sunucuya ulaşana kadar bir kopyası.
+- Dosyalar uygulamasından açtığınız dosya, yer gerekene ya da hesap kilitlenene
+  kadar. Başka bir uygulamanın oraya kaydettiği dosya, hesap kilitliyken de,
+  sunucuya ulaşana kadar; uygulama bu kopyayı ayrıca şifrelemez.
 
 Siz kaldırana kadar dururlar. Hesabı kaldırınca telefondan silinir, anahtarları
 da bunu destekleyen sunucularda iptal edilir. Uygulamayı silmek hepsini siler.
@@ -215,6 +226,12 @@ part with the running relay's logs first.
   asks for `https://www.apple.com`. No photo and nothing about you goes there. /
   iOS'ta kamera yedeği internete erişilip erişilmediğini anlamak için
   `https://www.apple.com` adresine sorar. Oraya fotoğraf ya da size ait bilgi gitmez.
+- The Files app on iPhone: the whole server is there only after you turn it on in
+  the app and in Files, and not for an account behind the lock; folders you keep
+  are there also while the account is locked. / iPhone'da Dosyalar uygulaması:
+  sunucunun tamamı yalnız siz hem uygulamada hem Dosyalar'da açınca görünür,
+  kilitli hesapta görünmez; telefonda tuttuğunuz klasörler hesap kilitliyken de
+  oradadır.
 - Permissions: Face ID, only to unlock an account you chose to lock; camera, only
   when you take a photo to upload. / Face ID, yalnız kilitlemeyi seçtiğiniz hesabı
   açmak için; kamera, yalnız yüklemek üzere fotoğraf çekerken.

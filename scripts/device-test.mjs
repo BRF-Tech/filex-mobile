@@ -63,7 +63,8 @@
 //   NO_BACKUP      with --without-backup-apk: the build without the camera
 //                  backup, over the full one: its settings do not have it
 //   then the instrumented test classes (src/androidTest), each in a process
-//   of its own: DocumentsProviderTest, ServerFilesTest, TwoWaySyncTest,
+//   of its own: DocumentsProviderTest, ServerFilesTest,
+//   SaveHandOverTest, TwoWaySyncTest,
 //   NotificationsTest, DeleteGuardTest, FolderKeyTest, BackupTest, UploadTest, PushTest,
 //   LockTest and LockAfterRestartTest
 //
@@ -88,7 +89,7 @@ import { spot, webview } from './lib/webview.mjs';
 import { pushServer, sealPush } from './lib/push-server.mjs';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'ServerFilesTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
+  'DocumentsProviderTest', 'ServerFilesTest', 'SaveHandOverTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 /** Words the build without the camera backup shows nowhere. */

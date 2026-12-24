@@ -206,6 +206,33 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(ended, .revoked)
     }
 
+    /// Storages that refuse the phone do not keep the others' changes from it.
+    func testAStorageThatFailsHoldsUpNoOther() async throws {
+        let minted = try await client.mint(label: "ios tests others", verbs: "read", folder: "Files://")
+        var clients = ["Files": ServerClient(server: Self.server, token: minted.token)]
+        // Gone through in no set order: with many, one comes first.
+        for number in 1...12 { clients["Gone\(number)"] = ServerClient(server: Self.server, token: "no-key") }
+        let place = ServerPlace(number: 2, account: "t", server: Self.server, storages: clients.keys.map { .init(name: $0, keyName: "-", keyId: 0) })
+        let session = try FolderSession(place: place, clients: clients, in: home)
+        try await session.open(FolderTree.root)
+        var tree = await session.snapshot
+        var at = try XCTUnwrap(tree.child(of: FolderTree.root, named: "Files"))
+        for name in String(folder.dropFirst("Files://".count)).split(separator: "/").map(String.init) {
+            try await session.open(at.id)
+            tree = await session.snapshot
+            at = try XCTUnwrap(tree.child(of: at.id, named: name), name)
+        }
+        try await session.open(at.id)
+        try await client.upload(file("n", Data("new".utf8)), as: "new.txt", into: folder, expect: "none")
+        do {
+            try await session.refresh()
+            XCTFail("nobody hears of the storages that failed")
+        } catch let error as ServerError { XCTAssertEqual(error, .refused) }
+        tree = await session.snapshot
+        XCTAssertNotNil(tree.child(of: at.id, named: "new.txt"))
+        _ = await clients["Files"]?.revokeSelf()
+    }
+
     private func contents(_ folder: String) async throws -> [Data] {
         var all: [Data] = []
         for file in try await client.list(folder) where !file.isFolder { all.append(try await bytes(ServerPath.join(folder, file.name))) }

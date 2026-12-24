@@ -92,6 +92,18 @@ export interface FilesAppState {
   enabled: boolean;
 }
 
+/** A file another app saved through the Files app that the server does not have yet. Android; iOS keeps such files itself. */
+export interface WaitingSave {
+  id: string;
+  name: string;
+  path: string;
+  /** The app stopped before it was through: it goes beside the file. */
+  unfinished: boolean;
+  /** The server said no: it waits for the person. */
+  refused: boolean;
+  made: number;
+}
+
 /** The uploads going on in the background, of every account together. */
 export interface UploadState {
   active: boolean;
@@ -241,6 +253,12 @@ export interface FilexNativePlugin {
   getFilesApp(options: { account: string }): Promise<FilesAppState>;
   /** On iOS it mints a key per storage and says how to turn the place on; code `locked`, `refused`, `forbidden` or `unreachable`. */
   setFilesApp(options: { account: string; enabled: boolean }): Promise<FilesAppState>;
+  waitingSaves(options: { account: string }): Promise<{ saves: WaitingSave[] }>;
+  /** Sends what waits now, the refused ones too. */
+  retrySaves(): Promise<void>;
+  dropSave(options: { account: string; serverUrl: string; id: string }): Promise<void>;
+  /** A copy to where the person says, through the system's save dialog; `saved: false` when they turned back. */
+  exportSave(options: { account: string; serverUrl: string; id: string; name: string }): Promise<{ saved: boolean }>;
   getPush(options: { accountId: string }): Promise<PushState>;
   /** Registers this phone with the account's server, or takes it off there. */
   setPush(options: { accountId: string; enabled: boolean }): Promise<PushState>;

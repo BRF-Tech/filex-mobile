@@ -13,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import sh.brf.filex.transfer.ServerException
 
 /** Saves made through the Files app that wait for the server, and its listing. */
 class EditsTest {
@@ -59,11 +60,75 @@ class EditsTest {
         val closed = before.begin(me, doc, "3:1", null).also { it.content.writeText("closed"); before.close(it) }
         val open = before.begin(me, RemotePath.parse("Files://b.txt"), "3:1", null).also { it.content.writeText("half") }
         val after = Edits(home) { now }
+        val untouched = before.begin(me, doc, "3:1", null)
         assertEquals(listOf(closed.id), after.ready())
         assertTrue(after.anyOpen())
         now += 120_000
-        assertEquals(listOf(closed.id, open.id), after.ready())
+        assertEquals("nothing was written into the third", listOf(closed.id, open.id), after.ready())
         assertFalse(after.anyOpen())
+        assertNull(after.read(untouched.id))
+        assertFalse("closed by its app: whole", after.read(closed.id)!!.doubt)
+        assertTrue("cut off in the middle", after.read(open.id)!!.doubt)
+        assertNull("half a file is not what the file holds", after.latest(me, RemotePath.parse("Files://b.txt")))
+    }
+
+    @Test
+    fun anUnfinishedSaveIsKeptApartAndAnEmptyOneNotAtAll() {
+        val edits = Edits(home)
+        val empty = edits.begin(me, doc, "3:1", null)
+        assertFalse(edits.abandon(empty))
+        assertNull(edits.read(empty.id))
+        val same = edits.begin(me, doc, "3:1", File(home, "from").apply { writeText("abc") })
+        assertFalse(edits.abandon(same))
+        val half = edits.begin(me, doc, "3:1", null).also { it.content.writeText("ha") }
+        assertTrue(edits.abandon(half))
+        assertNull(edits.latest(me, doc))
+        assertEquals(listOf(half.id), edits.waiting(me).map { it.id })
+        val name = ServerFiles.unfinishedName("a (server copy 2026-01-02 03-04).txt", java.time.ZonedDateTime.parse("2026-12-24T18:05:00Z"))
+        assertEquals("a (unfinished copy 2026-12-24 18-05).txt", name)
+        edits.drop(edits.begin(me, doc, "3:1", null))
+        assertEquals("never given to an app: nothing stays", 1, edits.waiting().size)
+        assertFalse(edits.anyOpen())
+    }
+
+    @Test
+    fun whatWaitsGoesAlongToTheAccountsNewId() {
+        val other = AccountId("1b0e4a54-6d0c-3f2f-9d3e-0a2b1c3d4e5f")
+        val edits = Edits(home)
+        val save = edits.begin(me, doc, "3:1", null).also { it.content.writeText("x"); edits.close(it) }
+        edits.refuse(save.id, 403)
+        edits.reassign(me, other)
+        val now = Edits(home).waiting(other).single()
+        assertEquals(save.id, now.id)
+        assertEquals("what is known of it is written down", 403, now.refused)
+        assertTrue(edits.waiting(me).isEmpty())
+    }
+
+    @Test
+    fun onlyWhatMayPassIsTriedAgain() {
+        for (status in listOf(401, 403, 404, 409, 413, 507)) assertEquals(status, ServerFiles.refusal(ServerException(status, "")))
+        for (status in listOf(408, 412, 423, 429, 500, 502, 503)) assertNull("$status", ServerFiles.refusal(ServerException(status, "")))
+        assertNull(ServerFiles.refusal(java.io.IOException("offline")))
+    }
+
+    /** The Files app gives a listing 20 s, and every line of it asks what waits. */
+    @Test
+    fun aLargeFileHoldsUpNobodyElse() {
+        val edits = Edits(home)
+        val large = File(home, "large").also { file -> java.io.RandomAccessFile(file, "rw").use { it.setLength(1L shl 30) } }
+        val began = java.util.concurrent.CountDownLatch(1)
+        var longest = 0L
+        val app = Thread { began.countDown(); edits.close(edits.begin(me, doc, "3:1", large)) }.apply { start() }
+        began.await()
+        val from = System.nanoTime()
+        while (app.isAlive) {
+            val at = System.nanoTime()
+            edits.latest(me, doc)
+            longest = maxOf(longest, System.nanoTime() - at)
+            Thread.sleep(5)
+        }
+        println("copying and hashing 1 GB took ${(System.nanoTime() - from) / 1_000_000} ms, the longest wait meanwhile ${longest / 1_000_000} ms")
+        assertTrue("waited ${longest / 1_000_000} ms", longest < 1_000_000_000)
     }
 
     @Test
@@ -90,5 +155,10 @@ class EditsTest {
         assertTrue(folder.readOnly)
         assertFalse(folder.encrypted)
         assertTrue(read("""{"files":[],"e2e_vault_root":"Files://Docs"}""").encrypted)
+
+        val mixed = read("""{"files":[{"basename":"mine","perm":"editor"},{"basename":"theirs","perm":"viewer"},{"basename":"no","perm":"none"},{"basename":"as the folder"}],"perm":"viewer"}""")
+        assertEquals(listOf(true, false, false, false), mixed.entries.map { it.writable })
+        assertFalse(mixed.takes)
+        assertTrue("an older server names no level", folder.writable)
     }
 }
