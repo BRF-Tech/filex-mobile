@@ -99,7 +99,7 @@ async function share(locale, first, readGate, takes = true, background = undefin
     async addListener(event, fn) { assert.equal(event, 'shared'); notify = fn; },
   };
   const client = load('share', {
-    './strings': load('strings', {}, { navigator: { language: locale } }),
+    './strings': load('strings', { './own-texts': load('own-texts') }, { navigator: { language: locale } }),
     './native': { FilexNative: bridge, hasNative: () => true },
     '@capacitor/core': { Capacitor: { convertFileSrc: path => `cache:${path}` } },
   }, {

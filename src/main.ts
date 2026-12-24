@@ -29,7 +29,7 @@ import { storagePath } from './folder-path';
 import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
-import { phoneLanguages, s, speak, spokenCode, type Language } from './strings';
+import { ownNow, phoneLanguages, s, speak, spokenCode, type Language } from './strings';
 import { adoptExplorerTheme, followSystemTheme, syncBars } from './theme';
 import './style.css';
 
@@ -358,9 +358,9 @@ function adopt(language: Language | null): void {
   sayShareAgain();
   if (!hasNative()) return;
   if (current) void settings.name();
-  const own = `mobile.${Capacitor.getPlatform()}.`;
-  const strings = Object.fromEntries(Object.entries(language?.strings ?? {})
-    .filter(([key]) => key.startsWith(own)).map(([key, text]) => [key.slice(own.length), text]));
+  const side = `${Capacitor.getPlatform()}.`;
+  const all = [...Object.entries(language?.strings ?? {}).map(([key, text]) => [key.slice('mobile.'.length), text]), ...Object.entries(ownNow())];
+  const strings = Object.fromEntries(all.filter(([key]) => key.startsWith(side)).map(([key, text]) => [key.slice(side.length), text]));
   void FilexNative.setLanguage({ code: language?.code ?? '', strings }).catch(() => undefined);
 }
 

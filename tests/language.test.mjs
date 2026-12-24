@@ -20,7 +20,7 @@ const shelf = () => {
   const kept = new Map();
   return { getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) };
 };
-const strings = (...languages) => load('strings', {}, { navigator: { language: languages[0], languages } });
+const strings = (...languages) => load('strings', { './own-texts': load('own-texts') }, { navigator: { language: languages[0], languages } });
 const pack = load('pack-texts', { './own-words': load('own-words'), './strings': strings('en') });
 const locale = (localStorage = shelf()) => load('locale', { './server-url': load('server-url'), './pack-texts': pack }, { localStorage });
 
@@ -165,7 +165,7 @@ test('the way to a question is in the pack\'s words, its answers are the app\'s 
   const words = strings('en');
   const strs = { 'mobile.menuSignOut': 'Abmelden', 'mobile.cancelStep': 'Abbrechen', 'mobile.signOut': 'Weiter', 'mobile.cancel': 'Ja' };
   words.speak({ ...DE, strings: pack.packTexts(strs) });
-  assert.deepEqual([words.s.menuSignOut, words.s.cancelStep, words.s.signOut, words.s.cancel], ['Abmelden', 'Abbrechen', 'Sign out', 'Cancel']);
+  assert.deepEqual([words.s.menuSignOut, words.s.cancelStep, words.s.signOut, words.s.cancel], ['Abmelden', 'Abbrechen', 'Abmelden', 'Abbrechen']);
   const key = id => read('index.html').match(new RegExp(`id="${id}"[^>]*>?[^>]*data-s="(\\w+)"`))?.[1];
   assert.deepEqual(['workspace-signout', 'scan-cancel', 'cancel'].map(key), ['menuSignOut', 'cancelStep', 'cancelStep']);
   // Under a question, and the button that removes the account at once.
@@ -173,6 +173,45 @@ test('the way to a question is in the pack\'s words, its answers are the app\'s 
   const main = read('src/main.ts');
   assert.equal([...main.matchAll(/ask\(s\.confirmSignOut, s\.signOut, 'danger'\)/g)].length, 2);
   assert.doesNotMatch(main, /ask\([^)]*(menuSignOut|cancelStep)/);
+});
+
+test('the app has every text of its own in each language it has them in, with the same names', () => {
+  const { OWN_LANGUAGES, ownTexts } = load('own-texts');
+  const own = ownWords();
+  const { en } = everyText();
+  const keys = Object.keys(en).filter(key => own.has(key.replace(/_one$/, ''))).map(key => key.slice('mobile.'.length)).sort();
+  const names = text => [...text.matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort();
+  assert.deepEqual([...OWN_LANGUAGES], ['de', 'es', 'fr']);
+  for (const code of OWN_LANGUAGES) {
+    const texts = ownTexts(code);
+    assert.deepEqual(Object.keys(texts).sort(), keys, code);
+    for (const [key, text] of Object.entries(texts)) {
+      assert.deepEqual(names(text), names(en[`mobile.${key}`]), `${code} ${key}`);
+      assert.doesNotMatch(text, /[\u2013\u2014]/, `${code} ${key}`);
+      if (!['android.live_insecure', 'ios.live_insecure'].includes(key)) assert.notEqual(text, en[`mobile.${key}`], `${code} ${key}`);
+      // The native sides hold them to the same limit as a pack's.
+      assert.ok(text.length <= en[`mobile.${key}`].length * 4 + 100, `${code} ${key}`);
+    }
+  }
+  assert.equal(ownTexts('de-AT').signOut, 'Abmelden');
+  for (const none of ['en', 'tr', 'ar', '', 'constructor']) assert.deepEqual({ ...ownTexts(none) }, {}, none);
+});
+
+test('a question is in the language of the account, else in the phone\'s, whatever the rest is in', () => {
+  const words = strings('fr-FR', 'en-US');
+  assert.equal(words.s.title, 'Connect to your filex');
+  assert.equal(words.s.consentYes, 'Se connecter');
+  assert.equal(words.ownNow()['android.unlock'], 'Déverrouiller filex');
+  words.speak({ code: 'de-at', rtl: false, strings: {} });
+  assert.equal(words.s.signOut, 'Abmelden');
+  assert.equal(words.s.savesLost(1), '1 von Ihnen gespeicherte Datei ist nur auf diesem Telefon und noch nicht auf dem Server. Beim Abmelden wird sie gelöscht.');
+  words.speak({ code: 'ar', rtl: true, strings: {} });
+  assert.equal(words.s.signOut, 'Sign out');
+  words.speak({ code: 'tr', rtl: false, strings: {} });
+  assert.equal(words.s.signOut, 'Çıkış yap');
+  assert.equal(strings('en-US', 'de-DE').s.signOut, 'Sign out');
+  assert.equal(strings('ja-JP').s.signOut, 'Sign out');
+  assert.match(read('src/main.ts'), /function adopt\([^]*?Object\.entries\(ownNow\(\)\)[^]*?setLanguage/);
 });
 
 test('a new text that asks, warns or deletes is decided on: a pack\'s, or the app\'s own', () => {
@@ -221,7 +260,7 @@ test('the app speaks a pack, and English where the pack has no text', () => {
   assert.equal(words.s.uploaded(1), '1 Datei hochgeladen');
   assert.equal(words.s.uploaded(0), '0 Dateien hochgeladen');
   assert.equal(words.s.serverTooOld('0.1.0', '0.54.0'), 'Mindestens 0.54.0, hier 0.1.0');
-  assert.equal(words.s.signOut, 'Sign out');
+  assert.equal(words.s.signOut, 'Abmelden');
   assert.equal(words.s.shareTitle(1), '1 file to upload');
   assert.equal(words.s.shareTitle(2), '2 files to upload');
   // A pack may word a built-in language its own way.

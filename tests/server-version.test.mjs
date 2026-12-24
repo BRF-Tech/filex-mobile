@@ -108,8 +108,8 @@ test('no release, no capabilities or no answer: told apart, never taken for a pa
 });
 
 test('both languages say which filex the server runs and which the app needs', () => {
-  const en = load('strings', {}, { navigator: { language: 'en-GB' } }).s;
-  const tr = load('strings', {}, { navigator: { language: 'tr-TR' } }).s;
+  const en = load('strings', { './own-texts': load('own-texts') }, { navigator: { language: 'en-GB' } }).s;
+  const tr = load('strings', { './own-texts': load('own-texts') }, { navigator: { language: 'tr-TR' } }).s;
   assert.equal(en.serverTooOld('0.53.0', '0.54.0'),
     'This server runs filex 0.53.0. The app needs filex 0.54.0 or later: ask the server administrator to update it.');
   assert.equal(tr.serverTooOld('0.53.0', '0.54.0'),

@@ -1,11 +1,14 @@
+import { OWN_LANGUAGES, ownTexts } from './own-texts';
+
 /**
  * The app's own sentences (connect, waiting, settings, share bar). Everything
  * inside the file view is the explorer's.
  *
  * English and Turkish are here. Any other language comes from the server's
  * language pack, as the file view's does (src/locale.ts), under the same key
- * after "mobile."; a text the pack lacks is said in English, and so are the
- * ones no pack may change (src/own-words.ts). A `{name}` is
+ * after "mobile."; a text the pack lacks is said in English. The ones no pack
+ * may change (src/own-words.ts) are the app's own in every language
+ * (src/own-texts.ts), else English. A `{name}` is
  * filled in, and a key with a number has one text per plural form of its
  * language: `<key>_one`, `<key>_few` and so on, the plain key for the rest.
  * The last number of the text picks the form.
@@ -484,6 +487,17 @@ export function phoneLanguages(): readonly string[] {
   return navigator.languages?.length ? navigator.languages : [navigator.language || 'en'];
 }
 
+/**
+ * The app's own answers and questions in the language it speaks, by the key
+ * after "mobile.". With no account to ask, in the first of the phone's
+ * languages the app has them in, also where the rest is English: a person
+ * reads what they agree to.
+ */
+export function ownNow(): Readonly<Record<string, string>> {
+  const known = ['en', 'tr', ...OWN_LANGUAGES];
+  return ownTexts(language.code || (phoneLanguages().map((tag) => tag.toLowerCase().split(/[-_]/)[0]).find((code) => known.includes(code)) ?? ''));
+}
+
 function form(code: string, count: number): string {
   try {
     return new Intl.PluralRules(code).select(count);
@@ -494,7 +508,8 @@ function form(code: string, count: number): string {
 
 function make(): Strings {
   const code = spokenCode();
-  const own = (key: string): string | undefined => language.strings[PREFIX + key] ?? BUILT_IN[code]?.[key];
+  const mine = ownNow();
+  const own = (key: string): string | undefined => mine[key] ?? language.strings[PREFIX + key] ?? BUILT_IN[code]?.[key];
   const say = (key: string, names: string[], values: (string | number)[]): string => {
     const count = values.filter((value) => typeof value === 'number').pop() as number | undefined;
     const pick = (table: (key: string) => string | undefined, lang: string) => (
