@@ -1,0 +1,31 @@
+# GitHub now and then has no Mac free for a job: it waits fifteen minutes,
+# ends as cancelled without a single step, and the run is red with nothing
+# wrong in the commit. This starts those jobs again; a job that did run and
+# failed stays as it is.
+name: ios-again
+
+on:
+  workflow_run:
+    workflows: [ios]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+jobs:
+  again:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sh scripts/ci/run-again.sh "$REPO" "$RUN" "$ATTEMPT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
