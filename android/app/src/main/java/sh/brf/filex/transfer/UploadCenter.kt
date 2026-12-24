@@ -108,6 +108,7 @@ class UploadCenter private constructor(private val context: Context) {
 
     /** Asks the server about the folder first: nothing is taken from the page that could not go there. */
     private fun enqueue(account: String, server: String, token: String, path: String, files: () -> List<Incoming>): JSObject = runBlocking {
+        val since = sync.signOuts(account)
         val client = FilexClient(
             FilexClient.Config(baseUrl = server, tokenProvider = { token }, userAgent = sync.userAgent, okHttp = sync.http),
         )
@@ -125,7 +126,7 @@ class UploadCenter private constructor(private val context: Context) {
         } catch (error: IOException) {
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
-        val id = sync.ensureAccount(account, server, token)
+        val id = sync.ensureAccount(account, server, token, since = since)
         sweepKeys(account, token)
         val taken = keys.withLock {
             val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() && sync.keys.read(id.value, it.slot, server) != null }?.slot

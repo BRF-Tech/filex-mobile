@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -272,6 +273,43 @@ class ServerFilesTest {
             assertNull("its address", sync.server(id))
             signedInHere(account, person.token, address)
             assertNotEquals("signed in again: another id", id, sync.accountId(account))
+        } finally {
+            signedOut.countDown()
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** The same for an account's very first use here, which has no id to tell by. */
+    @Test
+    fun signedOutDuringItsFirstUseAnAccountIsNotWritten() {
+        val person = Person.create("first")
+        val asked = CountDownLatch(1)
+        val signedOut = CountDownLatch(1)
+        val server = between { request, pass ->
+            pass().also {
+                if (request.path.orEmpty().contains("/api/auth/me")) {
+                    asked.countDown()
+                    signedOut.await(60, TimeUnit.SECONDS)
+                }
+            }
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val sync = DeviceEnv.sync
+            assertNull(sync.accountId(account))
+            val first = Thread { runCatching { runBlocking { sync.ensureAccount(account, address, person.token) } } }.apply { start() }
+            assertTrue("the server is asked who it is", asked.await(60, TimeUnit.SECONDS))
+            sync.forget(account, person.token)
+            signedOut.countDown()
+            first.join(60_000)
+            assertFalse(first.isAlive)
+            assertNull("its id", sync.accountId(account))
+            assertTrue("no row", runBlocking { sync.database.accountDao().observeAll().first() }.none { it.serverUrl == address })
+            val again = runBlocking { sync.ensureAccount(account, address, person.token) }
+            assertEquals("signed in again it works at once", again, sync.accountId(account))
+            assertNotNull(runBlocking { sync.database.accountDao().get(again) })
         } finally {
             signedOut.countDown()
             runCatching { DeviceEnv.sync.forget(account, person.token) }

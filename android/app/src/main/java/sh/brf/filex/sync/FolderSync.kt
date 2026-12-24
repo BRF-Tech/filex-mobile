@@ -28,6 +28,7 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -80,6 +81,12 @@ class FolderSync private constructor(context: Context) {
     /** An account's rows are written and taken away one at a time. */
     private val accounts = Mutex()
 
+    /** How often each account was signed out since this process began: an account without an id yet has nothing else to tell by. */
+    private val signOuts = ConcurrentHashMap<String, Int>()
+
+    /** Taken before a longer piece of work for the account, for [ensureAccount]. */
+    fun signOuts(account: String): Int = signOuts[account] ?: 0
+
     fun accountId(account: String): AccountId? =
         registry.get("id." + digest(account))?.let { runCatching { AccountId(it) }.getOrNull() }
 
@@ -127,11 +134,17 @@ class FolderSync private constructor(context: Context) {
 
     /**
      * The page's account in the engine's database, made on first use from
-     * `/api/auth/me`. [known]: the id the caller works for. ⚠ The person can
-     * sign out while the server answers: nothing of the account is written
-     * after that.
+     * `/api/auth/me`. [known]: the id the caller works for; [since]: the
+     * [signOuts] when it began. ⚠ The person can sign out while the server
+     * answers: nothing of the account is written after that.
      */
-    internal suspend fun ensureAccount(account: String, server: String, token: String, known: AccountId? = accountId(account)): AccountId {
+    internal suspend fun ensureAccount(
+        account: String,
+        server: String,
+        token: String,
+        known: AccountId? = accountId(account),
+        since: Int = signOuts(account),
+    ): AccountId {
         if (known != null && database.accountDao().get(known) != null) return known
         val me = try {
             FilexClient(
@@ -147,7 +160,7 @@ class FolderSync private constructor(context: Context) {
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
         return accounts.withLock {
-            if (accountId(account) != known) throw FolderSyncException("failed", "the account was signed out meanwhile")
+            if (accountId(account) != known || signOuts(account) != since) throw FolderSyncException("failed", "the account was signed out meanwhile")
             writeAccount(account, server, me, known)
         }
     }
@@ -383,6 +396,7 @@ class FolderSync private constructor(context: Context) {
         var revoked = 0
         var left = 0
         accounts.withLock {
+            signOuts[account] = signOuts(account) + 1
             val id = accountId(account)
             if (id == null) {
                 LocalNetwork.forget(context, account)
