@@ -25,7 +25,7 @@
 // over for the two example names. Each step prints NAME=pass|fail, the last
 // line RESULT=pass|fail; pictures go to DIR.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shown, signInWithTestBrowser, sleep,
@@ -59,17 +59,7 @@ if (sdk < 37) {
   process.exit(2);
 }
 
-/** The emulator takes the picture itself: `screencap` ends with the same assertion as in settle(). */
-function picture(name) {
-  const into = join(args.out, 'shot');
-  rmSync(into, { recursive: true, force: true });
-  mkdirSync(into);
-  const said = adb('emu', 'screenrecord', 'screenshot', into);
-  const [file] = readdirSync(into);
-  if (file) renameSync(join(into, file), join(args.out, `${name}.png`));
-  else console.log(`PICTURE=none ${name}: ${(said.out + said.err).trim()}`);
-  rmSync(into, { recursive: true, force: true });
-}
+const picture = (name) => writeFileSync(join(args.out, `${name}.png`), dev.screenshot());
 const visible = (id) => (nodes) => { const n = byId(id)(nodes); return shown(n) && n; };
 const start = () => sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
 const granted = () => new RegExp(`${PERMISSION}: granted=true`).test(sh('dumpsys', 'package', APP));
@@ -94,16 +84,9 @@ async function step(name, fn) {
   }
 }
 
-/** Installs; a freshly started Android 17 emulator restarts its own services once in a while. */
-async function install(apk, ...flags) {
-  let r;
-  for (let tries = 0; tries < 6; tries++) {
-    r = adb('install', ...flags, apk);
-    if (r.code === 0 && /Success/.test(r.out)) return;
-    if (!/Broken pipe|find service|DeadObject|device offline/i.test(r.out + r.err)) break;
-    await sleep(15000);
-  }
-  throw new Error(`install ${apk}: ${(r.out + r.err).trim()}`);
+function install(apk, ...flags) {
+  const r = adb('install', ...flags, apk);
+  if (r.code !== 0 || !/Success/.test(r.out)) throw new Error(`install ${apk}: ${(r.out + r.err).trim()}`);
 }
 
 async function inPage(work) {
@@ -139,45 +122,6 @@ async function files() {
   });
 }
 
-/**
- * The Android 17 image ends its own screen or system service (and with it
- * every app) each time something reads the screen's pixels: an assertion in
- * the emulator's graphics driver, "!hasReadColorBufferDma". Two things do by
- * themselves: the colours behind the gesture bar, so the three-button bar is
- * turned on, and the picture of an app that leaves the screen, so those are
- * turned off, which counts from the next start of the system. Waits until it
- * stays up.
- */
-async function settle() {
-  const bar = 'com.android.internal.systemui.navbar.threebutton';
-  const noPictures = 'android:bool/config_disableTaskSnapshots';
-  const end = Date.now() + 6 * 60000;
-  const set = () => /^true/m.test(sh('cmd', 'overlay', 'lookup', 'android', noPictures))
-    && new RegExp(`\\[x\\] ${bar.replaceAll('.', '\\.')}`).test(sh('cmd', 'overlay', 'list'));
-  while (!set()) {
-    if (Date.now() > end) throw new Error(`the emulator's settings do not hold: ${sh('cmd', 'overlay', 'lookup', 'android', noPictures).trim()}`);
-    sh('cmd', 'overlay', 'enable-exclusive', '--category', bar);
-    sh(`su 0 cmd overlay fabricate --target android --name fxtest ${noPictures} 0x12 0x1`);
-    sh('su 0 cmd overlay enable --user 0 com.android.shell:fxtest');
-    await sleep(3000);
-  }
-  sh("su 0 sh -c 'stop; sleep 2; start'");
-  let pid = '';
-  let since = Date.now();
-  while (Date.now() < end) {
-    await sleep(5000);
-    const now = `${sh('pidof', 'surfaceflinger').trim()} ${sh('pidof', 'system_server').trim()}`;
-    if (now !== pid || !/^package:/.test(sh('pm', 'path', 'android').trim()) || sh('getprop', 'sys.boot_completed').trim() !== '1') {
-      pid = now;
-      since = Date.now();
-    } else if (Date.now() - since > 30000) {
-      if (!set()) throw new Error('the emulator lost its settings');
-      return;
-    }
-  }
-  throw new Error('the emulator does not stay up');
-}
-
 /** WIFI or MOBILE: the network the phone uses now. */
 const transport = () => {
   const text = sh('dumpsys', 'connectivity');
@@ -197,7 +141,6 @@ async function toWifi() {
 }
 
 async function prepare() {
-  await settle();
   sh('svc', 'power', 'stayon', 'true');
   sh('settings', 'put', 'secure', 'autofill_service', 'null');
   sh('settings', 'put', 'global', 'private_dns_mode', 'off');
@@ -213,8 +156,8 @@ async function prepare() {
     await sleep(2000);
   }
   await api.createUser(await api.login(args['admin-email'], adminPassword), person.email, person.password);
-  await install(args.apk);
-  await install(args['test-apk'], '-t');
+  install(args.apk);
+  install(args['test-apk'], '-t');
   sh('cmd', 'role', 'add-role-holder', '--user', '0', 'android.app.role.BROWSER', TEST_BROWSER);
   sh('pm', 'disable-user', '--user', '0', 'com.android.chrome');
   sh('cmd', 'locale', 'set-app-locales', APP, '--locales', 'en-US');
@@ -297,6 +240,7 @@ if (await step('PREPARE', prepare)) {
   await step('TURKISH', async () => {
     sh('pm', 'clear', APP);
     sh('cmd', 'locale', 'set-app-locales', APP, '--locales', 'tr-TR');
+    sh('cmd', 'uimode', 'night', 'yes');
     start();
     await connect(home);
     await until('why the app needs the local network', visible('ask-yes'), 30);
@@ -308,8 +252,9 @@ if (await step('PREPARE', prepare)) {
     picture('tr-2-refused');
   });
   await step('BACKGROUND', async () => {
+    sh('cmd', 'uimode', 'night', 'no');
     adb('uninstall', APP);
-    await install(args['debug-apk']);
+    install(args['debug-apk']);
     const out = sh('am', 'instrument', '-w', '-r', '-e', 'class', 'sh.brf.filex.device.LocalNetworkTest',
       '-e', 'server', args.server.replace(/\/$/, ''), '-e', 'adminEmail', args['admin-email'], '-e', 'adminPassword', adminPassword,
       `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`);

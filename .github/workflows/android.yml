@@ -235,7 +235,9 @@ jobs:
           arch: x86_64
           ram-size: 4096M
           disk-size: 6000M
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          # Without these two the Android 17 image ends its own services each
+          # time something reads the screen: a picture, an app that is left.
+          emulator-options: -no-window -gpu swiftshader_indirect -feature GLDirectMem,HasSharedSlotsHostMemoryAllocator -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
           script: node scripts/local-network-test.mjs --serial emulator-5554 --server http://10.0.2.2:5212 --host-server http://127.0.0.1:5212 --admin-email admin@example.org --admin-password-file "$RUNNER_TEMP/server/admin-password" --apk "$RUNNER_TEMP/apks/new-release.apk" --debug-apk "$RUNNER_TEMP/apks/debug.apk" --test-apk "$RUNNER_TEMP/apks/device-tests.apk" --out "$RUNNER_TEMP/local-network"
       - name: Pictures and logs
