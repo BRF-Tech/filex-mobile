@@ -99,7 +99,7 @@ import { pushServer, sealPush } from './lib/push-server.mjs';
 import qrcode from 'qrcode-generator';
 
 const CLASSES = [
-  'DocumentsProviderTest', 'ServerFilesTest', 'SaveHandOverTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
+  'DocumentsProviderTest', 'ServerFilesTest', 'SaveHandOverTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'KeyRaceTest', 'PushTest',
   'LockTest', 'LockAfterRestartTest',
 ];
 /** Words the build without the camera backup shows nowhere. */

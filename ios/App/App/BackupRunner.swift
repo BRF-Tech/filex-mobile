@@ -216,6 +216,7 @@ extension FilexNativePlugin {
         answer(call) { [self] in
             let account = call.getString("accountId") ?? ""
             let session = try session(call, "accountId")
+            let since = SignOuts.shared.count(account)
             guard call.getBool("enabled") == true else {
                 _ = await BackupRunner.shared.turnOff(account, token: session.token)
                 return try await backupState(account)
@@ -227,6 +228,7 @@ extension FilexNativePlugin {
             let client = ServerClient(server: session.server, token: session.token)
             var entry = shelf.read()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
             await BackupRunner.shared.stop(account)
+            var made: (token: String, id: Int64?)?
             if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
                 try await client.makeFolders(folder)
                 let place = try await client.look(folder)
@@ -239,7 +241,7 @@ extension FilexNativePlugin {
                     // Another folder has none of the photos yet.
                     try BackupLedger().forget(account)
                 }
-                try SharedKeychain.save(Data(key.token.utf8), as: entry.keyName)
+                made = key
                 entry.keyId = key.id
                 entry.folder = folder
             }
@@ -249,7 +251,16 @@ extension FilexNativePlugin {
             entry.enabled = true
             entry.state = "idle"
             entry.resumable = await client.takesSystemUploads() ?? false
-            try shelf.change { $0.put(entry) }
+            let now = entry, key = made
+            do {
+                try SignOuts.shared.keep(account, since: since) {
+                    if let key { try SharedKeychain.save(Data(key.token.utf8), as: now.keyName) }
+                    try shelf.change { $0.put(now) }
+                }
+            } catch {
+                if let key { await FolderDomains.giveBack(key, session) }
+                throw error
+            }
             BackupRunner.shared.startAutomatic()
             return try await backupState(account)
         }

@@ -159,10 +159,31 @@ class FolderSync private constructor(context: Context) {
             if ((error as? FilexApiException)?.status == 401) throw FolderSyncException("refused", "the server did not accept the account's key")
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
+        // [forget] counts before it takes anything away, and once more with the rows.
         return accounts.withLock {
             if (accountId(account) != known || signOuts(account) != since) throw FolderSyncException("failed", "the account was signed out meanwhile")
             writeAccount(account, server, me, known)
         }
+    }
+
+    /**
+     * What was made for the account while the server was asked is written down
+     * by [work], unless the person signed out [since]: [forget] takes away what
+     * was written before it began, and nothing is written after. A key that was
+     * [minted] meanwhile is given back. ⚠ Sign-out waits for [work]: nothing
+     * slow, and no server, in it.
+     */
+    internal suspend fun <T> whileSignedIn(
+        account: String,
+        since: Int,
+        server: String,
+        token: String,
+        minted: FolderCredentials.Minted? = null,
+        work: suspend () -> T,
+    ): T {
+        accounts.withLock { if (signOuts(account) == since) return work() }
+        if (minted != null) credentials.revoke(server, minted.token, minted.id, token)
+        throw FolderSyncException("failed", "the account was signed out meanwhile")
     }
 
     private suspend fun writeAccount(account: String, server: String, me: Account, known: AccountId?): AccountId {
@@ -229,21 +250,23 @@ class FolderSync private constructor(context: Context) {
     fun keep(account: String, server: String, token: String, path: String, device: String): JSObject = runBlocking {
         val folder = runCatching { RemotePath.parse(path) }.getOrNull()
             ?: throw FolderSyncException("failed", "not a folder path")
-        val id = ensureAccount(account, server, token)
+        val since = signOuts(account)
+        val id = ensureAccount(account, server, token, since = since)
         val entry = RemoteEntry(folder, EntryType.DIR, size = 0, lastModified = 0, nodeId = 0, mimeType = null, thumbUrl = null)
         val result = JSObject()
         when (val pinned = pins.pin(id, entry)) {
             is PinResult.AlreadyPinned -> {
-                if (keys.read(id.value, pinned.pinId, server) == null) mintFor(id, pinned.pinId, server, token, folder, device)
+                if (keys.read(id.value, pinned.pinId, server) == null) mintFor(account, since, id, pinned.pinId, server, token, folder, device)
                 result.put("outcome", "already").put("pinId", pinned.pinId)
             }
             is PinResult.CoveredByParent -> result.put("outcome", "covered").put("parent", pinned.parentPath)
             is PinResult.Error -> throw FolderSyncException("failed", pinned.message)
             is PinResult.Pinned -> {
                 try {
-                    mintFor(id, pinned.pinId, server, token, folder, device)
+                    mintFor(account, since, id, pinned.pinId, server, token, folder, device)
                 } catch (error: Exception) {
-                    pins.unpin(id, pinned.pinId, discardLocalChanges = true)
+                    // Signed out meanwhile, the folder is gone already.
+                    try { pins.unpin(id, pinned.pinId, discardLocalChanges = true) } catch (gone: Exception) { error.addSuppressed(gone) }
                     throw error
                 }
                 // Folders inside this one are synced with it from now on: their keys go.
@@ -257,9 +280,9 @@ class FolderSync private constructor(context: Context) {
         result
     }
 
-    private fun mintFor(id: AccountId, pinId: Long, server: String, token: String, folder: RemotePath, device: String) {
+    private suspend fun mintFor(account: String, since: Int, id: AccountId, pinId: Long, server: String, token: String, folder: RemotePath, device: String) {
         val minted = credentials.mint(server, token, folder, FolderCredentials.label(device, folder))
-        keys.put(id.value, pinId, server, minted.token, minted.id)
+        whileSignedIn(account, since, server, token, minted) { keys.put(id.value, pinId, server, minted.token, minted.id) }
     }
 
     /** Revokes a folder's key where it can and forgets it here, with the folder's work and notifications. */
@@ -348,10 +371,11 @@ class FolderSync private constructor(context: Context) {
 
     /** A new key for a folder whose key the server no longer accepts. */
     fun resume(account: String, server: String, token: String, pinId: Long, device: String) = runBlocking {
+        val since = signOuts(account)
         val id = accountId(account) ?: throw FolderSyncException("failed", "unknown account")
         val pin = folderPins(id).firstOrNull { it.id == pinId } ?: throw FolderSyncException("failed", "unknown folder")
         keys.read(id.value, pinId, server)?.let { old -> credentials.revoke(server, old.token, old.serverId, token) }
-        mintFor(id, pinId, server, token, RemotePath.parse(pin.remotePath), device)
+        mintFor(account, since, id, pinId, server, token, RemotePath.parse(pin.remotePath), device)
         notifier.clear(pinId, SyncNotifier.Problem.KEY)
         pins.markQueued(id, pinId)
         FolderSchedule.enqueue(context, id, pinId, RunMode.MANUAL, replaceWhenIdle = true)
@@ -389,6 +413,8 @@ class FolderSync private constructor(context: Context) {
 
     /** Sign-out: every folder key revoked where the server can, the copies and the account's rows gone. */
     fun forget(account: String, token: String?): JSObject = runBlocking {
+        // From here on nothing that is still being made for the account is written down (whileSignedIn).
+        accounts.withLock { signOuts[account] = signOuts(account) + 1 }
         // The camera backup and the uploads stop first: their keys are among the account's below.
         BackupCenter.get(context).forget(account)
         UploadCenter.get(context).forget(account)

@@ -28,15 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -190,23 +182,6 @@ class ServerFilesTest {
         } finally {
             person.forgetHere()
         }
-    }
-
-    /** The test server behind another address, with [answer] deciding what comes back. */
-    private fun between(answer: (RecordedRequest, () -> MockResponse) -> MockResponse) = MockWebServer().apply {
-        val behind = OkHttpClient()
-        dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse = answer(request) {
-                val body = request.body.readByteArray().takeIf { request.method in setOf("POST", "PUT") }?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
-                val ask = Request.Builder().url(DeviceEnv.server + request.path).method(request.method!!, body)
-                for (name in listOf("Authorization", "User-Agent", "Content-Range")) request.getHeader(name)?.let { ask.header(name, it) }
-                behind.newCall(ask.build()).execute().use { reply ->
-                    MockResponse().setResponseCode(reply.code).setHeader("Content-Type", reply.header("Content-Type") ?: "application/json")
-                        .setBody(Buffer().write(reply.body.bytes()))
-                }
-            }
-        }
-        start()
     }
 
     /** The upload got through and the answer after it did not: the next try finds the copy, and makes no other. */

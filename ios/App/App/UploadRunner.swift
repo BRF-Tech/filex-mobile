@@ -59,6 +59,7 @@ actor UploadRunner {
 
     /// Takes the files over. Throws with nothing taken when they could not go there.
     func take(_ files: [URL], _ session: FilexNativePlugin.Session, to shown: String, device: String) async throws -> Int {
+        let since = SignOuts.shared.count(session.account)
         let client = ServerClient(server: session.server, token: session.token)
         let folder = try await client.place(shown)
         let there: ServerClient.Folder
@@ -67,15 +68,33 @@ actor UploadRunner {
         if there.readOnly { throw ServerError.forbidden }
         guard !files.isEmpty else { return 0 }
         let shelf = try Self.shelf()
+        var made: (token: String, id: Int64?)?
         var key = shelf.read().rows.first { $0.account == session.account && $0.folder == folder }.map { ($0.key, $0.keyId) }
         if key == nil || SharedKeychain.load(key?.0 ?? "") == nil {
-            let made = try await client.mint(label: KeyLabel.make("upload", device: device, folder: folder), verbs: "read,write", folder: folder, days: 30)
-            let name = "upload." + UUID().uuidString
-            try SharedKeychain.save(Data(made.token.utf8), as: name)
-            key = (name, made.id)
+            let minted = try await client.mint(label: KeyLabel.make("upload", device: device, folder: folder), verbs: "read,write", folder: folder, days: 30)
+            key = ("upload." + UUID().uuidString, minted.id)
+            made = minted
         }
         guard let key else { throw ServerError.failed(0) }
-        let box = try Self.outbox()
+        do {
+            try SignOuts.shared.keep(session.account, since: since) {
+                if let made { try SharedKeychain.save(Data(made.token.utf8), as: key.0) }
+                try Self.put(files, session, folder: folder, key: key, on: shelf)
+            }
+        } catch {
+            if let made {
+                SharedKeychain.delete(key.0)
+                await FolderDomains.giveBack(made, session)
+            }
+            throw error
+        }
+        go(asked: true)
+        return files.count
+    }
+
+    /// The files into the outbox, and onto the list.
+    private static func put(_ files: [URL], _ session: FilexNativePlugin.Session, folder: String, key: (String, Int64?), on shelf: Shelf<UploadQueue>) throws {
+        let box = try outbox()
         var rows: [UploadQueue.Row] = []
         for file in files {
             let row = UploadQueue.Row(id: UUID().uuidString, account: session.account, server: session.server, folder: folder,
@@ -84,8 +103,6 @@ actor UploadRunner {
             rows.append(row)
         }
         try shelf.change { $0.rows += rows }
-        go(asked: true)
-        return rows.count
     }
 
     private let network = NWPathMonitor()

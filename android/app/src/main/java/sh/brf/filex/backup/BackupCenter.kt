@@ -140,18 +140,22 @@ class BackupCenter private constructor(private val context: Context) {
         }
         val folder = runCatching { RemotePath.parse(wanted.folder) }.getOrNull()
             ?: throw FolderSyncException("failed", "not a folder path")
-        val id = sync.ensureAccount(account, server, token)
+        val since = sync.signOuts(account)
+        val id = sync.ensureAccount(account, server, token, since = since)
+        var minted: FolderCredentials.Minted? = null
         if (!before.enabled || before.folder != folder.toString() || sync.keys.read(id.value, KEY_SLOT, server) == null) {
             prepare(server, token, folder)
             dropKey(id, server, token)
             val label = FolderCredentials.label(Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "camera backup")
-            val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder))
-            sync.keys.put(id.value, KEY_SLOT, server, minted.token, minted.id)
+            minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder))
         }
-        save(account, wanted.copy(folder = folder.toString()))
-        prefs.put(mapOf("error|$account" to null))
-        notifier.outcomeGone(tag(account))
-        BackupSchedule.arm(context, account, settings(account))
+        sync.whileSignedIn(account, since, server, token, minted) {
+            minted?.let { sync.keys.put(id.value, KEY_SLOT, server, it.token, it.id) }
+            save(account, wanted.copy(folder = folder.toString()))
+            prefs.put(mapOf("error|$account" to null))
+            notifier.outcomeGone(tag(account))
+            BackupSchedule.arm(context, account, settings(account))
+        }
     }
 
     /** The folder is there, writable and not encrypted (only the page holds an encrypted folder's key). */
