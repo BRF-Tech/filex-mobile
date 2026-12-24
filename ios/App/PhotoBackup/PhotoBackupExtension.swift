@@ -17,7 +17,8 @@ final class PhotoUploads {
         do {
             let book = try BackupBook.shelf()
             let ledger = try BackupLedger()
-            let accounts = book.read().accounts.filter { $0.enabled && $0.resumable }
+            // Out of reach: iOS asks again. As no accounts, its finished jobs would be let go unnoted.
+            let accounts = try book.current().accounts.filter { $0.enabled && $0.resumable }
             try await settle(accounts, ledger)
             var more = false
             for entry in accounts where !stopped {

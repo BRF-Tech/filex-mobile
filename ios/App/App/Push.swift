@@ -162,7 +162,11 @@ extension FilexNativePlugin {
             let keys = there ?? .new(account: account)
             // Kept before the server has it: a message may come at once.
             try keys.save()
-            try PushAccounts.shelf().change { if !$0.accounts.contains(account) { $0.accounts.append(account) } }
+            do { try PushAccounts.shelf().change { if !$0.accounts.contains(account) { $0.accounts.append(account) } } } catch {
+                // Off stays off: keys left here would count as on at the next start.
+                if there == nil { keys.delete() }
+                throw error
+            }
             return keys
         }
         let mine = keys.privateKey, old = keys.subscription

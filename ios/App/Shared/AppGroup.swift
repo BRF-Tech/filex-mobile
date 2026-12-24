@@ -42,7 +42,7 @@ struct Words: Codable, Equatable {
     var strings: [String: String] = [:]
 
     static var kept: Words { (try? shelf().read()) ?? Words() }
-    static func keep(_ words: Words) throws { try shelf().change { $0 = words } }
+    static func keep(_ words: Words) throws { try shelf().put(words) }
     private static func shelf() throws -> Shelf<Words> { try Shelf("language", empty: Words()) }
 
     func say(_ key: String, _ english: String, _ turkish: String, _ values: [String: String] = [:],
@@ -90,20 +90,37 @@ final class Shelf<Value: Codable> {
         return try JSONDecoder().decode(Value.self, from: data)
     }
 
+    /// What a change starts from: one that is out of reach for now is an error,
+    /// one whose contents make no sense starts afresh.
+    func current() throws -> Value {
+        do { return try written() } catch is DecodingError { return empty }
+    }
+
     @discardableResult
     func change<T>(_ work: (inout Value) throws -> T) throws -> T {
+        try alone {
+            var value = try current()
+            let result = try work(&value)
+            try write(value)
+            return result
+        }
+    }
+
+    /// In place of what was there, whatever it was.
+    func put(_ value: Value) throws { try alone { try write(value) } }
+
+    private func write(_ value: Value) throws {
+        try JSONEncoder().encode(value).write(
+            to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private func alone<T>(_ work: () throws -> T) throws -> T {
         let lock = open(file.path + ".lock", O_CREAT | O_RDWR, 0o600)
         guard lock >= 0 else { throw CocoaError(.fileWriteUnknown) }
         defer { close(lock) }
         guard flock(lock, LOCK_EX) == 0 else { throw CocoaError(.fileLocking) }
         defer { flock(lock, LOCK_UN) }
-        var value: Value
-        // One that is out of reach for now is not written over with an empty one.
-        do { value = try written() } catch is DecodingError { value = empty }
-        let result = try work(&value)
-        try JSONEncoder().encode(value).write(
-            to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        return result
+        return try work()
     }
 
     func remove() {
@@ -132,13 +149,20 @@ enum SharedKeychain {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
-    static func load(_ name: String) -> Data? {
+    static func load(_ name: String) -> Data? { try? find(name) }
+
+    /// Nil when there is none. ⚠ Throws when it is out of reach, as before the phone's first unlock.
+    static func find(_ name: String) throws -> Data? {
         var key = query(name)
         key[kSecReturnData as String] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(key as CFDictionary, &result)
-        if status != errSecSuccess, status != errSecItemNotFound { AppGroup.log.error("keychain: \(status)") }
-        return status == errSecSuccess ? result as? Data : nil
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else {
+            AppGroup.log.error("keychain: \(status)")
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        return result as? Data
     }
 
     static func delete(_ name: String) { SecItemDelete(query(name) as CFDictionary) }

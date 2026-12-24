@@ -144,7 +144,8 @@ actor BackupRunner {
     /// uploads and the app may see the whole library; off otherwise.
     static func switchExtension() async {
         guard #available(iOS 26.1, *) else { return }
-        let accounts = (try? BackupBook.shelf().read().accounts) ?? []
+        // A book that is out of reach does not turn it off.
+        guard let accounts = try? BackupBook.shelf().current().accounts else { return }
         let library = PHPhotoLibrary.shared()
         let want = accounts.contains { $0.enabled && $0.resumable } && PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
         guard want != library.uploadJobExtensionEnabled else { return }
@@ -154,7 +155,8 @@ actor BackupRunner {
     /// Its key ends on the server; what was backed up is remembered, for turning it on again.
     func turnOff(_ account: String, token: String?) async -> ServerClient.Revocation? {
         await stop(account)
-        guard let shelf = try? BackupBook.shelf(), let entry = shelf.read()[account], entry.enabled else { return nil }
+        guard let shelf = try? BackupBook.shelf(), let book = try? shelf.current() else { return .failed }
+        guard let entry = book[account], entry.enabled else { return nil }
         let outcome = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: token)
         try? shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
         await Self.switchExtension()
@@ -164,9 +166,8 @@ actor BackupRunner {
 
     func forget(_ account: String, token: String?) async -> ServerClient.Revocation? {
         let outcome = await turnOff(account, token: token)
-        guard let shelf = try? BackupBook.shelf() else { return outcome }
-        try? shelf.change { $0.drop(account) }
         try? BackupLedger().forget(account)
+        do { try BackupBook.shelf().change { $0.drop(account) } } catch { return .failed }
         return outcome
     }
 }
@@ -237,7 +238,7 @@ extension FilexNativePlugin {
         let account = session.account
         let shelf = try BackupBook.shelf()
         let client = ServerClient(server: session.server, token: session.token)
-        var entry = shelf.read()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
+        var entry = try shelf.current()[account] ?? BackupAccount(account: account, server: session.server, folder: "")
         await BackupRunner.shared.stop(account)
         let before = entry
         var made: (token: String, id: Int64?)?

@@ -75,7 +75,8 @@ struct KeptFolders: Codable {
         try Shelf("folders", empty: KeptFolders(), in: folder)
     }
 
-    static var wifiOnly: Bool { (try? shelf().read().wifiOnly) ?? false }
+    /// Not known now: nothing goes over a paid network.
+    static var wifiOnly: Bool { (try? shelf().current().wifiOnly) ?? true }
 
     mutating func hurry(_ pinId: Int, now: Date = Date()) { hurried[pinId] = now.timeIntervalSince1970 + 600 }
     func waitsForWifi(_ pinId: Int, now: Date = Date()) -> Bool { wifiOnly && (hurried[pinId] ?? 0) < now.timeIntervalSince1970 }

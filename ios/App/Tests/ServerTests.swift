@@ -620,6 +620,145 @@ final class SignOutRaceTests: XCTestCase {
     }
 }
 
+/// The upload list out of reach for a while, as behind the phone's lock.
+final class UploadListTests: XCTestCase {
+    private static let server = ProcessInfo.processInfo.environment["FILEX_SERVER"] ?? ""
+    private static var token = ""
+    private var home: URL!
+    private var folder = ""
+    private var client: ServerClient { ServerClient(server: Self.server, token: Self.token) }
+    private var list: URL { home.appendingPathComponent("uploads.json") }
+
+    /// What the test and the answers share.
+    private final class Notes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isAway = false, uploads = 0, keys = 0
+        var away: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return isAway }
+            set { lock.lock(); isAway = newValue; lock.unlock() }
+        }
+        var counts: (uploads: Int, keys: Int) { lock.lock(); defer { lock.unlock() }; return (uploads, keys) }
+        func count(_ path: String, _ method: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            if path.contains("action=upload") { uploads += 1 }
+            if method == "POST", path == "/api/tokens" { keys += 1 }
+        }
+    }
+
+    override func setUp() async throws {
+        try XCTSkipIf(Self.server.isEmpty, "no filex server (scripts/ios/build.sh test starts one)")
+        if Self.token.isEmpty { Self.token = try await newKey(Self.server) }
+        home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        folder = "Files://Tests/" + UUID().uuidString.prefix(8)
+        try await client.makeFolders(folder)
+    }
+
+    override func tearDown() async throws {
+        guard let home else { return }
+        try? lock(false)
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private func lock(_ away: Bool) throws {
+        try FileManager.default.setAttributes([.posixPermissions: away ? 0 : 0o600], ofItemAtPath: list.path)
+        XCTAssertEqual((try? Data(contentsOf: list)) == nil, away)
+    }
+
+    private func file() throws -> URL {
+        let file = home.appendingPathComponent("one.txt")
+        try Data("one".utf8).write(to: file)
+        return file
+    }
+
+    private func names() async throws -> [String] { try await client.list(folder).map(\.name) }
+
+    /// Uploads fail as without a connection while `away`; `sent` runs when the server has one.
+    private func between(_ notes: Notes, sent: @escaping () throws -> Void = {}) async throws -> Between {
+        try await Between(Self.server) { ask, pass in
+            notes.count(ask.path, ask.method)
+            guard ask.path.contains("action=upload") else { return try await pass() }
+            if notes.away { throw URLError(.networkConnectionLost) }
+            let reply = try await pass()
+            try sent()
+            return reply
+        }
+    }
+
+    private func session(_ between: Between) -> FilexNativePlugin.Session {
+        FilexNativePlugin.Session(account: between.address + "|" + UUID().uuidString, server: between.address, token: Self.token)
+    }
+
+    /// The person started it, and the list cannot be read when it is to go on.
+    func testNothingIsLostWhileTheListIsOutOfReach() async throws {
+        let notes = Notes()
+        notes.away = true
+        let between = try await self.between(notes)
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), from = try self.file()
+        let taken = try await runner.take([from], session(between), to: folder, device: "Test")
+        XCTAssertEqual(taken, 1)
+        let first = await runner.drainOnce(nil).value
+        XCTAssertFalse(first)
+        try lock(true)
+        notes.away = false
+        let tries = notes.counts.uploads
+        let second = await runner.drainOnce(nil).value
+        XCTAssertFalse(second, "it does not say that all is sent")
+        XCTAssertEqual(notes.counts.uploads, tries)
+        try lock(false)
+        let third = await runner.drainOnce(nil).value
+        XCTAssertTrue(third)
+        let there = try await names()
+        XCTAssertEqual(there, ["one.txt"])
+        let left = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows
+        XCTAssertEqual(left, [])
+    }
+
+    /// It went up, and the list cannot be written: not sent again, also by the next start of the app.
+    func testNothingIsSentTwice() async throws {
+        let notes = Notes()
+        notes.away = true
+        let list = self.list
+        let between = try await self.between(notes) { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: list.path) }
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), from = try file()
+        _ = try await runner.take([from], session(between), to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        notes.away = false
+        _ = await runner.drainOnce(nil).value
+        let sent = try await names(), tries = notes.counts.uploads
+        XCTAssertEqual(sent, ["one.txt"])
+        try lock(false)
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home), rows = try shelf.written().rows
+        XCTAssertEqual(rows.count, 1, "the list still names it")
+        let next = await UploadRunner(in: home).drainOnce(nil).value
+        XCTAssertTrue(next)
+        XCTAssertEqual(notes.counts.uploads, tries)
+        let still = try await names(), left = try shelf.written().rows
+        XCTAssertEqual(still, ["one.txt"])
+        XCTAssertEqual(left, [])
+        XCTAssertNil(try SharedKeychain.load(XCTUnwrap(rows.first).key), "its key ended with it")
+    }
+
+    func testAFileIsNotTakenWhileTheListIsOutOfReach() async throws {
+        try Data("{\"rows\":[]}".utf8).write(to: list)
+        try lock(true)
+        let notes = Notes(), between = try await self.between(notes)
+        defer { between.stop() }
+        let from = try file()
+        do {
+            _ = try await UploadRunner(in: home).take([from], session(between), to: folder, device: "Test")
+            XCTFail("taken")
+        } catch { XCTAssertFalse(error is SignOuts.Gone, "\(error)") }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: from.path), "the page still has its file")
+        XCTAssertEqual(notes.counts.keys, 0)
+        let outcomes = await UploadRunner(in: home).forget("nobody", token: nil)
+        XCTAssertEqual(outcomes, [.failed], "a sign-out says that something may be left")
+    }
+}
+
 private func listed(_ domain: NSFileProviderDomain) async throws -> NSFileProviderDomain? {
     try await NSFileProviderManager.domains().first { $0.identifier == domain.identifier }
 }
