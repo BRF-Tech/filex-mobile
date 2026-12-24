@@ -104,6 +104,17 @@ test('the shell is light or dark as the explorer resolves it', () => {
   assert.match(read('index.html'), /localStorage\.getItem\('filex\.thememode'\)/);
 });
 
+test('the page shows the launcher\'s mark, from the one drawing', () => {
+  const svg = read('src/mark.svg');
+  const { MARK_SVG } = load('icons', { './mark.svg?raw': { default: svg, __esModule: true } });
+  for (const [, d] of svg.matchAll(/ d="([^"]+)"/g)) assert.ok(MARK_SVG.includes(d));
+  assert.match(MARK_SVG, /^<svg [^>]*class="mark" viewBox="76 76 360 360"/);
+  assert.match(MARK_SVG, /class="tile"[^>]*fill="var\(--fe-primary, #2f6ceb\)"/);
+  // The images of the launcher and the start screens: scripts/make-icons.py --check, in CI.
+  assert.match(read('scripts/make-icons.py'), /'src\/mark\.svg'/);
+  assert.match(read('.github/workflows/android.yml'), /make-icons\.py --check/);
+});
+
 test('a lock that is not opened is said in words, and a locked account can still leave the phone', () => {
   const strings = read('src/strings.ts');
   for (const key of ['lockTurnedAway', 'lockRefused', 'removeWithoutUnlock', 'removeAnyway', 'lockNotSaved', 'signedOutTitle', 'unreachableTitle', 'retry', 'emptyPinsHint', 'or']) {
