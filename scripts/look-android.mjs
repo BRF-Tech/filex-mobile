@@ -104,7 +104,7 @@ async function typeAddress(value) {
   await keyboardDown();
   await clearSelection();
 }
-/** Two saves of other apps that the server refuses (their folder is not there), as sync/Edits.kt keeps them. For the picture only. */
+/** Two saves of other apps, as sync/Edits.kt keeps them, for the picture. They reach the server later: into Docs, where they move nothing in the list. */
 function waitingSaves() {
   if (!emulator) return;
   const home = `/data/data/${APP}`;
@@ -113,7 +113,7 @@ function waitingSaves() {
   const edits = `${home}/files/sync/edits`;
   [['Budget 2027 with every department and its notes.ods', {}], ['Minutes.odt', { doubt: true }]].forEach(([name, over], n) => {
     const at = `${edits}/00000000-0000-4000-8000-00000000000${n}`;
-    const about = Buffer.from(JSON.stringify({ account: id, path: `Files://Moved away/${name}`, base: '1:1', made: Date.now(), open: false, ...over })).toString('base64');
+    const about = Buffer.from(JSON.stringify({ account: id, path: `Files://Docs/${name}`, base: '1:1', made: Date.now(), open: false, ...over })).toString('base64');
     sh(`su 0 sh -c 'mkdir -p ${at} && echo ${about} | base64 -d > ${at}/about.json && echo x > ${at}/content'`);
   });
   sh(`su 0 sh -c 'chown -R $(stat -c %u:%g ${home}) ${edits} && restorecon -RF ${home}/files/sync'`);
