@@ -26,6 +26,8 @@ export const OWN_WORDS: ReadonlySet<string> = new Set([
   'insecure', 'insecureNote', 'android.live_insecure', 'ios.live_insecure',
   // Signing out, removing, deleting.
   'signOut', 'confirmSignOut', 'signOutAnyway', 'savesLost', 'savesUnknown', 'removeWithoutUnlock', 'removeAnyway',
+  // A key that is still valid on the server.
+  'keysLeft',
   'saveDrop', 'saveDropConfirm', 'folderRemove', 'folderRemoveConfirm', 'folderPending',
   'folderHeldDeletes', 'folderDeleteThere', 'folderBringBack',
   // The lock.
