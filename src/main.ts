@@ -21,6 +21,7 @@ import {
   savePending,
   type PendingSignIn,
 } from './signin';
+import { storagePath } from './folder-path';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
 import { s } from './strings';
@@ -49,7 +50,7 @@ let exchanging = false;
 
 let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
-/** The folder on screen, as the explorer's `navigate` says it; '' on the list of storages. */
+/** The folder on screen, as "storage://path" (src/folder-path.ts); '' on the list of storages. */
 let folder = '';
 /** The account the file view is open on, with its key; null outside the file view. */
 let current: { account: Account; token: string; tools: OfflineTools } | null = null;
@@ -421,11 +422,12 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   };
   const tools = mountOfflineTools(offlineUi(), account, token, el);
   // The first folder is not announced, only each change.
+  const names = storages.map((storage) => storage.name);
   folder = storages.length === 1 ? `${storages[0].name}://` : '';
   el.addEventListener('navigate', (ev) => {
     const detail = (ev as CustomEvent<unknown>).detail;
     const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
-    if (typeof said?.path === 'string') folder = said.path;
+    if (typeof said?.path === 'string') folder = storagePath(said.path, names);
   });
   // Android's WebView draws no PDF: the explorer then offers the file in a new
   // tab, which carries no key. The phone's own PDF app gets it instead.
