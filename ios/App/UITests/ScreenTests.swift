@@ -251,8 +251,12 @@ final class ScreenTests: XCTestCase {
         look("server-files")
         readme.tap()
         until("the file to be shown", 60) { !files.cells.matching(NSPredicate(format: "label BEGINSWITH 'readme'")).firstMatch.isHittable }
+        // The viewer opens before the file is there: its own words are the proof.
+        let words = files.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'filex device tests' OR value CONTAINS 'filex device tests'")).firstMatch
+        let shown = words.waitForExistence(timeout: 60)
         look("server-file-open")
         note("server-file-open", files)
+        XCTAssertTrue(shown, "the file's own text is not on the screen")
         files.terminate()
     }
 
