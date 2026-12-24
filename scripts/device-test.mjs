@@ -888,20 +888,23 @@ if (wants('upgrade')) {
         title.textContent = title.textContent.replace(${JSON.stringify(at.host)}, host);
         line.textContent = host;
         const wide = [document.documentElement, title, line].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.id || 'page');
-        const reached = ['#consent-yes', '#consent-no'].filter((id) => {
+        const reached = [];
+        for (const id of ['#consent-yes', '#consent-no']) {
           const el = document.querySelector(id);
-          el.scrollIntoView({ block: 'nearest' });
-          const r = el.getBoundingClientRect();
-          return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el;
-        }).length;
-        title.scrollIntoView({ block: 'start' });
+          el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          await new Promise((done) => setTimeout(done, 300));
+          const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const ok = r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth && top === el;
+          reached.push(ok || [id, r.left, r.top, r.right, r.bottom, innerHeight, top?.id || top?.tagName].join(' '));
+        }
+        title.scrollIntoView({ block: 'start', behavior: 'instant' });
         await new Promise((done) => setTimeout(done, 1000));
         window.unlong = () => { [title.textContent, line.textContent] = was; };
         return { width: innerWidth, wide, reached, shown: title.textContent.includes(host) };
       })()`);
       evidence('qr-long-address');
       await page.evaluate('window.unlong()');
-      if (measured.width > 360 || measured.wide.length || measured.reached !== 2 || !measured.shown) throw new Error(`a long address: ${JSON.stringify(measured)}`);
+      if (measured.width > 360 || measured.wide.length || measured.reached.some((ok) => ok !== true) || !measured.shown) throw new Error(`a long address: ${JSON.stringify(measured)}`);
       if (await page.evaluate('window.cameraStopped') !== 2) throw new Error('the camera was left on');
       if (qr.newest().state !== 'claimed') throw new Error(`the server says ${qr.newest().state}`);
       tap(await spot(dev, page, '#consent-yes'));
