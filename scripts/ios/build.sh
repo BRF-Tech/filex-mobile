@@ -179,17 +179,18 @@ simulator_test() {
   pusher > "$OUT/logs/push.log" 2>&1 &
   PUSH_PID=$!
   rm -rf "$OUT"/*.xcresult "$OUT/screenshots"
-  local photos=FilexTests/ServerTests/testBacksUpTheCameraRoll races=FilexTests/SignOutRaceTests
+  local photos=FilexTests/ServerTests/testBacksUpTheCameraRoll update=FilexTests/UpdateTests
   say 'tests without a screen'
-  run_tests unit -only-testing:FilexTests "-skip-testing:$photos" "-skip-testing:$races" || code=$?
+  run_tests unit -only-testing:FilexTests "-skip-testing:$photos" "-skip-testing:$update" || code=$?
   say 'tests on the screen'
   # Again what failed, twice at most: a shared Mac now and then takes minutes over
   # one tap, and minutes to know a newly installed extension.
   run_tests screen -only-testing:FilexUITests -retry-tests-on-failure -test-iterations 3 || code=$?
   run_tests photos "-only-testing:$photos" || code=$?
-  # Last: they load the Files extension, and iOS drops a place the screen tests
-  # add when the app was installed again since.
-  run_tests races "-only-testing:$races" || code=$?
+  # Each run installs the app again, as an update does: over the place the last
+  # screen test turned on.
+  run_tests before "-only-testing:$update/testBefore" || code=$?
+  run_tests after "-only-testing:$update/testAfter" || code=$?
   # What the extensions said, as they have no screen.
   xcrun simctl spawn "$SIM_ID" log show --last 90m --style compact --predicate \
     'subsystem == "sh.brf.filex" OR (subsystem CONTAINS "FileProvider" AND (messageType >= 16 OR eventMessage CONTAINS "sh.brf.filex"))' \

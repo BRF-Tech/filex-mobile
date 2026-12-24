@@ -1,5 +1,6 @@
 import Network
 import Photos
+import FileProvider
 import XCTest
 @testable import App
 
@@ -495,7 +496,7 @@ final class SignOutRaceTests: XCTestCase {
 
     /// Every sign-in uses the same name for the backup's key.
     func testTheCameraBackupAndSignedInAgain() async throws {
-        let first = try await folder(), second = try await folder()
+        let first = try await folder(), second = try await self.folder()
         var key: String?
         try await race(backUp(first), again: { session in
             try await self.backUp(second)(session)
@@ -513,7 +514,7 @@ final class SignOutRaceTests: XCTestCase {
     }
 
     func testSendingFiles() async throws {
-        let path = try await folder()
+        let path = try await self.folder()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
         try Data("sent".utf8).write(to: file)
         try await race({ _ = try await UploadRunner.shared.take([file], $0, to: path, device: "Test") }, then: { session in
@@ -616,5 +617,154 @@ final class SignOutRaceTests: XCTestCase {
 
     func testNotificationsTurnedOff() async throws {
         try await push(before: true, again: nil) { [plugin] in await plugin!.forgetPush($0.account, token: $0.token) }
+    }
+}
+
+private func listed(_ domain: NSFileProviderDomain) async throws -> NSFileProviderDomain? {
+    try await NSFileProviderManager.domains().first { $0.identifier == domain.identifier }
+}
+
+private func within(_ seconds: Int, _ check: () async throws -> Bool) async throws -> Bool {
+    for _ in 0..<seconds * 2 {
+        if try await check() { return true }
+        try await Task.sleep(nanoseconds: 500_000_000)
+    }
+    return false
+}
+
+/// A place iOS lost, as it does when it drops the extension of the version before an update.
+final class PlaceTests: XCTestCase {
+    /// Nobody answers there.
+    private let server = "http://127.0.0.1:9"
+
+    private func folder() async throws -> (KeptFolder, NSFileProviderDomain) {
+        let made = try KeptFolders.shelf().change { $0.keep(account: self.server + "|" + UUID().uuidString, server: self.server, path: "Files://Docs") }
+        guard case .kept(let folder, _) = made else { throw CocoaError(.fileNoSuchFile) }
+        try SharedKeychain.save(Data("none".utf8), as: folder.keyName)
+        let domain = FolderDomains.domain(folder, among: [])
+        try await FolderDomains.add(domain)
+        let now = await FolderDomains.standing(domain)
+        XCTAssertEqual(now, .there)
+        return (folder, domain)
+    }
+
+    private func lose(_ domain: NSFileProviderDomain) async throws {
+        _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+        let now = await FolderDomains.standing(domain)
+        XCTAssertEqual(now, .gone)
+    }
+
+    func testALostPlaceComesBack() async throws {
+        let (folder, domain) = try await self.folder()
+        try await lose(domain)
+        let back = try await within(60) { await FolderDomains.mend(); return try await listed(domain) != nil }
+        XCTAssertTrue(back)
+        _ = try await FolderDomains.remove(folder, accountToken: nil)
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+    }
+
+    func testAFolderLetGoMeanwhileStaysAway() async throws {
+        let (folder, domain) = try await self.folder()
+        try await lose(domain)
+        let mending = Task { await FolderDomains.mend() }
+        // It waits a while before it adds, and looks again after.
+        try await Task.sleep(nanoseconds: 3_300_000_000)
+        _ = try await FolderDomains.remove(folder, accountToken: nil)
+        await mending.value
+        await FolderDomains.mend()
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+    }
+
+    /// iOS that drops it every time is not asked for ever.
+    func testAPlaceLostAgainAndAgainIsLeft() async throws {
+        let (folder, domain) = try await self.folder()
+        for _ in 0..<3 {
+            try await lose(domain)
+            let back = try await within(60) { await FolderDomains.mend(); return try await listed(domain) != nil }
+            XCTAssertTrue(back)
+        }
+        try await lose(domain)
+        await FolderDomains.mend()
+        let left = try await listed(domain)
+        XCTAssertNil(left)
+        _ = try await FolderDomains.remove(folder, accountToken: nil)
+    }
+}
+
+/// The app updated over a place that is turned on (ScreenTests test8), in two parts:
+/// scripts/ios/build.sh runs each in a process of its own, and each installs the app again.
+final class UpdateTests: XCTestCase {
+    private static let words = Data("written before the update".utf8)
+    private static let name = "unsent.txt"
+    private let env = ProcessInfo.processInfo.environment
+
+    private func place() throws -> (folder: KeptFolder, domain: NSFileProviderDomain) {
+        let folder = try XCTUnwrap(KeptFolders.shelf().read().folders.first { $0.path.hasSuffix("Photos") }, "test8 of the screen tests keeps it")
+        return (folder, FolderDomains.domain(folder, among: []))
+    }
+
+    /// The server is out of reach, as without a connection, or back.
+    private func server(away: Bool) async throws {
+        let url = try XCTUnwrap(URL(string: XCTUnwrap(env["FILEX_QR"]) + "/stand-in/" + (away ? "away" : "here")))
+        _ = try await URLSession(configuration: .ephemeral).data(from: url)
+    }
+
+    private func inPlace<T>(_ folder: KeptFolder, _ work: (URL) throws -> T) async throws -> T {
+        let manager = try XCTUnwrap(FolderDomains.manager(folder))
+        let root = try await manager.getUserVisibleURL(for: .rootContainer)
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        return try work(root)
+    }
+
+    private func read(_ name: String, _ folder: KeptFolder) async throws -> Data {
+        try await inPlace(folder) { root in
+            var failure: NSError?
+            var found: Result<Data, Error> = .failure(CocoaError(.fileNoSuchFile))
+            NSFileCoordinator().coordinate(readingItemAt: root.appendingPathComponent(name), error: &failure) { url in found = Result { try Data(contentsOf: url) } }
+            if let failure { throw failure }
+            return try found.get()
+        }
+    }
+
+    func testBefore() async throws {
+        let (folder, domain) = try place()
+        let now = try await listed(domain)
+        XCTAssertEqual(now?.userEnabled, true, "turned on")
+        let photo = try await read("photo.txt", folder)
+        XCTAssertEqual(photo, Data("not a photo\n".utf8))
+        try await server(away: true)
+        try await inPlace(folder) { root in
+            var failure: NSError?, done: Result<Void, Error> = .success(())
+            NSFileCoordinator().coordinate(writingItemAt: root.appendingPathComponent(Self.name), options: .forReplacing, error: &failure) { url in
+                done = Result { try Self.words.write(to: url) }
+            }
+            if let failure { throw failure }
+            try done.get()
+        }
+        let waits = try await within(60) { await FolderDomains.pending(folder).uploads > 0 }
+        XCTAssertTrue(waits, "the change waits for the server")
+    }
+
+    func testAfter() async throws {
+        let (folder, domain) = try place()
+        let standing = await FolderDomains.standing(domain), now = try await listed(domain)
+        XCTAssertEqual(standing, .there, "the place outlived the update")
+        XCTAssertEqual(now?.userEnabled, true, "and is still turned on")
+        let photo = try await read("photo.txt", folder)
+        XCTAssertEqual(photo, Data("not a photo\n".utf8), "kept here, without the server")
+        // Adding a place that is there takes nothing away.
+        await FolderDomains.mend()
+        try await FolderDomains.add(domain)
+        let same = try await read(Self.name, folder), still = try await listed(domain)
+        XCTAssertEqual(same, Self.words)
+        XCTAssertEqual(still?.userEnabled, true)
+        let there = URL(fileURLWithPath: try XCTUnwrap(env["FILEX_FILES"])).appendingPathComponent("Photos/" + Self.name)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: there.path), "it had not been sent")
+        try await server(away: false)
+        let sent = try await within(240) { await FolderDomains.wake(folder); return (try? Data(contentsOf: there)) == Self.words }
+        XCTAssertTrue(sent, "what waited arrives after the update")
     }
 }

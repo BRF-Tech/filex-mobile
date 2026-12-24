@@ -28,15 +28,98 @@ enum FolderDomains {
         NSFileProviderManager(for: domain(folder, among: []))
     }
 
-    /// Right after the app is installed iOS may not know its extension yet.
-    static func add(_ domain: NSFileProviderDomain) async throws {
+    enum Standing { case there, gone, unknown }
+
+    /// ⚠ `unknown`: iOS did not say. That is not `gone`.
+    static func standing(_ domain: NSFileProviderDomain) async -> Standing {
+        guard let all = try? await NSFileProviderManager.domains() else { return .unknown }
+        guard all.contains(where: { $0.identifier == domain.identifier }) else { return .gone }
+        guard let manager = NSFileProviderManager(for: domain) else { return .unknown }
+        do { try await manager.signalEnumerator(for: .workingSet) } catch let error as NSError {
+            // Listed, and nothing behind it: providerNotFound, providerDomainNotFound.
+            if error.domain == NSFileProviderErrorDomain, [-2001, -2013].contains(error.code) { return .gone }
+        }
+        return .there
+    }
+
+    /// Right after the app is installed iOS may not know its extension yet. ⚠ And after an update
+    /// it drops the old extension only when that is next used, along with a place added just
+    /// before: one that was added is looked at again. Adding takes nothing away, also where the
+    /// place is there.
+    static func add(_ domain: NSFileProviderDomain, tries: Int = 8) async throws {
         for attempt in 1... {
-            do { return try await NSFileProviderManager.add(domain) } catch {
+            do {
+                try await NSFileProviderManager.add(domain)
+                for _ in 0..<5 {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    let now = await standing(domain)
+                    if now == .there { return }
+                    if now == .gone { throw NSError(domain: NSFileProviderErrorDomain, code: -2001) }
+                }
+                return // iOS took it, and does not say more.
+            } catch {
                 AppGroup.log.error("folder: not added: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
-                if attempt == 8 { throw error }
+                if attempt == tries || error is CancellationError { throw error }
                 try await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
+    }
+
+    /// A place was put back: its name, and whether its files are fetched.
+    static let back = Notification.Name("FilexPlaceBack")
+
+    /// Which places are being taken away, and how often one was put back since the app started.
+    private final class Care: @unchecked Sendable {
+        private let lock = NSLock()
+        private var leaving: [NSFileProviderDomainIdentifier: Int] = [:]
+        private var turns: [NSFileProviderDomainIdentifier: Int] = [:]
+        private var busy = false
+
+        private func alone<T>(_ work: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return work() }
+        func leaves(_ id: NSFileProviderDomainIdentifier, _ now: Bool) { alone { leaving[id, default: 0] += now ? 1 : -1 } }
+        func isLeaving(_ id: NSFileProviderDomainIdentifier) -> Bool { alone { leaving[id, default: 0] > 0 } }
+        /// False once it has had its turns: iOS that drops it each time is not asked for ever.
+        func turn(_ id: NSFileProviderDomainIdentifier) -> Bool { alone { turns[id, default: 0] += 1; return turns[id, default: 0] <= 3 } }
+        func start() -> Bool { alone { if busy { return false }; busy = true; return true } }
+        func stop() { alone { busy = false } }
+    }
+    private static let care = Care()
+
+    private static func takeAway(_ domain: NSFileProviderDomain) async throws {
+        do {
+            _ = try await NSFileProviderManager.remove(domain, mode: .removeAll)
+        } catch let error as NSError where error.domain == NSFileProviderErrorDomain { /* It was not there. */ }
+    }
+
+    /// Puts back the places that are written down here and that iOS no longer has.
+    static func mend() async {
+        guard care.start() else { return }
+        defer { care.stop() }
+        guard let book = try? KeptFolders.shelf().read() else { return }
+        // Without a key it is still being made, or being let go.
+        for folder in book.folders where SharedKeychain.load(folder.keyName) != nil {
+            await putBack(domain(folder, among: book.folders), fetched: true) { $0.folders.contains { $0.pinId == folder.pinId } }
+        }
+        for place in book.places where !place.storages.isEmpty && !FilexNativePlugin.isLocked(place.account) {
+            await putBack(domain(place, among: book.places), fetched: false) { $0.places.contains { $0.number == place.number } }
+        }
+    }
+
+    private static func putBack(_ domain: NSFileProviderDomain, fetched: Bool, _ isWanted: (KeptFolders) -> Bool) async {
+        let id = domain.identifier
+        guard await standing(domain) == .gone else { return }
+        // Not for the moment in which iOS changes the extension for the updated one.
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
+        guard !care.isLeaving(id), let book = try? KeptFolders.shelf().read(), isWanted(book), await standing(domain) == .gone, care.turn(id) else { return }
+        AppGroup.log.error("folder: its place was gone, and is put back")
+        do { try await add(domain, tries: 3) } catch { return }
+        // Let go meanwhile: it goes again. ⚠ Only then: removing deletes the copies here.
+        if care.isLeaving(id) || (try? KeptFolders.shelf().read()).map(isWanted) == false {
+            try? await takeAway(domain)
+            return
+        }
+        guard await isOff(domain) else { return }
+        await MainActor.run { NotificationCenter.default.post(name: back, object: nil, userInfo: ["name": domain.displayName, "fetched": fetched]) }
     }
 
     /// iOS adds a new place to the Files app turned off: until the person turns
@@ -57,6 +140,7 @@ enum FolderDomains {
     }
 
     static func wakeAll() async {
+        await mend()
         guard let book = try? KeptFolders.shelf().read() else { return }
         for folder in book.folders { await wake(folder) }
         for place in book.places { await wake(place) }
@@ -174,9 +258,10 @@ enum FolderDomains {
     }
 
     static func remove(_ place: ServerPlace, accountToken: String?) async throws -> [ServerClient.Revocation] {
-        do {
-            _ = try await NSFileProviderManager.remove(domain(place, among: []), mode: .removeAll)
-        } catch let error as NSError where error.domain == NSFileProviderErrorDomain { /* It was not there. */ }
+        let domain = Self.domain(place, among: [])
+        care.leaves(domain.identifier, true)
+        defer { care.leaves(domain.identifier, false) }
+        try await takeAway(domain)
         var outcomes: [ServerClient.Revocation] = []
         for storage in place.storages {
             outcomes.append(await revoke(server: place.server, key: storage.keyName, keyId: storage.keyId, accountToken: accountToken))
@@ -188,9 +273,10 @@ enum FolderDomains {
 
     static func remove(_ folder: KeptFolder, accountToken: String?) async throws -> ServerClient.Revocation {
         await FolderFiller.shared.stop(folder.pinId)
-        do {
-            _ = try await NSFileProviderManager.remove(domain(folder, among: []), mode: .removeAll)
-        } catch let error as NSError where error.domain == NSFileProviderErrorDomain { /* It was not there. */ }
+        let domain = Self.domain(folder, among: [])
+        care.leaves(domain.identifier, true)
+        defer { care.leaves(domain.identifier, false) }
+        try await takeAway(domain)
         let outcome = await revoke(server: folder.server, key: folder.keyName, keyId: folder.keyId, accountToken: accountToken)
         try KeptFolders.shelf().change { $0.drop(folder.pinId) }
         try? FolderSession.shelf(folder.pinId).remove()
@@ -352,6 +438,11 @@ extension FilexNativePlugin {
     }
 
     private func askToTurnOn(_ folder: KeptFolder) { askToTurnOn(folder.name, fetched: true) }
+
+    @objc func placeIsBack(_ note: Notification) {
+        guard let name = note.userInfo?["name"] as? String else { return }
+        askToTurnOn(name, fetched: note.userInfo?["fetched"] as? Bool ?? false)
+    }
 
     /// Only the person can turn a place on, and only in the Files app.
     private func askToTurnOn(_ name: String, fetched: Bool) {
