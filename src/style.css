@@ -652,7 +652,9 @@ body:has(#workspace:not([hidden])) {
 }
 /* These stay in English in a language the app does not have itself (own-words.ts). */
 #ask-text,
-#consent :is(h1, p, label),
+#consent h1,
+#consent p,
+#consent label,
 #insecure-note {
   unicode-bidi: plaintext;
 }
