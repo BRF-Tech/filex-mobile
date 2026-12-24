@@ -149,6 +149,9 @@ enum SharedKeychain {
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
+    /// Reads the Keychain. The tests put a locked phone's answer in its place.
+    static var copy: (CFDictionary, UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus = { SecItemCopyMatching($0, $1) }
+
     static func load(_ name: String) -> Data? { try? find(name) }
 
     /// Nil when there is none. ⚠ Throws when it is out of reach, as before the phone's first unlock.
@@ -156,7 +159,7 @@ enum SharedKeychain {
         var key = query(name)
         key[kSecReturnData as String] = true
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(key as CFDictionary, &result)
+        let status = copy(key as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else {
             AppGroup.log.error("keychain: \(status)")

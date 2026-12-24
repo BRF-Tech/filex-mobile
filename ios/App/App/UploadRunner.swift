@@ -121,6 +121,11 @@ actor UploadRunner {
         network.start(queue: .global(qos: .utility))
     }
 
+    /// So does what waited for the phone to be unlocked.
+    nonisolated func watchLock() {
+        NotificationCenter.default.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: nil) { [weak self] _ in self?.resume() }
+    }
+
     nonisolated func resume() { Task { await self.go(asked: false) } }
 
     private func go(asked: Bool) {
@@ -297,6 +302,7 @@ final class UploadPicker: NSObject, UIDocumentPickerDelegate {
 extension FilexNativePlugin {
     func watchUploads() {
         UploadRunner.shared.watchNetwork()
+        UploadRunner.shared.watchLock()
         NotificationCenter.default.addObserver(forName: UploadRunner.changed, object: nil, queue: nil) { [weak self] note in
             guard let state = note.userInfo as? [String: Any] else { return }
             self?.notifyListeners("uploadState", data: state)

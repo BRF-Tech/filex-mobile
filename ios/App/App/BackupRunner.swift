@@ -178,8 +178,8 @@ extension FilexNativePlugin {
             guard let self, let account = note.object as? String, self.hasListeners("backupState") else { return }
             Task { if let state = try? await self.backupState(account) { self.notifyListeners("backupState", data: state) } }
         }
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in
-            BackupRunner.shared.startAutomatic()
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.protectedDataDidBecomeAvailableNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in BackupRunner.shared.startAutomatic() }
         }
     }
 

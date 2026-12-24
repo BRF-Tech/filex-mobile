@@ -1,6 +1,7 @@
 import Network
 import Photos
 import FileProvider
+import UIKit
 import XCTest
 @testable import App
 
@@ -740,6 +741,54 @@ final class UploadListTests: XCTestCase {
         XCTAssertEqual(still, ["one.txt"])
         XCTAssertEqual(left, [])
         XCTAssertNil(try SharedKeychain.load(XCTUnwrap(rows.first).key), "its key ended with it")
+    }
+
+    /// Before the first unlock the Keychain answers errSecInteractionNotAllowed: that is not a key that is gone.
+    func testAnUploadWaitsForItsKey() async throws {
+        let notes = Notes()
+        notes.away = true
+        let between = try await self.between(notes)
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), from = try self.file()
+        _ = try await runner.take([from], session(between), to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        let row = try XCTUnwrap(Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows.first)
+        let copy = SharedKeychain.copy
+        defer { SharedKeychain.copy = copy }
+        SharedKeychain.copy = { query, result in
+            (query as NSDictionary)[kSecAttrAccount as String] as? String == row.key ? errSecInteractionNotAllowed : copy(query, result)
+        }
+        XCTAssertThrowsError(try SharedKeychain.find(row.key))
+        notes.away = false
+        let tries = notes.counts.uploads
+        let locked = await runner.drainOnce(nil).value
+        XCTAssertFalse(locked)
+        XCTAssertEqual(notes.counts.uploads, tries)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: home.appendingPathComponent("outbox/" + row.id).path), "its file is still here")
+        SharedKeychain.copy = copy
+        // The phone is unlocked: it goes by itself.
+        runner.watchLock()
+        await MainActor.run { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
+        let sent = try await within(60) { try await self.names() == ["one.txt"] }
+        XCTAssertTrue(sent)
+    }
+
+    /// Notifications that could not be turned on stay off: their new key goes again.
+    func testNotificationsNeedTheirList() async throws {
+        let shelf = try PushAccounts.shelf()
+        try shelf.change { _ in }
+        let file = try AppGroup.folder().appendingPathComponent("push.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path) }
+        XCTAssertThrowsError(try shelf.written())
+        // Nobody answers there: an error of the server's would mean that it was asked.
+        let server = "http://127.0.0.1:9", account = server + "|" + UUID().uuidString
+        let plugin = await MainActor.run { FilexNativePlugin() }
+        do {
+            try await plugin.subscribe(FilexNativePlugin.Session(account: account, server: server, token: "none"), device: "00", since: SignOuts.shared.count(account))
+            XCTFail("turned on")
+        } catch { XCTAssertFalse(error is ServerError || error is SignOuts.Gone, "\(error)") }
+        XCTAssertNil(PushKeys.load(account))
     }
 
     func testAFileIsNotTakenWhileTheListIsOutOfReach() async throws {
