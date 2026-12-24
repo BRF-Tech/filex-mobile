@@ -83,7 +83,8 @@ class FolderSync private constructor(context: Context) {
     /**
      * An account the page has opened: the Files app can list it from now on
      * (FolderDocumentsProvider), without a folder kept. Its row in the
-     * engine's database comes with the first one ([ensureAccount]). ⚠ A new id
+     * engine's database comes with the first one, or the first save
+     * ([ensureAccount]). ⚠ A new id
      * each time: what another app was given of the account before it was signed
      * out names the old one, and opens nothing again.
      */

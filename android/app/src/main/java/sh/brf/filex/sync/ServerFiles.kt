@@ -462,6 +462,10 @@ class ServerFiles(private val sync: FolderSync) {
                     continue
                 }
                 try {
+                    // A large upload is written down in the engine's database, under the
+                    // account's row there; one that never kept a folder has none yet.
+                    val (server, token) = key(edit.account)
+                    if (sync.ensureAccount(account, server, token) != edit.account) throw IOException("the account has another id now")
                     val beside = if (edit.doubt != null) sendBeside(edit) else null.also { sendOne(edit) }
                     notifier.outcomeGone("save-${edit.id}")
                     // Not of an account that went, or got another id, while it was sent.

@@ -235,6 +235,22 @@ class ServerFilesTest {
         }
     }
 
+    /** Large files go in stages, which the app keeps a record of; that must not need a kept folder. */
+    @Test
+    fun aLargeSaveArrivesWithoutAKeptFolder() {
+        val person = Person.create("large")
+        try {
+            val folder = person.folder(unique("dt-large"), mapOf("a.bin" to text("the original")))
+            person.signedInHere()
+            val bytes = ByteArray(Uploader.DEFAULT_STAGED_THRESHOLD.toInt() + 1) { (it % 249).toByte() }
+            write(requireNotNull(Docs.child(person.shown(folder), "a.bin")).documentId, bytes)
+            eventually("the large save on the server", 60) { true.takeIf { person.read(folder.child("a.bin")).contentEquals(bytes) } }
+            assertEquals(setOf("a.bin"), person.names(folder))
+        } finally {
+            person.forgetHere()
+        }
+    }
+
     /**
      * A large file is listed, and given out, before the server has stored it.
      * When storing it failed, the same bytes in the listing are not the end of
