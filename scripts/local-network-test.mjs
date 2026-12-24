@@ -82,9 +82,16 @@ async function step(name, fn) {
   }
 }
 
-function install(apk, ...flags) {
-  const r = adb('install', ...flags, apk);
-  if (r.code !== 0 || !/Success/.test(r.out)) throw new Error(`install ${apk}: ${(r.out + r.err).trim()}`);
+/** Installs; a freshly started Android 17 emulator restarts its own services once in a while. */
+async function install(apk, ...flags) {
+  let r;
+  for (let tries = 0; tries < 6; tries++) {
+    r = adb('install', ...flags, apk);
+    if (r.code === 0 && /Success/.test(r.out)) return;
+    if (!/Broken pipe|find service|DeadObject|device offline/i.test(r.out + r.err)) break;
+    await sleep(15000);
+  }
+  throw new Error(`install ${apk}: ${(r.out + r.err).trim()}`);
 }
 
 async function inPage(work) {
@@ -136,8 +143,8 @@ async function prepare() {
     await sleep(2000);
   }
   await api.createUser(await api.login(args['admin-email'], adminPassword), person.email, person.password);
-  install(args.apk);
-  install(args['test-apk'], '-t');
+  await install(args.apk);
+  await install(args['test-apk'], '-t');
   sh('cmd', 'role', 'add-role-holder', '--user', '0', 'android.app.role.BROWSER', TEST_BROWSER);
   sh('pm', 'disable-user', '--user', '0', 'com.android.chrome');
   sh('cmd', 'locale', 'set-app-locales', APP, '--locales', 'en-US');
@@ -215,7 +222,7 @@ if (await step('PREPARE', prepare)) {
   });
   await step('BACKGROUND', async () => {
     adb('uninstall', APP);
-    install(args['debug-apk']);
+    await install(args['debug-apk']);
     const out = sh('am', 'instrument', '-w', '-r', '-e', 'class', 'sh.brf.filex.device.LocalNetworkTest',
       '-e', 'server', args.server.replace(/\/$/, ''), '-e', 'adminEmail', args['admin-email'], '-e', 'adminPassword', adminPassword,
       `${TEST_BROWSER}/androidx.test.runner.AndroidJUnitRunner`);
@@ -228,7 +235,7 @@ if (await step('PREPARE', prepare)) {
     return `tests=${ok[1]}`;
   });
 }
-writeFileSync(join(args.out, 'logcat.txt'), adb('logcat', '-d', '-t', '4000').out.replaceAll(adminPassword, '***'));
+writeFileSync(join(args.out, 'logcat.txt'), adb('logcat', '-d', '-b', 'main,system,crash', '-t', '20000').out.replaceAll(adminPassword, '***'));
 console.log(`FOCUS=${focus()}`);
 console.log(`RESULT=${failures ? 'fail' : 'pass'}`);
 process.exit(failures ? 1 : 0);
