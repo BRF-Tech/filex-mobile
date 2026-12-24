@@ -16,11 +16,14 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.work.NetworkType
 import androidx.work.WorkManager
+import io.github.mgarmash.filex.api.upload.Uploader
+import io.github.mgarmash.filex.model.AccountId
 import io.github.mgarmash.filex.model.RemotePath
 import java.io.FileNotFoundException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -186,27 +189,31 @@ class ServerFilesTest {
         }
     }
 
+    /** The test server behind another address, with [answer] deciding what comes back. */
+    private fun between(answer: (RecordedRequest, () -> MockResponse) -> MockResponse) = MockWebServer().apply {
+        val behind = OkHttpClient()
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = answer(request) {
+                val body = request.body.readByteArray().takeIf { request.method in setOf("POST", "PUT") }?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
+                val ask = Request.Builder().url(DeviceEnv.server + request.path).method(request.method!!, body)
+                for (name in listOf("Authorization", "User-Agent", "Content-Range")) request.getHeader(name)?.let { ask.header(name, it) }
+                behind.newCall(ask.build()).execute().use { reply ->
+                    MockResponse().setResponseCode(reply.code).setHeader("Content-Type", reply.header("Content-Type") ?: "application/json")
+                        .setBody(Buffer().write(reply.body.bytes()))
+                }
+            }
+        }
+        start()
+    }
+
     /** The upload got through and the answer after it did not: the next try finds the copy, and makes no other. */
     @Test
     fun aCopyIsMadeOnce() {
         val person = Person.create("once")
         val sent = AtomicBoolean()
-        val behind = OkHttpClient()
-        val server = MockWebServer().apply {
-            dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (request.path.orEmpty().contains("action=index") && sent.compareAndSet(true, false)) return MockResponse().setResponseCode(503)
-                    val body = request.body.readByteArray().takeIf { request.method == "POST" }?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
-                    val ask = Request.Builder().url(DeviceEnv.server + request.path).method(request.method!!, body)
-                    for (name in listOf("Authorization", "User-Agent")) request.getHeader(name)?.let { ask.header(name, it) }
-                    return behind.newCall(ask.build()).execute().use { answer ->
-                        if (answer.isSuccessful && request.path.orEmpty().contains("action=upload")) sent.set(true)
-                        MockResponse().setResponseCode(answer.code).setHeader("Content-Type", answer.header("Content-Type") ?: "application/json")
-                            .setBody(Buffer().write(answer.body.bytes()))
-                    }
-                }
-            }
-            start()
+        val server = between { request, pass ->
+            if (request.path.orEmpty().contains("action=index") && sent.compareAndSet(true, false)) MockResponse().setResponseCode(503)
+            else pass().also { if (it.status.contains(" 200") && request.path.orEmpty().contains("action=upload")) sent.set(true) }
         }
         val address = "http://127.0.0.1:${server.port}"
         val account = "$address|${person.email}"
@@ -225,6 +232,141 @@ class ServerFilesTest {
         } finally {
             runCatching { DeviceEnv.sync.forget(account, person.token) }
             server.shutdown()
+        }
+    }
+
+    /**
+     * A large file is listed, and given out, before the server has stored it.
+     * When storing it failed, the same bytes in the listing are not the end of
+     * it: the phone's copy is the only one that stays.
+     */
+    @Test
+    fun aLargeCopyIsDoneWhenItIsStored() {
+        val person = Person.create("stored")
+        val commits = AtomicInteger()
+        val server = between { request, pass ->
+            val path = request.path.orEmpty()
+            if (path.contains("/commit")) commits.incrementAndGet()
+            if (path.contains("/api/files/ops/") && commits.get() == 1) {
+                MockResponse().setHeader("Content-Type", "application/json").setBody("""{"id":1,"kind":"upload_commit","status":"failed","total":1,"done":0,"failed":1}""")
+            } else {
+                pass()
+            }
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-stored"), mapOf("a.bin" to text("the original")))
+            signedInHere(account, person.token, address)
+            val files = DeviceEnv.sync.files
+            val edit = files.edits.begin(requireNotNull(DeviceEnv.sync.accountId(account)), folder.child("a.bin"), "1:1", null)
+            edit.content.writeBytes(ByteArray(Uploader.DEFAULT_STAGED_THRESHOLD.toInt() + 1) { (it % 251).toByte() })
+            val bytes = edit.content.readBytes()
+            assertTrue(files.edits.abandon(edit))
+            assertFalse("the server could not store it", runBlocking { files.send() })
+            assertEquals("and lists it all the same", 2, person.names(folder).size)
+            assertTrue(runBlocking { files.send() })
+            assertEquals("sent again", 2, commits.get())
+            assertEquals("to the same name", 2, person.names(folder).size)
+            assertArrayEquals(bytes, person.read(folder.child(person.names(folder).first { it != "a.bin" })))
+            assertNull(files.edits.read(edit.id))
+        } finally {
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** The server keeps something else than what it was sent: the save waits, and leaves no row of copies there. */
+    @Test
+    fun aServerThatListsAnotherSizeGetsNoCopyAfterCopy() {
+        val person = Person.create("size")
+        val size = 4321
+        val longer = AtomicBoolean(true)
+        val server = between { request, pass ->
+            val reply = pass()
+            val body = reply.getBody()
+            if (!longer.get() || body == null) {
+                reply
+            } else if (request.path.orEmpty().contains("action=download")) {
+                reply.setBody(if (body.size == size.toLong()) body.writeByte(0) else body)
+            } else {
+                reply.setBody(body.readUtf8().replace("\"size\":$size", "\"size\":${size + 1}"))
+            }
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-size"), mapOf("cut.txt" to text("the original"), "whole.txt" to text("the original")))
+            signedInHere(account, person.token, address)
+            val files = DeviceEnv.sync.files
+            val id = requireNotNull(DeviceEnv.sync.accountId(account))
+            val cut = files.edits.begin(id, folder.child("cut.txt"), "1:1", null).also { it.content.writeBytes(ByteArray(size) { 65 }) }
+            assertTrue(files.edits.abandon(cut))
+            val now = requireNotNull(files.entry(id, folder.child("whole.txt"))).signature
+            val whole = files.edits.begin(id, folder.child("whole.txt"), now, null).also { it.content.writeBytes(ByteArray(size) { 66 }) }
+            assertTrue(files.edits.close(whole))
+            repeat(4) { runBlocking { files.send() } }
+            assertEquals("one copy of what was cut off, none of the other: ${person.names(folder)}", 3, person.names(folder).size)
+            for (edit in listOf(cut, whole)) assertNotNull("it waits for the person", requireNotNull(files.edits.read(edit.id)).refused)
+
+            longer.set(false)
+            runBlocking { files.send(again = true) }
+            assertEquals(3, person.names(folder).size)
+            assertTrue("nothing waits any more", files.edits.waiting(id).isEmpty())
+            assertArrayEquals(ByteArray(size) { 66 }, person.read(folder.child("whole.txt")))
+        } finally {
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** What was cut off may be less than the copy an app finished: it never takes that one's place. */
+    @Test
+    fun halfACopyReplacesNoWholeOne() {
+        val person = Person.create("half")
+        try {
+            val folder = person.folder(unique("dt-half"), mapOf("a.txt" to text("the original")))
+            person.signedInHere()
+            val file = requireNotNull(Docs.child(person.shown(folder), "a.txt")).documentId
+            fun open() = requireNotNull(resolver.openFileDescriptor(Docs.uri(file), "wt"))
+            fun takenOver(what: String) = ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.adoptFd(open().detachFd())).use { it.write(text(what)) }
+            fun copies() = (person.names(folder) - "a.txt").map { person.read(folder.child(it)).toString(Charsets.UTF_8) }.sorted()
+
+            takenOver("all of it")
+            eventually("the whole copy") { true.takeIf { copies() == listOf("all of it") } }
+            open().let {
+                Os.write(it.fileDescriptor, text("al"), 0, 2)
+                it.closeWithError("no more")
+            }
+            eventually("half a copy") { true.takeIf { "al" in copies() } }
+            assertEquals("beside the whole one", listOf("al", "all of it"), copies())
+            takenOver("all of it, and more")
+            eventually("the next whole one") { true.takeIf { "all of it, and more" in copies() } }
+            assertEquals("in the place of the last whole one", listOf("al", "all of it, and more"), copies())
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** An account can get another id. A notice that names the old one would stay for good. */
+    @Test
+    fun aNoticeGoesWithTheAccountsOldId() {
+        val person = Person.create("newid")
+        try {
+            val folder = person.folder(unique("dt-newid"), mapOf("a.txt" to text("the original")))
+            person.signedInHere()
+            val files = DeviceEnv.sync.files
+            val id = requireNotNull(DeviceEnv.sync.accountId(person.account))
+            val before = unfinishedNotices()
+            val edit = files.edits.begin(id, folder.child("a.txt"), "1:1", null)
+            edit.content.writeText("half")
+            assertTrue(files.edits.abandon(edit))
+            assertTrue(runBlocking { files.send() })
+            eventually("the person is told", 10) { true.takeIf { unfinishedNotices() == before + 1 } }
+            files.reassign(id, AccountId("00000000-0000-4000-8000-000000000019"))
+            eventually("and the notice goes with the id", 10) { true.takeIf { unfinishedNotices() == before } }
+        } finally {
+            person.forgetHere()
         }
     }
 

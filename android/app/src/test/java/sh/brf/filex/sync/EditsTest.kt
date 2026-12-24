@@ -67,8 +67,8 @@ class EditsTest {
         assertEquals("nothing was written into the third", listOf(closed.id, open.id), after.ready())
         assertFalse(after.anyOpen())
         assertNull(after.read(untouched.id))
-        assertFalse("closed by its app: whole", after.read(closed.id)!!.doubt)
-        assertTrue("cut off in the middle", after.read(open.id)!!.doubt)
+        assertNull("closed by its app: whole", after.read(closed.id)!!.doubt)
+        assertEquals("cut off in the middle", Edits.Doubt.CUT, after.read(open.id)!!.doubt)
         assertNull("half a file is not what the file holds", after.latest(me, RemotePath.parse("Files://b.txt")))
     }
 
@@ -100,6 +100,20 @@ class EditsTest {
         assertTrue(edits.close(edits.begin(me, doc, "3:1", null, clears = true)))
         val written = edits.begin(me, doc, "3:1", null, clears = false).also { it.content.writeText("x") }
         assertTrue(edits.close(written))
+    }
+
+    @Test
+    fun whyASaveIsInDoubtAndWhatTheServerHadOfItAreWrittenDown() {
+        val edits = Edits(home)
+        val handed = edits.begin(me, doc, "3:1", null).also { it.content.writeText("all"); edits.abandon(it, Edits.Doubt.HANDED) }
+        val cut = edits.begin(me, doc, "3:1", null).also { it.content.writeText("al"); edits.abandon(it) }
+        edits.beside(cut.id, "one")
+        edits.landed(cut.id, "2:7")
+        val after = Edits(home)
+        assertEquals(listOf(Edits.Doubt.HANDED, Edits.Doubt.CUT), listOf(handed, cut).map { after.read(it.id)!!.doubt })
+        assertEquals("2:7", after.read(cut.id)!!.landed)
+        after.beside(cut.id, "two")
+        assertNull("nothing got through under the new name", after.read(cut.id)!!.landed)
     }
 
     @Test

@@ -181,7 +181,7 @@ class FolderSync private constructor(context: Context) {
         for (edit in accountId(account)?.let { files.waiting(it) }.orEmpty()) {
             saves.put(
                 JSObject().put("id", edit.id).put("name", edit.path.name).put("path", edit.path.toString())
-                    .put("unfinished", edit.doubt).put("refused", edit.refused != null).put("made", edit.made),
+                    .put("unfinished", edit.doubt != null).put("refused", edit.refused != null).put("made", edit.made),
             )
         }
         return JSObject().put("saves", saves)

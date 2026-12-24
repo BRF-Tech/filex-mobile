@@ -354,10 +354,15 @@ In 1.0 on both platforms (decided).
   the place of the one on the server. An app that stopped, reported an error or
   took the raw descriptor over (`detachFd`) may have left half a file: it goes
   beside the file as "(unfinished copy ...)", the file stays, and a
-  notification says so. There is one such copy of a file: the next takes its
-  place unless somebody changed it. Opened with "w" and closed untouched,
+  notification says so. A descriptor that was taken over and then closed is
+  most likely whole: there is one such copy of a file, and the next takes its
+  place unless somebody changed it. What was cut off (an error, a process that
+  ended) gets a copy of its own and replaces nothing. Opened with "w" and closed untouched,
   nothing was saved; "wt" empties the file. The phone's copy goes when the server is seen to have
-  it. A save the server refuses (no right, no room, a folder of that name) waits for
+  it; a large file (uploaded in stages) is listed before it is stored, so there
+  the server must also have said that it is. When the server took a save and
+  keeps listing something else, the save waits for the person instead of being
+  uploaded under one more name. A save the server refuses (no right, no room, a folder of that name) waits for
   the person and holds up no other: **Offline files** lists it, to try again,
   save a copy elsewhere or delete; opening the app tries it again. One that has
   waited an hour is told of. Signing out asks first when any is left.

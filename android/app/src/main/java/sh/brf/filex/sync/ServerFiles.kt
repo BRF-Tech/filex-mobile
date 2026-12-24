@@ -335,8 +335,8 @@ class ServerFiles(private val sync: FolderSync) {
         return try {
             ParcelFileDescriptor.open(edit.content, mode, Handler(Looper.getMainLooper())) { error ->
                 // Taken over whole (detachFd): only the system sees that one closed.
-                if (error is ParcelFileDescriptor.FileDescriptorDetachedException) watch.whenClosed { ended(edit, whole = false) }
-                else ended(edit, whole = error == null)
+                if (error is ParcelFileDescriptor.FileDescriptorDetachedException) watch.whenClosed { ended(edit, Edits.Doubt.HANDED) }
+                else ended(edit, if (error == null) null else Edits.Doubt.CUT)
             }
         } catch (error: IOException) {
             unwatch(edit)
@@ -345,10 +345,10 @@ class ServerFiles(private val sync: FolderSync) {
         }
     }
 
-    private fun ended(edit: Edits.Edit, whole: Boolean) {
+    private fun ended(edit: Edits.Edit, doubt: Edits.Doubt?) {
         unwatch(edit)
         later.execute {
-            if (if (whole) edits.close(edit) else edits.abandon(edit)) schedule()
+            if (if (doubt == null) edits.close(edit) else edits.abandon(edit, doubt)) schedule()
         }
     }
 
@@ -462,11 +462,12 @@ class ServerFiles(private val sync: FolderSync) {
                     continue
                 }
                 try {
-                    val beside = if (edit.doubt) sendBeside(edit) else null.also { sendOne(edit) }
+                    val beside = if (edit.doubt != null) sendBeside(edit) else null.also { sendOne(edit) }
                     notifier.outcomeGone("save-${edit.id}")
-                    if (beside != null) {
+                    // Not of an account that went, or got another id, while it was sent.
+                    if (beside != null && sync.accountKey(edit.account) != null) {
                         notifier.outcome(
-                            unfinishedTag(edit.account, edit.path), context.getString(R.string.sync_failed_title, edit.path.name),
+                            unfinishedTag(edit.account) + digest("${edit.path.parent().child(beside)}"), context.getString(R.string.sync_failed_title, edit.path.name),
                             context.getString(R.string.files_unfinished, beside), R.string.files_public_problem, needsPerson = true,
                         )
                     }
@@ -496,8 +497,11 @@ class ServerFiles(private val sync: FolderSync) {
     /**
      * What an app left without finishing: next to the file, which stays as it
      * is. Returns its name, chosen once (Edits.beside): a try that ended after
-     * the upload finds its own copy there and makes no second one. The copy an
-     * earlier save of this file left is replaced, unless somebody changed it.
+     * the upload finds its own copy there and makes no second one.
+     *
+     * One the app closed ([Edits.Doubt.HANDED]) replaces the copy that an
+     * earlier such save of this file left, unless somebody changed it. One that
+     * was cut off gets a copy of its own: it may be less than what is there.
      */
     private suspend fun sendBeside(edit: Edits.Edit): String {
         val (server, token) = key(edit.account)
@@ -505,32 +509,42 @@ class ServerFiles(private val sync: FolderSync) {
         val bookmarks = RoomUploadBookmarkStore(sync.database.uploadBookmarkDao(), edit.account)
         val folder = edit.path.parent()
         val stamp = stamp(edit.content)
+        val replaces = edit.doubt == Edits.Doubt.HANDED
         var name = edit.beside
+        var landed = edit.landed
         var sent = false
         var uploaded = false
         for (turn in 0..50) {
             val there = look(edit.account, folder, maxAge = 0).entries
-            val last = edits.besides(edit.account).firstOrNull { it.path == edit.path }
+            val last = if (replaces) edits.besides(edit.account).firstOrNull { it.path == edit.path } else null
             if (name == null) {
                 name = last?.takeIf { old -> there.any { it.path.name == old.name && it.signature == old.signature } }?.name
                     ?: freeName(unfinishedName(edit.path.name, ZonedDateTime.now()), there)
                 edits.beside(edit.id, name)
+                landed = null
             }
             val now = there.firstOrNull { it.path.name.equals(name, ignoreCase = true) }
-            if (now != null && (if (uploaded) !now.dir && now.size == edit.content.length() else holds(edit, now))) {
-                edits.sentBeside(Edits.Beside(edit.account, edit.path, now.path.name, now.signature))
+            val whole = now != null && if (uploaded) !now.dir && now.size == edit.content.length() else holds(edit, now)
+            // ⚠ In stages the server lists a file, and gives it out, before it is
+            // stored. Unless it said that it was, the listing proves nothing.
+            if (now != null && whole && (landed != null || !uploader.inStages(now.size))) {
+                edits.landed(edit.id, now.signature)
+                if (replaces) edits.sentBeside(Edits.Beside(edit.account, edit.path, now.path.name, now.signature))
                 sent = true
                 break
             }
             if (uploaded) throw IOException("the server does not list what there is, or not all of it")
             val expect = when {
                 now == null -> "none"
-                !now.dir && last != null && last.name == now.path.name && last.signature == now.signature -> now.signature
+                whole || now.signature == landed || (last != null && last.name == now.path.name && last.signature == now.signature) -> now.signature
+                landed != null -> throw listedOtherwise()
                 else -> { name = null; continue }
             }
             try {
                 uploader.upload(folder, name, FileUploadSource(edit.content), edit.content.path, edit.content.lastModified(), expect, bookmarks)
                 uploaded = true
+                landed = ""
+                edits.landed(edit.id, landed)
             } catch (crossed: PreconditionFailedException) {
                 name = null
             }
@@ -542,6 +556,13 @@ class ServerFiles(private val sync: FolderSync) {
         edits.done(edit, null)
         return name ?: throw IOException("no name")
     }
+
+    /**
+     * The upload got through, and what the server lists is still something
+     * else. Another try, or another name, would leave one more such file: the
+     * save waits for the person ([refusal]).
+     */
+    private fun listedOtherwise() = ServerException(409, "the server took the save and lists something else")
 
     /** Whether the server's file has the very bytes of the save. */
     private fun holds(edit: Edits.Edit, there: ServerEntry): Boolean {
@@ -564,7 +585,8 @@ class ServerFiles(private val sync: FolderSync) {
         throw IOException("no free name beside the file")
     }
 
-    private fun unfinishedTag(id: AccountId, path: RemotePath) = "unfinished-" + digest("${id.value}\n$path")
+    /** How the tags of the account's notices about unfinished copies begin. */
+    private fun unfinishedTag(id: AccountId) = "unfinished-${id.value}-"
 
     private fun stamp(file: File) = "${file.length()}:${file.lastModified()}"
 
@@ -588,7 +610,7 @@ class ServerFiles(private val sync: FolderSync) {
             if (before != null && before.refused == null) throw IOException("the save before this one is still waiting")
             // Gone: it got through just as this one began, so what it made there is
             // not known. "none" has the server's file compared, and kept when it differs.
-            base = before?.base ?: "none"
+            base = before?.let { it.landed?.ifEmpty { null } ?: it.base } ?: "none"
             if (before != null) instead += before
         }
         for (turn in 0..3) {
@@ -598,7 +620,10 @@ class ServerFiles(private val sync: FolderSync) {
                 val (size, now) = sent.entry?.let { it.size to "${it.size}:${it.lastModified}" } ?: entry(edit.account, edit.path, maxAge = 0)?.let { it.size to it.signature }
                     ?: throw IOException("the server does not list the save")
                 // ⚠ The only copy goes when the server is seen to have it, not before.
-                if (size != edit.content.length()) throw IOException("the server has $size bytes of the save")
+                if (size != edit.content.length()) {
+                    edits.landed(edit.id, entry(edit.account, edit.path, maxAge = 0)?.signature ?: now)
+                    throw IOException("the server has $size bytes of the save")
+                }
                 remember(edit, now)
                 for (one in instead) {
                     notifier.outcomeGone("save-${one.id}")
@@ -614,6 +639,8 @@ class ServerFiles(private val sync: FolderSync) {
                     continue
                 }
                 if (there.dir) throw ServerException(409, "a folder has the name now")
+                // What the last try put there itself is no change of somebody else's.
+                if (there.signature == edit.landed) throw listedOtherwise()
                 val theirs = File.createTempFile("theirs", null, context.cacheDir)
                 try {
                     download(edit.account, there, theirs, null)
@@ -678,13 +705,15 @@ class ServerFiles(private val sync: FolderSync) {
     fun forget(id: AccountId) {
         locked(id)
         for (edit in edits.waiting(id)) notifier.outcomeGone("save-${edit.id}")
-        for (copy in edits.besides(id)) notifier.outcomeGone(unfinishedTag(id, copy.path))
+        notifier.outcomesGone(unfinishedTag(id))
         edits.forget(id, null)
     }
 
     /** The server's account has another id here now: what waits goes along. */
     fun reassign(from: AccountId, to: AccountId) {
         locked(from)
+        // They name the old id, which nothing would find any more.
+        notifier.outcomesGone(unfinishedTag(from))
         edits.reassign(from, to)
     }
 

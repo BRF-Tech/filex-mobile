@@ -22,11 +22,20 @@ import kotlinx.serialization.json.put
  * them, so that a save outlives the process it was made in.
  *
  * ⚠ Only a file the app closed itself is a save ([close]). One that ended in
- * any other way may be half of one ([abandon]): it is kept, and never takes the
- * place of the file. Large files are copied and hashed outside the lock, since
+ * any other way may be half of one ([abandon]): it is kept with the reason
+ * ([Doubt]), and never takes the place of the file. Large files are copied and hashed outside the lock, since
  * a listing waits for it.
  */
 internal class Edits(private val home: File, private val clock: () -> Long = System::currentTimeMillis) {
+    /** Why nobody can say that a save is whole. */
+    enum class Doubt {
+        /** The app took the raw file over, and its last writer closed it: most likely all of it. */
+        HANDED,
+
+        /** The app reported an error, or its process or ours ended: most likely a part. */
+        CUT,
+    }
+
     /** @property base the server's version it replaces, or `after:<id>` of the save before it. */
     data class Edit(
         val id: String,
@@ -39,16 +48,18 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
         val was: String?,
         val content: File,
         /** Nobody saw the app finish it: it goes beside the file, not in its place. */
-        val doubt: Boolean = false,
+        val doubt: Doubt? = null,
         /** The status the server refused it with: it waits for the person. */
         val refused: Int? = null,
         /** The person was told that it still waits. */
         val told: Boolean = false,
         /** What an unfinished one is called on the server: chosen once, so that a second try finds what the first one left. */
         val beside: String? = null,
+        /** The version the server listed once the upload was through, "" while it was not looked at. Null: no upload got through. */
+        val landed: String? = null,
     )
 
-    /** The copy of an unfinished save that was last put beside a file: the next one takes its place. */
+    /** The [Doubt.HANDED] copy that was last put beside a file: the next one takes its place. */
     data class Beside(val account: AccountId, val path: RemotePath, val name: String, val signature: String)
 
     /** Next to [home], where every name is a save. */
@@ -76,16 +87,16 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
     }
 
     /** The app closed the file: it is whole. False: nothing to send. */
-    fun close(edit: Edit): Boolean = ended(edit) { it.was != null && it.was == sha256(it.content) }
+    fun close(edit: Edit): Boolean = ended(edit, doubt = null) { it.was != null && it.was == sha256(it.content) }
 
     /**
      * The app let go of the file without saying that it was through: it
-     * stopped, gave up, or wrote past us. What there is of it is kept as
-     * [Edit.doubt]. False: it wrote nothing.
+     * stopped, gave up, or wrote past us. What there is of it is kept, with
+     * [why]. False: it wrote nothing.
      */
-    fun abandon(edit: Edit): Boolean = ended(edit, doubt = true) { it.content.length() == 0L || (it.was != null && it.was == sha256(it.content)) }
+    fun abandon(edit: Edit, why: Doubt = Doubt.CUT): Boolean = ended(edit, why) { it.content.length() == 0L || (it.was != null && it.was == sha256(it.content)) }
 
-    private fun ended(edit: Edit, doubt: Boolean = false, nothing: (Edit) -> Boolean): Boolean {
+    private fun ended(edit: Edit, doubt: Doubt?, nothing: (Edit) -> Boolean): Boolean {
         val before = read(edit.id)
         val same = before != null && nothing(before)
         return synchronized(this) {
@@ -106,7 +117,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
 
     /** What the file holds for whoever opens it now: the last save that is whole. */
     @Synchronized
-    fun latest(account: AccountId, path: RemotePath): Edit? = all().lastOrNull { !it.open && !it.doubt && it.account == account && it.path == path }
+    fun latest(account: AccountId, path: RemotePath): Edit? = all().lastOrNull { !it.open && it.doubt == null && it.account == account && it.path == path }
 
     /** To send, oldest first. One left open by a process that is gone is given up on once nobody wrote to it for a minute. */
     fun ready(): List<String> {
@@ -117,7 +128,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
             }
             all().filter { it.open && it.id !in held && clock() - it.content.lastModified() > ABANDONED_MS }
         }
-        left.forEach(::abandon)
+        left.forEach { abandon(it) }
         return synchronized(this) { all().filter { !it.open }.map { it.id } }
     }
 
@@ -144,7 +155,12 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
 
     @Synchronized
     fun beside(id: String, name: String) {
-        read(id)?.let { write(it.copy(beside = name)) }
+        read(id)?.let { write(it.copy(beside = name, landed = null)) }
+    }
+
+    @Synchronized
+    fun landed(id: String, signature: String) {
+        read(id)?.let { write(it.copy(landed = signature)) }
     }
 
     @Synchronized
@@ -221,10 +237,11 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
             open = text("open") == "true",
             was = text("was"),
             content = File(File(home, id), "content"),
-            doubt = text("doubt") == "true",
+            doubt = text("doubt")?.let { why -> Doubt.entries.firstOrNull { it.name == why } ?: Doubt.CUT },
             refused = text("refused")?.toIntOrNull(),
             told = text("told") == "true",
             beside = text("beside"),
+            landed = text("landed"),
         ).takeIf { it.content.isFile }
     }.getOrNull()
 
@@ -240,10 +257,11 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
                 put("made", edit.made)
                 put("open", edit.open)
                 edit.was?.let { put("was", it) }
-                if (edit.doubt) put("doubt", true)
+                edit.doubt?.let { put("doubt", it.name) }
                 edit.refused?.let { put("refused", it) }
                 if (edit.told) put("told", true)
                 edit.beside?.let { put("beside", it) }
+                edit.landed?.let { put("landed", it) }
             }.toString(),
         )
         check(next.renameTo(File(folder, "about.json"))) { "could not write down a save" }
