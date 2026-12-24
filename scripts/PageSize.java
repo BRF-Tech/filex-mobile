@@ -1,5 +1,6 @@
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Collections;
 import java.util.zip.ZipFile;
 
 /**
@@ -18,7 +19,7 @@ class PageSize {
         boolean ok = files.length > 0;
         for (String file : files) {
             try (ZipFile zip = new ZipFile(file)) {
-                for (var entry : (Iterable<? extends java.util.zip.ZipEntry>) zip.stream()::iterator) {
+                for (var entry : Collections.list(zip.entries())) {
                     if (!entry.getName().matches("(.*/)?lib/[^/]+/[^/]+\\.so")) continue;
                     byte[] bytes = zip.getInputStream(entry).readAllBytes();
                     long align = smallest(bytes);
