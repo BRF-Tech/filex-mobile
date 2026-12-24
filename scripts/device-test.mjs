@@ -226,7 +226,7 @@ async function enterPin() {
 
 /** With a few accounts saved the address is below the edge of the screen. */
 async function lower(nodes) {
-  if (!shown(byId('scan-open')(nodes)) && !shown(byId('server')(nodes))) return;
+  if (!['accounts', 'scan-open', 'server'].some((id) => shown(byId(id)(nodes)))) return;
   const [width, height] = sh('wm', 'size').match(/(\d+)x(\d+)\s*$/).slice(1).map(Number);
   sh('input', 'swipe', ...[width / 2, height * 0.8, width / 2, height * 0.35, 400].map((n) => String(Math.round(n))));
 }
