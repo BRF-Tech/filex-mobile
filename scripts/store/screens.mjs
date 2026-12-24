@@ -148,6 +148,8 @@ async function seed(L, lang) {
 
 const demo = (...extra) => sh('am', 'broadcast', '-a', 'com.android.systemui.demo', ...extra.flatMap((v, i) => [i % 2 ? undefined : '-e', v]).filter((v) => v !== undefined));
 function cleanStatusBar() {
+  // Entered anew each time: every "wifi show" adds another icon.
+  demo('command', 'exit');
   demo('command', 'enter');
   demo('command', 'clock', 'hhmm', '0930');
   demo('command', 'battery', 'level', '100', 'plugged', 'false');
@@ -223,6 +225,8 @@ async function signIn(L, api, server, { lock = false } = {}) {
 
 /** A tap on a row or a card of the file view. */
 async function open(page, path) {
+  await page.evaluate(`document.querySelector('[data-fe-path="${path}"]').scrollIntoView({ block: 'center' })`);
+  await sleep(500);
   const row = await spot(dev, page, `[data-fe-path="${path}"]`);
   tap({ ...row, y: row.y - (row.h >> 2) });
 }
@@ -314,7 +318,7 @@ async function set(lang, format, api) {
   await inPage(async (page) => {
     await spot(dev, page, '#set-backup-on');
     await page.evaluate("document.getElementById('set-folder-here').click()");
-    await holds(page, 'the chosen folder', `document.getElementById('set-folder').textContent.startsWith('${L.storage}://${L.camera}') && !document.getElementById('set-backup-on').disabled`);
+    await holds(page, 'the chosen folder', `document.getElementById('set-folder').textContent === '${L.storage}://${L.camera}' && document.getElementById('settings-error').textContent === '' && !document.getElementById('set-backup-on').disabled`);
     await page.evaluate("document.getElementById('set-backup-on').click()");
     await holds(page, 'the backup', "/Everything is backed up|Her şey yedekl|yedeklendi/.test(document.getElementById('set-backup-state').textContent)", 120);
     await page.evaluate("document.getElementById('settings-body').scrollTop = 0; document.activeElement?.blur()");

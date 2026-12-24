@@ -67,10 +67,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
           script: node scripts/store/screens.mjs --serial emulator-5554 --apk "$RUNNER_TEMP/apks/new-release.apk" --test-apk "$RUNNER_TEMP/apks/device-tests.apk" --server-dir "$RUNNER_TEMP/server" --samples "$RUNNER_TEMP/samples" --out "$RUNNER_TEMP/raw"
-      - name: Without alpha, and the store's limits
+      - name: Without alpha
+        if: always()
         run: |
           "$RUNNER_TEMP/py/bin/python" scripts/store/finish.py "$RUNNER_TEMP/raw"
-          node scripts/store/check.mjs
+      - name: The store's limits
+        run: node scripts/store/check.mjs
       - name: Screens
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
