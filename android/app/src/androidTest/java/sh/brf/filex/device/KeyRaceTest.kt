@@ -22,6 +22,7 @@ import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.backup.BackupSettings
 import sh.brf.filex.sync.FolderCredentials
 import sh.brf.filex.sync.FolderSyncException
+import sh.brf.filex.sync.Revocation
 import sh.brf.filex.transfer.BackgroundStore
 import sh.brf.filex.transfer.ServerCalls
 import sh.brf.filex.transfer.ServerException
@@ -52,7 +53,7 @@ class KeyRaceTest {
         work: (account: String, server: String, person: Person, folder: RemotePath) -> Unit,
     ): String {
         val person = Person.create(tag)
-        val made = AtomicReference<String>()
+        val made = AtomicReference<FolderCredentials.Minted>()
         val ready = AtomicBoolean()
         val asked = CountDownLatch(1)
         val signedOut = CountDownLatch(1)
@@ -60,7 +61,7 @@ class KeyRaceTest {
             if (away && made.get() != null && request.method == "DELETE") return@between MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
             pass().also { reply ->
                 if (request.method == "POST" && request.path == "/api/tokens" && ready.compareAndSet(true, false)) {
-                    made.set(FolderCredentials.parseMinted(requireNotNull(reply.getBody()).readUtf8())?.token)
+                    made.set(FolderCredentials.parseMinted(requireNotNull(reply.getBody()).readUtf8()))
                     asked.countDown()
                     signedOut.await(60, TimeUnit.SECONDS)
                 }
@@ -76,7 +77,8 @@ class KeyRaceTest {
             val working = Thread { runCatching { work(account, address, person, folder) }.onFailure(ended::set) }.apply { start() }
             assertTrue("a key is asked for", asked.await(60, TimeUnit.SECONDS))
             val id = requireNotNull(sync.accountId(account))
-            val key = requireNotNull(made.get()) { "no key in the answer" }
+            val minted = requireNotNull(made.get()) { "no key in the answer" }
+            val key = minted.token
             assertNull("the key works", refusal(key))
             sync.forget(account, person.token)
             assertNull(sync.accountId(account))
@@ -92,7 +94,7 @@ class KeyRaceTest {
                 val said = shell("logcat -d -s filex-sync:W")
                 assertTrue(said, said.contains("could not be given back"))
                 assertFalse("never the key itself", said.contains(key))
-                assertEquals(200, DeviceEnv.api.call("DELETE", "/api/auth/token", token = key).first)
+                assertEquals(Revocation.REVOKED, sync.credentials.revoke(DeviceEnv.server, key, minted.id, person.token))
             }
             assertEquals("and none on the server", 401, refusal(key))
             if (again) {
