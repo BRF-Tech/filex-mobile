@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
+import io.github.mgarmash.filex.api.FilexApiException
 import io.github.mgarmash.filex.api.FilexClient
 import io.github.mgarmash.filex.data.db.AccountRow
 import io.github.mgarmash.filex.data.db.FilexDatabase
@@ -16,6 +17,7 @@ import io.github.mgarmash.filex.data.repo.PinRepository
 import io.github.mgarmash.filex.data.repo.PinResult
 import io.github.mgarmash.filex.data.repo.UnpinResult
 import io.github.mgarmash.filex.data.syncstore.SyncRunner
+import io.github.mgarmash.filex.model.Account
 import io.github.mgarmash.filex.model.AccountId
 import io.github.mgarmash.filex.model.EntryType
 import io.github.mgarmash.filex.model.RemoteEntry
@@ -29,6 +31,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import sh.brf.filex.BuildConfig
 import sh.brf.filex.FilexNativePlugin
@@ -72,6 +76,9 @@ class FolderSync private constructor(context: Context) {
     private val registry = PrefsStore(this.context, REGISTRY)
 
     // --- accounts -------------------------------------------------------
+
+    /** An account's rows are written and taken away one at a time. */
+    private val accounts = Mutex()
 
     fun accountId(account: String): AccountId? =
         registry.get("id." + digest(account))?.let { runCatching { AccountId(it) }.getOrNull() }
@@ -118,9 +125,13 @@ class FolderSync private constructor(context: Context) {
     /** Every account with something of its own here, as the page names it. */
     fun accountKeys(): List<String> = registry.keys().filter { it.startsWith("a.") }.mapNotNull { registry.get(it) }
 
-    /** The page's account in the engine's database, made on first use from `/api/auth/me`. */
-    internal suspend fun ensureAccount(account: String, server: String, token: String): AccountId {
-        val known = accountId(account)
+    /**
+     * The page's account in the engine's database, made on first use from
+     * `/api/auth/me`. [known]: the id the caller works for. ⚠ The person can
+     * sign out while the server answers: nothing of the account is written
+     * after that.
+     */
+    internal suspend fun ensureAccount(account: String, server: String, token: String, known: AccountId? = accountId(account)): AccountId {
         if (known != null && database.accountDao().get(known) != null) return known
         val me = try {
             FilexClient(
@@ -132,8 +143,16 @@ class FolderSync private constructor(context: Context) {
                 ),
             ).me()
         } catch (error: Exception) {
+            if ((error as? FilexApiException)?.status == 401) throw FolderSyncException("refused", "the server did not accept the account's key")
             throw FolderSyncException("unreachable", error.message ?: "server unreachable")
         }
+        return accounts.withLock {
+            if (accountId(account) != known) throw FolderSyncException("failed", "the account was signed out meanwhile")
+            writeAccount(account, server, me, known)
+        }
+    }
+
+    private suspend fun writeAccount(account: String, server: String, me: Account, known: AccountId?): AccountId {
         val dao = database.accountDao()
         // One person has one row for a server, also when their address there changed since.
         val id = dao.getByServerAndUser(server, me.userId)?.id ?: known
@@ -361,23 +380,25 @@ class FolderSync private constructor(context: Context) {
         BackupCenter.get(context).forget(account)
         UploadCenter.get(context).forget(account)
         PushCenter.get(context).forget(account, token)
-        val id = accountId(account)
-        if (id == null) {
-            LocalNetwork.forget(context, account)
-            return@runBlocking JSObject().put("revoked", 0).put("left", 0)
-        }
-        val server = server(id)
         var revoked = 0
         var left = 0
-        val all = database.pinDao().observeForAccount(id).first().map { it.id }.toSet() + keys.pins(id.value)
-        for (pinId in all) {
-            if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
+        accounts.withLock {
+            val id = accountId(account)
+            if (id == null) {
+                LocalNetwork.forget(context, account)
+                return@runBlocking JSObject().put("revoked", 0).put("left", 0)
+            }
+            val server = server(id)
+            val all = database.pinDao().observeForAccount(id).first().map { it.id }.toSet() + keys.pins(id.value)
+            for (pinId in all) {
+                if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
+            }
+            files.forget(id)
+            FolderDocumentsProvider.takeBack(context, id, all, everything = knownAccounts().all { it == id })
+            database.accountDao().delete(id)
+            File(File(syncDir, "pins"), id.value).deleteRecursively()
+            registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null))
         }
-        files.forget(id)
-        FolderDocumentsProvider.takeBack(context, id, all, everything = knownAccounts().all { it == id })
-        database.accountDao().delete(id)
-        File(File(syncDir, "pins"), id.value).deleteRecursively()
-        registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null))
         lock.closed(account)
         LocalNetwork.forget(context, account)
         FolderSchedule.ensurePeriodic(context, wanted = anyFolders())

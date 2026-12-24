@@ -149,6 +149,8 @@ class EditsTest {
         for (status in listOf(401, 403, 404, 409, 413, 507)) assertEquals(status, ServerFiles.refusal(ServerException(status, "")))
         for (status in listOf(408, 412, 423, 429, 500, 502, 503)) assertNull("$status", ServerFiles.refusal(ServerException(status, "")))
         assertNull(ServerFiles.refusal(java.io.IOException("offline")))
+        assertEquals(401, ServerFiles.refusal(FolderSyncException("refused", "")))
+        assertNull(ServerFiles.refusal(FolderSyncException("unreachable", "")))
     }
 
     /** The Files app gives a listing 20 s, and every line of it asks what waits. */
