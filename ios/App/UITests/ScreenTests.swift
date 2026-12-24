@@ -120,9 +120,12 @@ final class ScreenTests: XCTestCase {
 
     private func signIn(lock: Bool = false) {
         let address = wait(app.webViews.textFields.firstMatch, 60)
-        address.tap()
-        address.typeText(server)
-        hideKeyboard()
+        // A second try of a test finds the address still there.
+        if address.value as? String != server {
+            address.tap()
+            address.typeText(server)
+            hideKeyboard()
+        }
         if lock { press(starting("Lock this account")) }
         press(find("Add the account to this phone", .button))
         press(springboard.buttons["Continue"], 90)
