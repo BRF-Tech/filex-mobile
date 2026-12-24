@@ -38,7 +38,13 @@ dark theme.</sub>
 
 ## Features
 
-- **Two ways in.** *Open server interface* shows your server's own site, with
+- **Scan and you are in.** Your filex shows a code in the browser (Settings,
+  Devices, Connect a phone); *Scan a code* reads it, shows which server and
+  account it is about, and you choose the phone's number in the browser. Nothing
+  is typed, and no key is in the code: it is a ticket for one phone and two
+  minutes. The camera's picture never leaves the phone and no Google service reads it. The
+  server needs a filex that shows the code; otherwise type the address:
+- **Two more ways in.** *Open server interface* shows your server's own site, with
   its own sign-in (OIDC, passkeys, two-factor), in a separate session that ends
   when you close it. *Add the account to this phone* signs in once through the
   system browser and keeps the account on the phone.
@@ -168,6 +174,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | Path | Role |
 |---|---|
 | `src/main.ts` | The shell: connect screen, sign-in wait, signed-out and lock screens, then the explorer full screen |
+| `src/qr-connect.ts`, `src/qr-scan.ts` | Connecting from a code the browser shows, and the camera that reads it (getUserMedia and jsQR, on both platforms) |
 | `src/signin.ts` | Browser sign-in (PKCE + `filex://auth` deep link or a typed code), the desktop app's flow |
 | `src/server-url.ts` | Server addresses, sub-path aware (a port of the desktop's `server-url.ts`) |
 | `src/server-version.ts` | The minimum filex server version and the check against `/api/files/capabilities` |
@@ -303,6 +310,7 @@ accepts only commits that passed both:
 | A PDF opened from the list is drawn by the explorer's own viewer (Android's WebView has none), and the page and its workers ask nothing of any address but the server's; "Open in…" hands the same bytes to another app | `PDF` step |
 | A 3D model packed with Draco and a Lottie animation, opened from the list, ask nothing of any address but the server's | `PREVIEWS` step |
 | Notifications in the release build (shrunk by R8): turned on in the settings, the app's process killed, a message encrypted by the test itself shows as a notification, a tap opens its file, turning it off tells the server | `PUSH` step |
+| "Scan a code": the camera refused, a code that is not filex's, then one held before a stand-in camera connects an account once its number is chosen in the browser, also when the answer with the key is lost on the way; the heading is the code's address, not the name the server gives itself; a used, an expired and an older server's code, a server that sends the phone elsewhere, and the person's no, are each said; a code from the phone's own camera app is asked about before that server hears of it. The server's half is a stand-in (`scripts/lib/device-qr-server.mjs`) in front of the published one | `QR` step; reading a code from pictures: `tests/qr-connect.test.mjs` |
 | The build without the camera backup: over the full one its settings no longer have it, and the package asks for no photo permission | `NO_BACKUP` step |
 | A kept folder is a root of the Files app; the system file picker opens its files | `DocumentsProviderTest` |
 | The whole server in the Files app: a folder nobody kept is listed, its files open and are saved, also through the system file picker; changed on both sides, both versions stay; a locked account shows nothing and leaves no fetched copy; turned off, only kept folders are shown; what an app did not finish never replaces the file; a refused save holds up no other; leave given before the update does not grow, and signing out takes it back; a viewer is offered no changes | `ServerFilesTest`, `SaveHandOverTest` |

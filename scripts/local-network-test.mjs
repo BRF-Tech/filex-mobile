@@ -102,7 +102,7 @@ const request = () => inPage((page) => page.evaluate(
   `fetch('${home}/healthz', { mode: 'no-cors', signal: AbortSignal.timeout(8000) }).then(() => 'answered', (e) => e.name)`,
 ));
 
-/** Types the address on Connect and presses "Add the account to this phone". */
+/** Types the address on Connect and presses "Add the account to this phone", which a small screen shows without scrolling. */
 async function connect(server) {
   fill(await until('the address field', visible('server'), 30), server);
   await sleep(400);

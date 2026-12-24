@@ -60,6 +60,14 @@
 //                  shows and a tap opens the file; turned off, the server is
 //                  told. The server is the test one behind lib/push-server.mjs
 //                  on port 5213 (--push-port)
+//   QR             "Scan a code": the camera is asked for, refused, and the app
+//                  says what to do; allowed, a code held before a stand-in
+//                  camera connects an account once the browser allows it, with
+//                  one number on both sides; the same code again, an expired
+//                  one, one of an older server and the person's no are each
+//                  said; a code from the phone's own camera app is asked about
+//                  first. The server is the test one behind
+//                  lib/device-qr-server.mjs on port 5214 (--qr-port)
 //   NO_BACKUP      with --without-backup-apk: the build without the camera
 //                  backup, over the full one: its settings do not have it
 //   then the instrumented test classes (src/androidTest), each in a process
@@ -86,7 +94,9 @@ import {
   APP, TEST_BROWSER, byId, device, parseArgs, serverApi, shareToApp, shown, signInWithTestBrowser, sleep, testBrowserPage,
 } from './lib/device.mjs';
 import { spot, webview } from './lib/webview.mjs';
+import { deviceQrServer } from './lib/device-qr-server.mjs';
 import { pushServer, sealPush } from './lib/push-server.mjs';
+import qrcode from 'qrcode-generator';
 
 const CLASSES = [
   'DocumentsProviderTest', 'ServerFilesTest', 'SaveHandOverTest', 'TwoWaySyncTest', 'NotificationsTest', 'DeleteGuardTest', 'FolderKeyTest', 'BackupTest', 'UploadTest', 'PushTest',
@@ -111,7 +121,7 @@ mkdirSync(args.out, { recursive: true });
 
 const ADB = args.adb || process.env.ADB || 'adb';
 const dev = device(args.serial, ADB, { pin });
-const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus, lockScreen, unlockScreen } = dev;
+const { adb, sh, screen, tap, longPress, fill, until, keyboardDown, focus, lockScreen, unlockScreen, lower, upper } = dev;
 const api = serverApi(args['host-server']);
 const address = args.server.replace(/\/$/, '');
 const secs = (t0) => Math.round((Date.now() - t0) / 1000);
@@ -218,7 +228,7 @@ async function enterPin() {
 }
 
 async function toConnect() {
-  await until('Connect', connectShown, 20);
+  await until('Connect', connectShown, 30, lower);
   await keyboardDown();
 }
 
@@ -271,7 +281,7 @@ async function signIn(who, withLock, { atBrowser, server = address } = {}) {
   } else if (shown(box) && box.checked) {
     tap(box);
   }
-  tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 10));
+  tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
   let page = null;
   for (let attempt = 1; !page; attempt++) {
     page = await testBrowserPage(dev, 15).catch(() => null);
@@ -788,6 +798,160 @@ if (wants('upgrade')) {
     }
   }, { needs: ['UPGRADE'] });
 
+  let qr = null;
+  await step('QR', async () => {
+    const port = Number(args['qr-port'] ?? 5214);
+    const sixth = person('qr');
+    await api.createUser(await api.login(args['admin-email'], adminPassword), sixth.email, sixth.password);
+    const at = new URL(address);
+    at.port = String(port);
+    qr = await deviceQrServer(args['host-server'], port, sixth, at.origin);
+    const said = (page, selector, what, seconds = 30) => page.evaluate(`new Promise((done) => {
+      const end = Date.now() + ${seconds * 1000};
+      (function look() {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        const text = el && el.offsetParent ? el.textContent.trim() : '';
+        if (text || Date.now() > end) done(text); else setTimeout(look, 200);
+      })();
+    })`).then((text) => { if (!what.test(text)) throw new Error(`${selector} says "${text}", not ${what}`); return text; });
+    sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
+    await menu('switch-account', 40);
+    tap(await until('the question', askYes, 10));
+    await toConnect();
+    await inPage(async (page) => {
+      // The phone's own question, answered no: the app says where to allow it, and the address can still be typed.
+      tap(await spot(dev, page, '#scan-open'));
+      tap(await until('the camera question', (nodes) => nodes.find((n) => /permissioncontroller/.test(n.pkg) && n.id === 'permission_deny_button'), 30));
+      await said(page, '#scan [data-error]', /camera|kamera/i);
+      sh('pm', 'grant', APP, 'android.permission.CAMERA');
+
+      // What the camera sees from here on: a code on a screen, in a room.
+      const point = (link) => {
+        const code = qrcode(0, 'M');
+        code.addData(link);
+        code.make();
+        const n = code.getModuleCount();
+        const cells = Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_x, x) => (code.isDark(y, x) ? 1 : 0)).join('')).join('/');
+        return page.evaluate(`(() => {
+          const rows = ${JSON.stringify(cells)}.split('/');
+          navigator.mediaDevices.getUserMedia = async () => {
+            const c = document.createElement('canvas');
+            c.width = 1280; c.height = 720;
+            const p = c.getContext('2d');
+            let t = 0;
+            const draw = () => {
+              p.setTransform(1, 0, 0, 1, 0, 0);
+              p.fillStyle = '#777'; p.fillRect(0, 0, 1280, 720);
+              p.translate(640 + 8 * Math.sin(t), 360); p.rotate(0.12 + 0.02 * Math.sin(t++));
+              const u = 480 / rows.length;
+              p.fillStyle = '#e8e8e8'; p.fillRect(-240 - 4 * u, -240 - 4 * u, 480 + 8 * u, 480 + 8 * u);
+              p.fillStyle = '#1c1c1c';
+              rows.forEach((row, y) => [...row].forEach((d, x) => { if (d === '1') p.fillRect(-240 + x * u, -240 + y * u, u + 0.6, u + 0.6); }));
+            };
+            draw();
+            const timer = setInterval(draw, 100);
+            const stream = c.captureStream(10);
+            const track = stream.getTracks()[0];
+            const stop = track.stop.bind(track);
+            track.stop = () => { clearInterval(timer); window.cameraStopped = (window.cameraStopped || 0) + 1; stop(); };
+            return stream;
+          };
+        })()`);
+      };
+      const refusedWith = async (link, what) => {
+        await point(link);
+        tap(await spot(dev, page, '#scan-open'));
+        await said(page, '#connect [data-error]', what);
+      };
+
+      const wifi = 'WIFI:S:home;T:WPA;;';
+      await point(wifi);
+      tap(await spot(dev, page, '#scan-again'));
+      await said(page, '#scan-note', /not a code for|bağlamak için bir kod değil/);
+      tap(await spot(dev, page, '#scan-cancel'));
+
+      const code = qr.code();
+      await point(code.link);
+      tap(await spot(dev, page, '#scan-open'));
+      // The heading is the code's address; what the server calls itself is said to be that.
+      const heading = await said(page, '#consent-title', /./);
+      if (!heading.includes(at.host) || heading.includes('Device tests')) throw new Error(`the heading is "${heading}"`);
+      await said(page, '#consent-name', /Device tests/);
+      await said(page, '#consent-other', /Not the account on this phone|başka bir hesap/);
+      if ((await said(page, '#consent-email', /./)) !== sixth.email) throw new Error('the question names another account');
+      await said(page, '#consent-insecure', /./);
+      await sleep(1000);
+      evidence('qr-question');
+      // An address made long so that its end, the part that counts, is cut off.
+      const measured = await page.evaluate(`(async () => {
+        const host = 'files.firma.com.' + 'a-very-long-part-of-the-name'.repeat(4) + '.evil.example';
+        const title = document.querySelector('#consent-title'), line = document.querySelector('#consent-server'), was = [title.textContent, line.textContent];
+        title.textContent = title.textContent.replace(${JSON.stringify(at.host)}, host);
+        line.textContent = host;
+        const wide = [document.documentElement, title, line].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.id || 'page');
+        const reached = [];
+        for (const id of ['#consent-yes', '#consent-no']) {
+          const el = document.querySelector(id);
+          el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+          await new Promise((done) => setTimeout(done, 300));
+          const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          const ok = r.top >= -1 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth && top === el;
+          reached.push(ok || [id, r.left, r.top, r.right, r.bottom, innerHeight, top?.id || top?.tagName].join(' '));
+        }
+        title.scrollIntoView({ block: 'start', behavior: 'instant' });
+        await new Promise((done) => setTimeout(done, 1000));
+        window.unlong = () => { [title.textContent, line.textContent] = was; };
+        return { width: innerWidth, wide, reached, shown: title.textContent.includes(host) };
+      })()`);
+      evidence('qr-long-address');
+      await page.evaluate('window.unlong()');
+      if (measured.width > 360 || measured.wide.length || measured.reached.some((ok) => ok !== true) || !measured.shown) throw new Error(`a long address: ${JSON.stringify(measured)}`);
+      if (await page.evaluate('window.cameraStopped') !== 2) throw new Error('the camera was left on');
+      if (qr.newest().state !== 'claimed') throw new Error(`the server says ${qr.newest().state}`);
+      tap(await spot(dev, page, '#consent-yes'));
+      if ((await said(page, '#consent-check', /^\d\d$/)) !== qr.newest().check) throw new Error('the phone shows another number than the browser');
+      evidence('qr-number');
+      await sleep(3000);
+      if (appbarEmail(screen()) === sixth.email) throw new Error('the phone was in before the browser allowed it');
+      if (!qr.newest().name.startsWith('filex Android - ')) throw new Error(`the browser is told "${qr.newest().name}"`);
+      qr.allow();
+      await fileView(sixth.email);
+      if (qr.newest().state !== 'connected') throw new Error(`the server says ${qr.newest().state}`);
+      if (qr.newest().lost.join() !== 'exchange,confirm') throw new Error(`asked again after: ${qr.newest().lost}`);
+
+      await menu('switch-account');
+      tap(await until('the question', askYes, 10));
+      await toConnect();
+      await refusedWith(code.link, /already used|daha önce/);
+      await refusedWith(qr.code({ expired: true }).link, /no longer valid|artık geçerli değil/);
+      // The published server behind the stand-in has no such route.
+      if ((await fetch(`${args['host-server'].replace(/\/$/, '')}/api/auth/device/claim`, { method: 'POST', body: '{}' })).status === 404) {
+        await refusedWith(`filex://connect?${new URLSearchParams({ server: address, ticket: code.ticket })}`, /too old|sürümü eski/);
+      }
+      await refusedWith(`filex://connect?${new URLSearchParams({ server: `${at.origin}/moved`, ticket: code.ticket })}`, /not as a filex does|filex gibi değil/);
+      await point(qr.code().link);
+      tap(await spot(dev, page, '#scan-open'));
+      await said(page, '#consent-title', /./);
+      tap(await spot(dev, page, '#consent-no'));
+      await toConnect();
+      await sleep(1000);
+      if (qr.newest().state !== 'refused') throw new Error(`the no did not reach the server (${qr.newest().state})`);
+    });
+
+    // Read by the phone's own camera app: nothing is asked of that server before the person says so.
+    const outside = qr.code();
+    sh('am', 'start', '-W', '-a', 'android.intent.action.VIEW', '-d', `'${outside.link}'`);
+    const go = await until('the question about the link', askYes, 30);
+    if (qr.newest().state !== 'waiting') throw new Error('the server was asked before the person said yes');
+    tap(go);
+    await until('the account it is about', (nodes) => { const n = byId('consent-email')(nodes); return shown(n) && n.text === sixth.email && n; }, 30);
+    tap(await until('Cancel', (nodes) => { const n = byId('consent-no')(nodes); return shown(n) && n; }, 20, lower));
+    await toConnect();
+    tap(await until('the saved account', (nodes) => { const n = savedAccount(sixth.email)(nodes); return shown(n) && n; }, 30, upper));
+    await fileView(sixth.email);
+    return `account=${sixth.email}`;
+  }, { needs: ['UPGRADE'] });
+
   if (args['without-backup-apk']) {
     await step('NO_BACKUP', async () => {
       sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
@@ -817,6 +981,7 @@ if (wants('upgrade')) {
     }, { needs: ['UPGRADE'] });
   }
   push?.close();
+  qr?.close();
 }
 
 // --- the instrumented tests ------------------------------------------------------

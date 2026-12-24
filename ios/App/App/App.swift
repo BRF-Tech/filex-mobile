@@ -12,7 +12,7 @@ struct CapacitorApp: App {
                 .onOpenURL { url in
                     if url.isFileURL {
                         SharedFiles.shared.receive(url)
-                    } else if url.scheme == "filex", url.host == "auth" {
+                    } else if url.scheme == "filex", ["auth", "connect"].contains(url.host) {
                         SceneDelegateProxy.shared.handle(openURL: url)
                     }
                 }

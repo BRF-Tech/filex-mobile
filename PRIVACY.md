@@ -111,8 +111,14 @@ IP address and the piece's version, not the file or its name. The next release c
   restart (`RECEIVE_BOOT_COMPLETED`), and finishing an upload you started after
   you leave the app (`RUN_USER_INITIATED_JOBS`).
 
+- **Camera** (`CAMERA`), asked only when you press **Scan a code** to connect
+  the phone to your filex. The camera's picture is looked at on the phone, by
+  code the app carries, and is not kept or sent. Without the camera you type
+  the server's address. On an iPhone you can also take a photo or video when
+  you choose files to upload; it goes to your own filex server.
+
 The app asks for nothing else: no contacts, no location of the phone, no
-camera or microphone.
+microphone.
 
 Questions: open an [issue](https://github.com/BRF-Tech/filex-mobile/issues) or
 email **security@brf.sh**.

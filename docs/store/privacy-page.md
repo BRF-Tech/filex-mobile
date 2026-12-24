@@ -91,6 +91,9 @@ policy applies.
   settings): only when your server is on your local network, asked before the
   app connects to it. The app connects to your server and does not look for
   other devices.
+- **Camera:** only when you tap Scan a code to connect the phone to your filex.
+  The picture is looked at on the phone and is neither kept nor sent. You can
+  type the server's address instead.
 - **Photos and videos**, and the place stored in a photo: only for the camera
   backup, asked when you turn it on.
 - Granted at install: internet and network state, and what background work needs
@@ -191,6 +194,9 @@ kendi gizlilik politikası geçerlidir.
 - **Yerel ağ** (Android 17 ve sonrası; telefonun ayarlarında "Yakındaki
   cihazlar"): yalnız sunucunuz yerel ağınızdaysa, uygulama ona bağlanmadan önce
   sorulur. Uygulama sunucunuza bağlanır, başka cihaz aramaz.
+- **Kamera:** yalnız telefonu filex'inize bağlamak için Kod okut'a dokunduğunuzda.
+  Görüntü telefonda incelenir; saklanmaz, gönderilmez. Kod okutmak yerine
+  sunucunun adresini yazabilirsiniz.
 - **Fotoğraflar ve videolar** ile fotoğrafın içindeki konum: yalnız kamera yedeği
   için, siz yedeği açarken sorulur.
 - Kurulumda verilenler: internet ve ağ durumu, bir de arka plan işlerinin
@@ -232,9 +238,10 @@ part with the running relay's logs first.
   sunucunun tamamı yalnız siz hem uygulamada hem Dosyalar'da açınca görünür,
   kilitli hesapta görünmez; telefonda tuttuğunuz klasörler hesap kilitliyken de
   oradadır.
-- Permissions: Face ID, only to unlock an account you chose to lock; camera, only
-  when you take a photo to upload. / Face ID, yalnız kilitlemeyi seçtiğiniz hesabı
-  açmak için; kamera, yalnız yüklemek üzere fotoğraf çekerken.
+- Permissions: Face ID, only to unlock an account you chose to lock; camera, also
+  when you take a photo or video to upload, which goes to your server. / Face ID,
+  yalnız kilitlemeyi seçtiğiniz hesabı açmak için; kamera, ayrıca yüklemek üzere
+  fotoğraf veya video çekerken; çektiğiniz dosya sunucunuza gider.
 - Notifications:
 
 - **iPhone and iPad:** Apple delivers notifications only from the app's

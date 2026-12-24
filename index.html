@@ -40,7 +40,11 @@
           <div id="accounts"></div>
         </div>
         <form id="connect-form" class="card" autocomplete="off">
-          <label for="server" data-s="serverLabel"></label>
+          <!-- Beside the label, not in a card above: that one pushed "Add the account" off a small screen. -->
+          <div class="label-row">
+            <label for="server" data-s="serverLabel"></label>
+            <button class="secondary" type="button" id="scan-open" data-icon="scan" hidden><span data-s="scan"></span></button>
+          </div>
           <div class="field">
             <span class="field-icon" data-icon="server"></span>
             <input id="server" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" required />
@@ -56,6 +60,38 @@
           </div>
         </form>
         <div class="actions"><button type="button" id="privacy" class="ghost" data-s="privacy"></button></div>
+      </section>
+
+      <section id="scan" class="page" hidden>
+        <h1 data-s="scan"></h1>
+        <p class="hint" data-s="scanWhere"></p>
+        <div class="viewfinder"><video id="scan-video" playsinline muted></video></div>
+        <p class="notice info" id="scan-note" role="status" hidden data-icon="info"><span></span></p>
+        <p class="error" data-error role="alert"></p>
+        <div class="actions">
+          <button id="scan-again" class="secondary" type="button" data-s="retry" hidden></button>
+          <button id="scan-cancel" class="ghost" type="button" data-s="cancel"></button>
+        </div>
+      </section>
+
+      <section id="consent" class="page" hidden>
+        <div class="card">
+          <span class="state-icon" data-icon="server"></span>
+          <h1 id="consent-title"></h1>
+          <p class="server-line" id="consent-server"></p>
+          <div id="consent-account"><p data-s="consentAccount"></p><p class="server-line" id="consent-email" dir="auto"></p></div>
+          <p class="hint" id="consent-name" hidden><span data-s="consentName"></span> <bdi></bdi></p>
+          <p class="notice warn" id="consent-other" hidden data-icon="warning"><span></span></p>
+          <p class="notice warn" id="consent-insecure" hidden data-icon="warning"><span data-s="consentInsecure"></span></p>
+          <p class="hint" id="consent-body"></p>
+          <p class="check-number" id="consent-check"></p>
+          <label id="consent-biometric-choice" class="check"><input id="consent-biometric" type="checkbox" /> <span data-s="biometric"></span></label>
+          <p class="error" data-error role="alert"></p>
+        </div>
+        <div class="actions">
+          <button id="consent-yes" class="primary" type="button" data-s="consentYes"></button>
+          <button id="consent-no" class="ghost" type="button" data-s="cancel"></button>
+        </div>
       </section>
 
       <section id="loading" class="page center" hidden role="status">

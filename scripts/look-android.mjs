@@ -39,7 +39,7 @@ const prefix = args.prefix ?? '';
 const only = new Set((args.only ?? 'start,live,waiting,files,share,saved,offline,signedout,lock').split(',').map((s) => s.trim()));
 mkdirSync(args.out, { recursive: true });
 const dev = device(args.serial, args.adb);
-const { sh, screen, tap, longPress, fill, until, keyboardDown, focus } = dev;
+const { sh, screen, tap, longPress, fill, until, keyboardDown, focus, lower } = dev;
 const address = args.server.replace(/\/$/, '');
 const emulator = sh('getprop', 'ro.kernel.qemu').trim() === '1';
 let failures = 0;
@@ -169,7 +169,7 @@ try {
     await shot('connect');
     // An address nobody answers: the waiting state, then the error under the form.
     await typeAddress('10.255.255.1:5212');
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await sleep(1800);
     await shot('loading');
     await until('the error after the address timed out', connectShown, 45);
@@ -202,7 +202,7 @@ try {
     if (emulator) sh('pm', 'clear', 'com.android.chrome');
     if (!byId('pair')(screen())) { fresh(); await toConnect(); }
     await typeAddress(address);
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await until('the browser', () => !focus().startsWith(`${APP}/`) && focus().includes('/'), 30);
     await sleep(1500);
     sh('input', 'keyevent', '4');
@@ -222,7 +222,7 @@ try {
     await typeAddress(address);
     const lock = byId('biometric')(screen());
     if (lock?.checked) tap(lock);
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await signInThroughBrowser(dev, { email: args.email, password });
     await fileView();
     await shot('explorer');
@@ -360,7 +360,7 @@ try {
     await typeAddress(address);
     const lock = await until('the lock choice', byId('biometric'), 10);
     if (!lock.checked) tap(lock);
-    tap(await until('Add the account', byId('pair'), 10));
+    tap(await until('Add the account', (nodes) => { const n = byId('pair')(nodes); return shown(n) && n; }, 20, lower));
     await signInThroughBrowser(dev, { email: args.email, password, unlock: enterPin });
     await fileView();
     // A new start opens the account behind its lock; the prompt is turned away.

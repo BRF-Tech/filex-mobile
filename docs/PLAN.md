@@ -184,6 +184,30 @@ system browser (so OIDC, passkeys and MFA work), the code back over
 `filex://auth`, or typed by hand from the page when the link does not come
 back. The token is a personal `user` token with the desktop's scopes.
 
+### Connecting from a code
+
+The browser, where the person is signed in already, shows
+`filex://connect?server=...&ticket=...`; the app claims the ticket with a PKCE
+challenge, shows the server, the account and a number, and gets its key once
+the person chose that number out of three in the browser (`/api/auth/device/*`,
+[docs/BACKEND.md](https://github.com/BRF-Tech/filex/blob/main/docs/BACKEND.md)).
+What arrives becomes a key when the app confirms it, so an answer lost on the
+way is asked for again and leaves nothing behind. The question's heading is the
+address in the code; the name the server gives itself is shown as that, cleaned
+and cut, because the server may be a stranger's. No request with the ticket or
+the key follows a redirect.
+The key is the one a browser sign-in gives. A server without the routes answers
+404, and the app says to type the address.
+
+The camera is the WebView's own (`getUserMedia`) and the code is read by jsQR
+(Apache-2.0) in the page: one scanner for both platforms, no Google service, no
+native library for F-Droid to look at. jsQR has had no release since 2021; it
+is 1 file of plain JavaScript that decodes pixels, and `src/qr-scan.ts` is the
+only place that knows it. Phones without a camera are not filtered out
+(`uses-feature` is not required). `filex://connect` is also what the phone's
+own camera app opens; since any page can carry such a link, the app asks before
+it says a word to that server, and asks again with the account's name after.
+
 One widening against the desktop's address rule (2026-12-16): plain http is
 allowed. A bare address on this device or a private network (`localhost`,
 `127.x`, `10.x`, `172.16-31.x`, `192.168.x`, `.local`) is tried over https and

@@ -1,5 +1,5 @@
 "NSFaceIDUsageDescription" = "filex hesabının ve çevrimdışı dosyalarının kilidini Face ID ile aç.";
 "NSLocalNetworkUsageDescription" = "Yerel ağındaki filex sunucuna ulaşmak için.";
-"NSCameraUsageDescription" = "Fotoğraf ya da video çekip filex'ine yükle.";
+"NSCameraUsageDescription" = "Kod okutup bu telefonu filex'ine bağla ya da fotoğraf veya video çekip yükle.";
 "NSPhotoLibraryUsageDescription" = "Fotoğraflarını ve videolarını kendi filex sunucuna yedekle.";
 "Upload to filex" = "filex'e yükle";
