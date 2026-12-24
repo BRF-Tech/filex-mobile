@@ -39,6 +39,9 @@
     <!-- The camera backup's and the background uploads' notifications (transfer/BackgroundNotifier). -->
     <string name="transfer_channel_progress">Uploads and camera backup</string>
     <string name="transfer_channel_problems">Upload and backup problems</string>
+    <!-- The same two in the build without the camera backup. -->
+    <string name="upload_channel_progress">Uploads</string>
+    <string name="upload_channel_problems">Upload problems</string>
     <string name="backup_progress_title">Backing up your camera roll</string>
     <string name="backup_problem_title">Camera backup needs you</string>
     <string name="backup_key_text">The server no longer accepts the backup’s key. Open filex and turn the backup on again.</string>
@@ -59,6 +62,9 @@
         <item quantity="other">%1$d files could not be uploaded. Open filex and upload them again.</item>
     </plurals>
     <string name="upload_public_problem">An upload needs you</string>
+    <!-- Android 17's local network permission, missing for work in the background (LocalNetwork). -->
+    <string name="local_network_title">filex cannot reach your server</string>
+    <string name="local_network_text">Your server is on the local network, and filex may not use it: its work in the background waits. Allow “Nearby devices” for filex in the phone’s settings, then open filex.</string>
     <!-- The server's notifications (push/PushCenter). push_hidden stands for the text of a locked account's. -->
     <string name="push_channel">Notifications from your server</string>
     <string name="push_hidden">You have a new notification</string>

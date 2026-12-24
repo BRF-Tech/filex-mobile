@@ -2,6 +2,8 @@
  * The shell's few icons, drawn as plain strokes so they follow the text
  * colour in light and dark. The file view's icons are the explorer's own.
  */
+import markFile from './mark.svg?raw';
+
 const paths = {
   more: '<circle cx="12" cy="5" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.8" fill="currentColor" stroke="none"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -44,18 +46,17 @@ export function iconButton(name: IconName, label: string): HTMLButtonElement {
 }
 
 /**
- * The filex mark, as the product draws it (core's LogoMark.vue, which the
- * desktop app's own screens copy too): a folder and a check on the palette's
- * primary, so it is the product's blue in light and dark. The literal after
- * the comma is only a floor for a page without the explorer's tokens.
+ * The filex mark: the same drawing as the launcher's icon, both from mark.svg
+ * (scripts/make-icons.py). Its blue is the palette's primary here, light and
+ * dark. The page's marks are small, so the empty border around the folder,
+ * which a launcher cuts its shape from, is left off (style.css rounds the
+ * tile).
  */
-export const MARK_SVG =
-  '<svg class="mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">' +
-  '<rect width="32" height="32" rx="7" fill="var(--fe-primary, #2f6ceb)"/>' +
-  '<path d="M7 11a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V11z" ' +
-  'fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>' +
-  '<path d="M11.5 17.5l3 2.5 5.5-6" fill="none" stroke="#fff" stroke-width="1.8" ' +
-  'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+export const MARK_SVG = markFile
+  .slice(markFile.indexOf('<svg'))
+  .replace(/<!--[\s\S]*?-->\s*/g, '')
+  .replace('viewBox="0 0 512 512"', 'class="mark" viewBox="76 76 360 360" aria-hidden="true" focusable="false"')
+  .replace('fill="#2f6ceb"', 'fill="var(--fe-primary, #2f6ceb)"');
 
 /**
  * Fills the page's placeholders: `data-mark` gets the mark, `data-icon` an

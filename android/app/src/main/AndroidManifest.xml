@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <!-- A server at home or in the office, on Android 17 and later (LocalNetwork.kt): asked right before the app connects to one, never for a server on the internet. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Folder sync: its progress and what needs the person (sync/SyncNotifier). Asked when a folder is first kept. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!--

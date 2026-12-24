@@ -19,6 +19,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
@@ -99,6 +100,7 @@ import sh.brf.filex.transfer.UploadCenter;
     name = "FilexNative",
     permissions = {
         @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
+        @Permission(alias = "localNetwork", strings = { LocalNetwork.PERMISSION }),
         // The camera backup's, per Android version: an alias counts as granted
         // only with every permission in it, and asks for all of them at once.
         @Permission(alias = "photos34", strings = { Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, Manifest.permission.ACCESS_MEDIA_LOCATION }),
@@ -199,6 +201,40 @@ public class FilexNativePlugin extends Plugin {
                 call.reject("no browser");
             }
         });
+    }
+
+    /**
+     * Whether the app may connect to this server: false only on Android 17 and
+     * later, for one on the local network that the person has not allowed
+     * (LocalNetwork). `ask` puts Android's question; after two refusals Android
+     * answers by itself, and only its settings change that.
+     */
+    @PluginMethod
+    public void localNetwork(PluginCall call) {
+        String to = call.getString("serverUrl");
+        if (to == null) { call.reject("missing server"); return; }
+        // A name is looked up: off the bridge's thread, and not behind a folder's work.
+        new Thread(() -> {
+            boolean allowed = !LocalNetwork.INSTANCE.blocked(getContext(), to);
+            if (allowed || !call.getBoolean("ask", false)) { call.resolve(new JSObject().put("allowed", allowed)); return; }
+            getActivity().runOnUiThread(() -> requestPermissionForAlias("localNetwork", call, "localNetworkAnswered"));
+        }, "filex-local-network").start();
+    }
+
+    @PermissionCallback
+    private void localNetworkAnswered(PluginCall call) {
+        call.resolve(new JSObject().put("allowed", LocalNetwork.INSTANCE.allowed(getContext())));
+    }
+
+    /** The app's own page in Android's settings: its permissions are there. */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            getActivity().startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getContext().getPackageName(), null)));
+            call.resolve();
+        } catch (ActivityNotFoundException e) {
+            call.reject("no settings");
+        }
     }
 
     /** Nothing to close: the filex://auth link has already brought the app back over the tab. */
@@ -1331,7 +1367,10 @@ public class FilexNativePlugin extends Plugin {
         folders().getLock().foreground();
         uploads().setVisible(true);
         // What a restart of the phone or a stopped app left behind goes on.
-        folderWork.execute(() -> uploads().resume());
+        folderWork.execute(() -> {
+            if (LocalNetwork.INSTANCE.regained(getContext())) folders().goOn();
+            uploads().resume();
+        });
         folders().rootsChanged();
         super.handleOnResume();
     }

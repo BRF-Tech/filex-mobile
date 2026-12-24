@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.text.format.Formatter
+import sh.brf.filex.BuildConfig
 import sh.brf.filex.MainActivity
 import sh.brf.filex.R
 
@@ -26,11 +27,11 @@ class BackgroundNotifier(context: Context) {
 
     fun channels() {
         manager.createNotificationChannel(
-            NotificationChannel(PROGRESS, context.getString(R.string.transfer_channel_progress), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(PROGRESS, context.getString(if (BuildConfig.CAMERA_BACKUP) R.string.transfer_channel_progress else R.string.upload_channel_progress), NotificationManager.IMPORTANCE_LOW)
                 .apply { setShowBadge(false) },
         )
         manager.createNotificationChannel(
-            NotificationChannel(PROBLEMS, context.getString(R.string.transfer_channel_problems), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(PROBLEMS, context.getString(if (BuildConfig.CAMERA_BACKUP) R.string.transfer_channel_problems else R.string.upload_channel_problems), NotificationManager.IMPORTANCE_DEFAULT),
         )
     }
 

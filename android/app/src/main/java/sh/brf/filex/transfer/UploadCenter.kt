@@ -21,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import sh.brf.filex.LocalNetwork
 import sh.brf.filex.R
 import sh.brf.filex.sync.FolderCredentials
 import sh.brf.filex.sync.FolderSync
@@ -160,10 +161,17 @@ class UploadCenter private constructor(private val context: Context) {
     /** Whether a run is going on in this process. */
     val busy: Boolean get() = running.isLocked
 
-    /** Rows without a job (the phone restarted, the app was stopped): Android gets the job again. */
-    fun resume() {
+    /**
+     * Rows without a job (the phone restarted, the app was stopped): Android
+     * gets the job again. True when all that is left waits for the local
+     * network's permission (LocalNetwork).
+     */
+    fun resume(): Boolean {
         val left = store.uploads()
-        if (left.isNotEmpty() && !running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
+        if (left.isEmpty()) return false
+        if (left.map { it.account }.distinct().all { account -> serverOf(account)?.let { LocalNetwork.blocked(context, it) } == true }) return true
+        if (!running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
+        return false
     }
 
     /** "Only on Wi-Fi" changed: a run going on stops, and what is left starts under the new rule. */
@@ -177,18 +185,23 @@ class UploadCenter private constructor(private val context: Context) {
     /**
      * Sends what is left, oldest first; true when all of it is dealt with,
      * false when some waits for the network or the server (Android runs it
-     * again). [show] gets the progress notification.
+     * again). Files for a server on a local network the app may not reach
+     * (LocalNetwork) stay where they are and are not tried: [resume] takes
+     * them up once the person has allowed it, or once the server is reached
+     * from another network (UploadSchedule.lookAgain). [show] gets the progress notification.
      */
     suspend fun drain(show: (Notification) -> Unit): Boolean = running.withLock {
         val later = HashSet<Long>()
+        val held = HashMap<String, Boolean>()
         val senders = HashMap<Pair<String, Long>, Sender?>()
         var done = 0
         var failed = 0
         var lastShown = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
-            val left = store.uploads().filter { it.id !in later }
+            val left = store.uploads().filter { it.id !in later && held[it.account] != true }
             val row = left.firstOrNull() ?: break
+            if (held.getOrPut(row.account) { serverOf(row.account)?.let { LocalNetwork.stops(context, row.account, it) } ?: false }) continue
             val total = done + failed + left.size
             val index = done + failed + 1
             val folder = RemotePath.parse(row.folder)
@@ -229,6 +242,7 @@ class UploadCenter private constructor(private val context: Context) {
             if (over) drop(row) else later.add(row.id)
         }
         if (done + failed > 0) sweepKeys(null, null)
+        if (held.containsValue(true)) UploadSchedule.lookAgain(context)
         val waiting = later.isNotEmpty()
         tell(done, done + failed + later.size, failed, active = waiting)
         if (failed > 0) {
@@ -244,6 +258,8 @@ class UploadCenter private constructor(private val context: Context) {
         }
         !waiting
     }
+
+    private fun serverOf(account: String): String? = sync.accountId(account)?.let { sync.server(it) }
 
     private fun senderFor(row: UploadRow, folder: RemotePath): Sender? {
         val id = sync.accountId(row.account) ?: return null

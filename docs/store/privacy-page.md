@@ -1,13 +1,20 @@
 <!--
-Draft of the mobile privacy page for docs.filex.sh (English, then Turkish).
-Publish the text below this comment as it is, after:
-1. a release carries its own pdf.js worker (forms.md, "Needed in the build");
-2. every part marked "When released" matches a release, or is taken out;
-3. the date is set to the day it goes live.
+The mobile privacy page, ready to publish (English, then Turkish).
+
+Where: BRF-Tech/filex, docs/MOBILE-PRIVACY.md, which docs.filex.sh serves as
+https://docs.filex.sh/MOBILE-PRIVACY. The app opens that address and both
+stores name it, so it never moves. In the same change: an entry "Phone app
+privacy" in the "Apps" group of docs-site/.vitepress/config.mts, a line in
+docs/README.md, and a link from site/privacy/index.html, which speaks of the
+desktop app only.
+
+When: before the release that has the "Privacy policy" link. Copy the text
+below this comment up to the line "Not published yet", and set the date to
+that day. The part after that line joins the page with the iPhone app.
 Keep it in step with PRIVACY.md.
 -->
 
-# Privacy: filex for Android and iOS
+# Privacy: filex for Android
 
 Last changed: [date]
 
@@ -21,9 +28,16 @@ advertising, no advertising ID, no tracking and no crash reporting service.
 ## What the app sends, and to whom
 
 - **To your filex server:** your sign-in, the folders you open, and the files
-  you upload, download or keep on the phone. The connection uses https unless
-  you chose plain http, and the app then says "Connection not encrypted". Ask
-  whoever runs the server how it keeps your data.
+  you upload, download or keep on the phone. The connection uses https, except
+  in two cases: you typed the address with `http://`, or you typed an address on
+  your local network without `https://` and the server there does not answer
+  over https. The app then says "Connection not encrypted". Ask whoever runs the
+  server how it keeps your data.
+- **To addresses a document or your server names:** pictures a Markdown file or
+  a book takes from the web load only when you say so. Office files and diagrams
+  open with the ONLYOFFICE or draw.io address your server's administrator set.
+  Your server's own web interface, when you open it in the app, loads what that
+  server tells it to, as in a browser.
 - **To apps you choose:** a file you share with or open in another app goes to
   that app.
 - **To your browser:** signing in opens your server's own page in your phone's
@@ -32,15 +46,19 @@ advertising, no advertising ID, no tracking and no crash reporting service.
 ## What stays on the phone
 
 - The address of each server you add and the account's name.
-- The account's key, in the Android Keystore or the iOS Keychain. You can lock
-  it behind your fingerprint, face or screen lock.
+- The account's key, in the Android Keystore. You can lock it behind your
+  fingerprint, face or screen lock.
 - Files you save offline and folders you keep on the phone.
+- For each kept folder, for the camera backup and for uploads in the
+  background, a key of its own that opens that folder only. These work while
+  the account is locked, so they are kept without the lock.
+- A copy of a file you upload in the background, until the server has it.
 
-Removing an account deletes these from the phone. Uninstalling the app deletes
-them on Android; on iOS remove the account first, because iOS can keep a
-Keychain entry after an app is deleted.
+They stay until you remove them. Removing an account deletes them from the
+phone and revokes its keys on servers that support this. Uninstalling the app
+deletes them all.
 
-## Photos *(When released)*
+## Photos
 
 The camera backup may be missing from the version on Google Play; that version
 does not ask for your photos. Where it exists, it is off until you turn it on. The app then reads your photos
@@ -50,30 +68,33 @@ allow only some photos, only those are copied. The app keeps a list of what it
 sent, not copies. Photos already on your server stay there when you turn the
 backup off or remove the account.
 
-## Notifications *(When released)*
+## Notifications
 
 Notifications are off until you turn them on.
 
-- **Android** uses UnifiedPush: messages reach you through a distributor app you
-  install and choose yourself. Your server encrypts them. The distributor and
-  its server see when a message comes and how large it is, not what it says;
-  their own privacy policy applies.
-- **iPhone and iPad:** Apple delivers notifications only from the app's
-  publisher, so your server sends them through a relay we run. Your server
-  encrypts each message for your phone first. The relay receives your phone's
-  notification token, your server's internet address and the encrypted message,
-  passes the message and the token to Apple and forgets them. It cannot read
-  the message. It has no database and writes no token, address or message to
-  any log. For up to a few minutes it keeps a scrambled counter in memory to
-  limit abuse. Apple handles the delivery under its own privacy policy.
-
+They come through UnifiedPush: a distributor app you install and choose yourself,
+not Google. The app gives your server the address that distributor made for this
+phone. Your server encrypts each message. The distributor and its server see
+when a message comes and how large it is, not what it says; their own privacy
+policy applies.
 ## Permissions
 
-- **Biometrics / Face ID:** only to unlock an account you chose to lock.
-- **Notifications:** progress of a long sync, and what a kept folder needs from
-  you.
-- **Photos and videos** *(When released)*: only for the camera backup.
-- **Camera** *(iOS, when released)*: only when you take a photo to upload.
+- **Biometrics:** only to unlock an account you chose to lock.
+- **Notifications:** progress of a long sync or upload, what a kept folder, an
+  upload or the backup needs from you, and your server's notifications.
+- **Local network** (Android 17 and later; "Nearby devices" in the phone's
+  settings): only when your server is on your local network, asked before the
+  app connects to it. The app connects to your server and does not look for
+  other devices.
+- **Camera:** only when you tap Scan a code to connect the phone to your filex, or
+  take a photo or video to upload. While you scan, the picture is looked at on
+  the phone and is neither kept nor sent. What you take to upload goes to your
+  server. You can type the server's address instead.
+- **Photos and videos**, and the place stored in a photo: only for the camera
+  backup, asked when you turn it on.
+- Granted at install: internet and network state, and what background work needs
+  (staying awake while it runs, starting again after a restart, finishing an
+  upload you started).
 
 ## Your data and your rights
 
@@ -91,7 +112,7 @@ older versions are in the public source history.
 
 ---
 
-# Gizlilik: Android ve iOS için filex
+# Gizlilik: Android için filex
 
 Son değişiklik: [tarih]
 
@@ -105,9 +126,16 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
 ## Uygulama neyi, kime gönderir
 
 - **filex sunucunuza:** oturum açma bilgileriniz, açtığınız klasörler ve
-  yüklediğiniz, indirdiğiniz ya da telefonda tuttuğunuz dosyalar. Siz http
-  seçmedikçe bağlantı https'dir; http'de uygulama "Bağlantı şifresiz" yazar.
+  yüklediğiniz, indirdiğiniz ya da telefonda tuttuğunuz dosyalar. Bağlantı
+  https'dir; iki durum dışında: adresi `http://` ile yazdıysanız ya da yerel
+  ağınızdaki bir adresi `https://` olmadan yazdıysanız ve oradaki sunucu https ile
+  yanıt vermiyorsa. O zaman uygulama "Bağlantı şifresiz" yazar.
   Verilerinizin nasıl saklandığını sunucuyu çalıştırana sorun.
+- **Bir belgenin ya da sunucunuzun gösterdiği adreslere:** Markdown dosyasının ya
+  da kitabın web'den aldığı resimler yalnız siz isterseniz yüklenir. Office
+  dosyaları ve diyagramlar, sunucu yöneticinizin belirlediği ONLYOFFICE ya da
+  draw.io adresiyle açılır. Sunucunuzun kendi web arayüzünü uygulamada açarsanız
+  o arayüz, tarayıcıda olduğu gibi sunucunuzun belirlediği şeyleri yükler.
 - **Seçtiğiniz uygulamalara:** başka bir uygulamayla paylaştığınız ya da orada
   açtığınız dosya o uygulamaya gider.
 - **Tarayıcınıza:** oturum açarken sunucunuzun kendi sayfası telefonunuzun
@@ -116,15 +144,18 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
 ## Telefonda kalanlar
 
 - Eklediğiniz her sunucunun adresi ve hesabın adı.
-- Hesabın anahtarı, Android Keystore'da ya da iOS Anahtar Zinciri'nde. İsterseniz
-  parmak izi, yüz ya da ekran kilidiyle kilitlersiniz.
+- Hesabın anahtarı, Android Keystore'da. İsterseniz parmak izi, yüz ya da ekran
+  kilidiyle kilitlersiniz.
 - Çevrimdışı sakladığınız dosyalar ve telefonda tuttuğunuz klasörler.
+- Telefonda tutulan her klasör, kamera yedeği ve arka plandaki yüklemeler için
+  yalnız o klasörü açan ayrı bir anahtar. Bunlar hesap kilitliyken de çalışır,
+  bu yüzden kilitsiz saklanır.
+- Arka planda yüklediğiniz dosyanın, sunucuya ulaşana kadar bir kopyası.
 
-Hesabı kaldırınca bunlar telefondan silinir. Android'de uygulamayı silmek de
-bunları siler. iOS'ta önce hesabı kaldırın: iOS, silinen bir uygulamanın Anahtar
-Zinciri kaydını tutabilir.
+Siz kaldırana kadar dururlar. Hesabı kaldırınca telefondan silinir, anahtarları
+da bunu destekleyen sunucularda iptal edilir. Uygulamayı silmek hepsini siler.
 
-## Fotoğraflar *(Yayınlanınca)*
+## Fotoğraflar
 
 Kamera yedeği Google Play'deki sürümde olmayabilir; o sürüm fotoğraf izni
 istemez. Olduğu sürümlerde siz açana kadar kapalıdır. Açınca uygulama fotoğraflarınızı,
@@ -134,31 +165,34 @@ Yalnız bazı fotoğraflara izin verirseniz yalnız onlar kopyalanır. Uygulama 
 gönderdiğinin listesini tutar, kopyasını tutmaz. Yedeği kapatınca ya da hesabı
 kaldırınca sunucunuza gitmiş fotoğraflar orada kalır.
 
-## Bildirimler *(Yayınlanınca)*
+## Bildirimler
 
 Bildirimler siz açana kadar kapalıdır.
 
-- **Android** UnifiedPush kullanır: bildirimler, kendi kurup seçtiğiniz bir
-  dağıtıcı uygulama üzerinden gelir. Sunucunuz onları şifreler. Dağıtıcı ve
-  sunucusu bir bildirimin ne zaman geldiğini ve boyutunu görür, içeriğini
-  göremez; onların kendi gizlilik politikası geçerlidir.
-- **iPhone ve iPad:** Apple bildirimi yalnız uygulamanın yayıncısından kabul
-  eder, bu yüzden sunucunuz onu bizim çalıştırdığımız bir aktarıcı üzerinden
-  gönderir. Sunucunuz her bildirimi önce telefonunuz için şifreler. Aktarıcı
-  telefonunuzun bildirim jetonunu, sunucunuzun internet adresini ve şifreli
-  bildirimi alır, bildirimi ve jetonu Apple'a iletir ve unutur. Bildirimi
-  okuyamaz. Veritabanı yoktur; jetonu, adresi ya da bildirimi hiçbir günlüğe
-  yazmaz. Kötüye kullanımı sınırlamak için bellekte en çok birkaç dakika
-  karıştırılmış bir sayaç tutar. Teslimatı Apple kendi gizlilik politikasıyla
-  yapar.
+UnifiedPush ile gelirler: Google üzerinden değil, kendi kurup seçtiğiniz bir
+dağıtıcı uygulama üzerinden. Uygulama, dağıtıcının bu telefon için ürettiği
+adresi sunucunuza verir. Sunucunuz her bildirimi şifreler. Dağıtıcı ve sunucusu
+bir bildirimin ne zaman geldiğini ve boyutunu görür, içeriğini göremez; onların
+kendi gizlilik politikası geçerlidir.
 
 ## İzinler
 
-- **Biyometri / Face ID:** yalnız kilitlemeyi seçtiğiniz hesabı açmak için.
-- **Bildirimler:** uzun bir eşitlemenin ilerlemesi ve telefonda tutulan bir
-  klasörün sizden beklediği işler.
-- **Fotoğraflar ve videolar** *(Yayınlanınca)*: yalnız kamera yedeği için.
-- **Kamera** *(iOS, yayınlanınca)*: yalnız yüklemek üzere fotoğraf çekerken.
+- **Biyometri:** yalnız kilitlemeyi seçtiğiniz hesabı açmak için.
+- **Bildirimler:** uzun bir eşitlemenin ya da yüklemenin ilerlemesi, telefonda
+  tutulan bir klasörün, yüklemenin ya da yedeğin sizden beklediği işler ve
+  sunucunuzun bildirimleri.
+- **Yerel ağ** (Android 17 ve sonrası; telefonun ayarlarında "Yakındaki
+  cihazlar"): yalnız sunucunuz yerel ağınızdaysa, uygulama ona bağlanmadan önce
+  sorulur. Uygulama sunucunuza bağlanır, başka cihaz aramaz.
+- **Kamera:** yalnız telefonu filex'inize bağlamak için Kod okut'a dokunduğunuzda
+  ya da yüklemek üzere fotoğraf veya video çekerken. Kod okuturken görüntü
+  telefonda incelenir; saklanmaz, gönderilmez. Yüklemek için çektiğiniz dosya
+  sunucunuza gider. Kod okutmak yerine sunucunun adresini yazabilirsiniz.
+- **Fotoğraflar ve videolar** ile fotoğrafın içindeki konum: yalnız kamera yedeği
+  için, siz yedeği açarken sorulur.
+- Kurulumda verilenler: internet ve ağ durumu, bir de arka plan işlerinin
+  gerektirdikleri (iş sürerken uyanık kalmak, yeniden başlatmadan sonra devam
+  etmek, başlattığınız yüklemeyi bitirmek).
 
 ## Verileriniz ve haklarınız
 
@@ -174,3 +208,40 @@ Uygulama çocuklara yönelik değildir.
 security@brf.sh ya da özel olmayan konular için bir
 [kayıt](https://github.com/BRF-Tech/filex-mobile/issues). Bu sayfa değişirse
 yukarıdaki tarih de değişir; eski sürümler açık kaynak geçmişindedir.
+
+---
+
+Not published yet: what joins the page with the iPhone app. Compare the relay's
+part with the running relay's logs first.
+
+- Title: "filex for Android and iOS", "Android ve iOS için filex".
+- What stays on the phone: the key is in the iOS Keychain. On iOS remove the
+  account before deleting the app, because iOS can keep a Keychain entry. / Anahtar
+  iOS Anahtar Zinciri'nde durur. iOS'ta uygulamayı silmeden önce hesabı kaldırın:
+  iOS, silinen bir uygulamanın Anahtar Zinciri kaydını tutabilir.
+- Photos: to learn whether the internet can be reached, the camera backup on iOS
+  asks for `https://www.apple.com`. No photo and nothing about you goes there. /
+  iOS'ta kamera yedeği internete erişilip erişilmediğini anlamak için
+  `https://www.apple.com` adresine sorar. Oraya fotoğraf ya da size ait bilgi gitmez.
+- Permissions: Face ID, only to unlock an account you chose to lock. / Face ID,
+  yalnız kilitlemeyi seçtiğiniz hesabı açmak için.
+- Notifications:
+
+- **iPhone and iPad:** Apple delivers notifications only from the app's
+  publisher, so your server sends them through a relay we run. Your server
+  encrypts each message for your phone first. The relay receives your phone's
+  notification token, your server's internet address and the encrypted message,
+  passes the message and the token to Apple and forgets them. It cannot read
+  the message. It has no database and writes no token, address or message to
+  any log. For up to a few minutes it keeps a scrambled counter in memory to
+  limit abuse. Apple handles the delivery under its own privacy policy.
+
+- **iPhone ve iPad:** Apple bildirimi yalnız uygulamanın yayıncısından kabul
+  eder, bu yüzden sunucunuz onu bizim çalıştırdığımız bir aktarıcı üzerinden
+  gönderir. Sunucunuz her bildirimi önce telefonunuz için şifreler. Aktarıcı
+  telefonunuzun bildirim jetonunu, sunucunuzun internet adresini ve şifreli
+  bildirimi alır, bildirimi ve jetonu Apple'a iletir ve unutur. Bildirimi
+  okuyamaz. Veritabanı yoktur; jetonu, adresi ya da bildirimi hiçbir günlüğe
+  yazmaz. Kötüye kullanımı sınırlamak için bellekte en çok birkaç dakika
+  karıştırılmış bir sayaç tutar. Teslimatı Apple kendi gizlilik politikasıyla
+  yapar.

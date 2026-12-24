@@ -59,6 +59,7 @@
             <p class="hint" data-s="hint"></p>
           </div>
         </form>
+        <div class="actions"><button type="button" id="privacy" class="ghost" data-s="privacy"></button></div>
       </section>
 
       <section id="scan" class="page" hidden>
@@ -178,7 +179,7 @@
         <p class="error" id="settings-error" role="alert"></p>
         <div class="set-group" id="set-backup" hidden>
           <h2 data-s="setBackup"></h2>
-          <label class="set-row"><span class="set-text"><span data-s="setBackupOn"></span><small data-s="setBackupHint"></small></span><input id="set-backup-on" type="checkbox" role="switch" /></label>
+          <label class="set-row"><span class="set-text"><span data-s="setBackupOn"></span><small id="set-backup-hint" data-s="setBackupHint"></small></span><input id="set-backup-on" type="checkbox" role="switch" /></label>
           <div class="set-row"><span class="set-text"><span data-s="setFolder"></span><small id="set-folder"></small></span><button type="button" id="set-folder-here" class="secondary" data-s="setFolderHere"></button></div>
           <label class="set-row"><span class="set-text"><span data-s="setBackupWifi"></span></span><input id="set-backup-wifi" type="checkbox" role="switch" /></label>
           <label class="set-row"><span class="set-text"><span data-s="setCharging"></span></span><input id="set-backup-charging" type="checkbox" role="switch" /></label>
@@ -192,7 +193,7 @@
         </div>
         <div class="set-group" id="set-sync" hidden>
           <h2 data-s="setSync"></h2>
-          <label class="set-row"><span class="set-text"><span data-s="setWifi"></span><small data-s="setWifiHint"></small></span><input id="set-wifi" type="checkbox" role="switch" /></label>
+          <label class="set-row"><span class="set-text"><span data-s="setWifi"></span><small id="set-wifi-hint" data-s="setWifiHint"></small></span><input id="set-wifi" type="checkbox" role="switch" /></label>
         </div>
       </div>
     </section>

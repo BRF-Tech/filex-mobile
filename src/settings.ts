@@ -5,6 +5,7 @@
  * change goes to the native side at once, and the switches show what it
  * answered, never what was only asked for.
  */
+import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type BackupState, type PushState, type SyncOptions } from './native';
 import { s } from './strings';
 
@@ -20,7 +21,7 @@ export function backupWords(state: BackupState, when: (ms: number) => string): s
   if (!state.enabled) return '';
   if (state.access === 'none') return s.backupNoAccess;
   const now = state.state === 'running' ? s.backupRunning(state.pending)
-    : state.state === 'error' ? s.backupError
+    : state.state === 'error' ? (state.localNetwork ? s.backupLocalNetwork : s.backupError)
       : state.pending > 0 ? s.backupWaiting(state.pending)
         : state.lastRun ? s.backupDone(when(state.lastRun)) : s.backupNever;
   return [now, state.failed > 0 ? s.backupFailed(state.failed) : '', state.access === 'some' ? s.backupSome : ''].filter(Boolean).join(' ');
@@ -59,9 +60,13 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   let busy = false;
   let wired = false;
 
-  /** The screen and its menu entry are not named after a backup this build does not have. */
+  /** Nothing on the screen or its menu entry speaks of a backup this build does not have. */
   function title(): void {
-    const words = backup && !backup.supported ? s.settingsNoBackup : s.settings;
+    const without = !!backup && !backup.supported;
+    const words = without ? s.settingsNoBackup : s.settings;
+    $('set-wifi-hint').textContent = without ? s.setWifiHintNoBackup : s.setWifiHint;
+    // Android copies the camera folder, iOS the whole photo library (BackupPhotos.swift).
+    $('set-backup-hint').textContent = Capacitor.getPlatform() === 'ios' ? s.setBackupHintIos : s.setBackupHint;
     $('settings-title').textContent = words;
     $('menu-settings').querySelector('[data-s]')!.textContent = words;
   }

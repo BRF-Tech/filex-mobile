@@ -9,8 +9,9 @@
 #           (AAB, for Play), and the two again without the camera         API 37; ANDROID_HOME
 #           backup, for a Play that refuses the photo permissions         points at it)
 #
-# The manifests of all four are checked: the photo permissions are in the full
-# build and in no other.
+# The manifests of all four are checked against the whole list of permissions:
+# the photo permissions are in the full build and in no other. The libraries in the release build are listed, and one of
+# Google Play Services, Firebase or an analytics or crash service fails the run.
 #
 # BUNDLETOOL, when set, is bundletool's all-in-one jar: the bundle is then
 # checked with `bundletool validate`.
@@ -120,25 +121,81 @@ unit_dir() {
   esac
 }
 
-PHOTO_PERMISSIONS='READ_MEDIA_IMAGES READ_MEDIA_VIDEO READ_MEDIA_VISUAL_USER_SELECTED ACCESS_MEDIA_LOCATION READ_EXTERNAL_STORAGE'
+# Every permission in the merged manifest, the libraries' included: one that
+# comes in with an update (an advertising ID, the location) fails the run
+# until it is named here, in PRIVACY.md and in docs/store/forms.md.
+PERMISSIONS='android.permission.ACCESS_LOCAL_NETWORK
+android.permission.ACCESS_NETWORK_STATE
+android.permission.CAMERA
+android.permission.INTERNET
+android.permission.POST_NOTIFICATIONS
+android.permission.RECEIVE_BOOT_COMPLETED
+android.permission.RUN_USER_INITIATED_JOBS
+android.permission.USE_BIOMETRIC
+android.permission.WAKE_LOCK
+sh.brf.filex.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION'
+BACKUP_PERMISSIONS='android.permission.ACCESS_MEDIA_LOCATION
+android.permission.READ_EXTERNAL_STORAGE
+android.permission.READ_MEDIA_IMAGES
+android.permission.READ_MEDIA_VIDEO
+android.permission.READ_MEDIA_VISUAL_USER_SELECTED'
 
-# photo_permissions yes|no FILE...: the backup's permissions are all in each file's manifest, or none is.
-photo_permissions() {
-  want=$1
+# permissions full|without FILE...: each file asks for exactly the list above, with the backup's or without.
+permissions() {
+  build=$1
   shift
+  want=$PERMISSIONS
+  [ "$build" = without ] || want="$want
+$BACKUP_PERMISSIONS"
+  want=$(echo "$want" | sort)
+  aapt2=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)/aapt2
   for file in "$@"; do
     [ -f "$file" ] || { echo "no $file"; return 1; }
-    # The manifest inside is binary: in an APK UTF-16 or UTF-8, read by aapt2; in a bundle protobuf, with plain names.
+    read_from=$file
+    tmp=
     case "$file" in
-      *.apk) names=$("$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)/aapt2" dump permissions "$file") || return 1 ;;
-      *) names=$(unzip -p "$file" base/manifest/AndroidManifest.xml | grep -aoE 'android\.permission\.[A-Z_]+') || return 1 ;;
+      # A bundle's manifest and resources, laid out as the APK aapt2 reads.
+      *.aab)
+        tmp=$(mktemp -d) || return 1
+        (cd "$tmp" && jar xf "$ROOT/android/$file" base/manifest/AndroidManifest.xml base/resources.pb \
+          && mv base/manifest/AndroidManifest.xml base/resources.pb . && jar cfM manifest.apk AndroidManifest.xml resources.pb) || return 1
+        read_from=$tmp/manifest.apk ;;
     esac
-    echo "$names" | grep -q 'android\.permission\.INTERNET' || { echo "$file: its manifest was not read"; return 1; }
-    for p in $PHOTO_PERMISSIONS; do
-      if echo "$names" | grep -qE "android\.permission\.$p([^A-Z_]|$)"; then has=yes; else has=no; fi
-      [ "$has" = "$want" ] || { echo "$file: $p in the manifest: $has, wanted: $want"; return 1; }
-    done
-    echo "PHOTO_PERMISSIONS=$want $file"
+    names=$("$aapt2" dump permissions "$read_from")
+    read_code=$?
+    [ -z "$tmp" ] || rm -rf "$tmp"
+    [ "$read_code" -eq 0 ] || return 1
+    has=$(echo "$names" | sed -nE "s/^uses-permission[^:]*: name='([^']+)'.*/\1/p" | sort -u)
+    if [ "$has" != "$want" ]; then
+      echo "$file: not the permissions of the $build build"
+      echo "$has" | grep -vxF "$want" | sed 's/^/  not expected: /'
+      echo "$want" | grep -vxF "$has" | sed 's/^/  missing: /'
+      return 1
+    fi
+    echo "PERMISSIONS=$build $file"
+  done
+}
+
+# Every library in the release build, one line each: the proof behind "no Firebase, no
+# Google Play Services, no analytics" in docs/store/forms.md.
+libraries() {
+  list=$($gradle -q :app:dependencies --configuration releaseRuntimeClasspath) || return 1
+  names=$(echo "$list" | grep -oE '[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[^ ]+( -> [^ ]+)?' \
+    | sed -E 's/^([^:]+:[^:]+):.* -> (.*:)?([^:]+)$/\1:\3/' | sort -u)
+  echo "$names" | grep -q '^androidx\.webkit:' || { echo "the list of libraries was not read"; return 1; }
+  echo "$names" | sed 's/^/LIBRARY /'
+  bad=$(echo "$names" | grep -iE 'com\.google\.(firebase|android\.gms|android\.play)|analytics|crashlytics|sentry|bugsnag|appsflyer|com\.facebook')
+  [ -z "$bad" ] || { echo "not allowed in the app: $bad"; return 1; }
+}
+
+# Google Play wants native libraries that load with 16 KB memory pages: their
+# segments aligned for them (PageSize.java), and in an APK their place too.
+page_size() {
+  java "$ROOT/scripts/PageSize.java" "$@" || { echo "a library does not load with 16 KB pages"; return 1; }
+  bt=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
+  for apk in "$@"; do
+    case "$apk" in *.aab) continue ;; esac
+    "$bt/zipalign" -c -P 16 4 "$apk" || { echo "$apk: not aligned to 16 KB"; return 1; }
   done
 }
 
@@ -178,9 +235,12 @@ phase_gradle() {
     step ASSEMBLE_RELEASE_UNSIGNED $gradle assembleRelease
     step BUNDLE_RELEASE_UNSIGNED $gradle bundleRelease
   fi
-  step PHOTO_PERMISSIONS_FULL photo_permissions yes app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab
-  step PHOTO_PERMISSIONS_WITHOUT photo_permissions no \
+  step PERMISSIONS_FULL permissions full app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab
+  step PERMISSIONS_WITHOUT permissions without \
     app/build/outputs/apk/without-camera-backup/*.apk app/build/outputs/bundle/without-camera-backup/*.aab
+  step LIBRARIES libraries
+  step PAGE_SIZE page_size app/build/outputs/apk/release/*.apk app/build/outputs/apk/without-camera-backup/*.apk \
+    app/build/outputs/bundle/release/*.aab app/build/outputs/bundle/without-camera-backup/*.aab
   if [ -n "${BUNDLETOOL:-}" ]; then
     for aab in app/build/outputs/bundle/*/*.aab; do
       [ -f "$aab" ] || continue

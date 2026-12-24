@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The filex mark, the one drawing behind every icon of the app: src/icons.ts
+       shows it, scripts/make-icons.py draws the Android and iOS images from it.
+       It is the filex icon (web/public/icons/icon.svg in the filex repository)
+       with its "fx" as an outline, so that no font decides how it looks. -->
+  <rect class="tile" width="512" height="512" fill="#2f6ceb"/>
+  <path class="folder" d="M136 168h84l28 34h128a12 12 0 0 1 12 12v130a12 12 0 0 1-12 12H136a12 12 0 0 1-12-12V180a12 12 0 0 1 12-12z" fill="#fff" fill-opacity=".14" stroke="#fff" stroke-width="22" stroke-linejoin="round"/>
+  <path class="fx" d="M250.5 228.7Q246 226.9 241.9 226.9Q230.8 226.9 230.8 239V247H247.9V264.1H230.8V322H207.7V264.1H195.1V247H207.7V237.7Q207.7 224.9 216.1 217Q224.4 209.2 238.8 209.2Q245.8 209.2 250.5 210.7ZM325.5 247 300.8 283.3 325.4 322H298.7L287.9 301.8Q286.5 299.4 284.7 295H284.4Q283.3 298 281.4 301.6L270.5 322H243.9L269.3 284.6L245.5 247H272.3L283 268Q285.1 272.2 286 275.1H286.2Q287.4 271.6 289.4 267.9L300.3 247Z" fill="#fff"/>
+</svg>

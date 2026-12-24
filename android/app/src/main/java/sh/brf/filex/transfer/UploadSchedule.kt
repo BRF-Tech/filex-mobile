@@ -54,6 +54,7 @@ object UploadSchedule {
     private const val WORK = "uploads"
     const val JOB = 1
     private const val SECOND = 2
+    const val LOOK = 3
     private const val NAMESPACE = "filex.uploads"
     private const val TAG = "filex-uploads"
 
@@ -85,6 +86,28 @@ object UploadSchedule {
         jobs.schedule(job(SECOND).setPersisted(true).setMinimumLatency(if (first) TimeUnit.MINUTES.toMillis(1) else 0).build())
     }
 
+    /**
+     * Files wait for the local network's permission (LocalNetwork, Android 17):
+     * every quarter of an hour, on any network, a look whether their server is
+     * reached another way by now, a public address away from home, say.
+     */
+    fun lookAgain(context: Context) {
+        if (Build.VERSION.SDK_INT < 37) return
+        val jobs = scheduler(context)
+        if (jobs.getPendingJob(LOOK) != null) return
+        jobs.schedule(
+            JobInfo.Builder(LOOK, ComponentName(context, UploadJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(TimeUnit.MINUTES.toMillis(15))
+                .setPersisted(true)
+                .build(),
+        )
+    }
+
+    fun lookedEnough(context: Context) {
+        if (Build.VERSION.SDK_INT >= 34) scheduler(context).cancel(LOOK)
+    }
+
     @RequiresApi(34)
     private fun scheduler(context: Context): JobScheduler =
         context.getSystemService(JobScheduler::class.java).forNamespace(NAMESPACE)
@@ -105,7 +128,7 @@ object UploadSchedule {
 
     fun cancel(context: Context) {
         if (Build.VERSION.SDK_INT >= 34) {
-            scheduler(context).run { cancel(JOB); cancel(SECOND) }
+            scheduler(context).run { cancel(JOB); cancel(SECOND); cancel(LOOK) }
         } else {
             WorkManager.getInstance(context).cancelUniqueWork(WORK).result.get()
         }
@@ -123,6 +146,14 @@ class UploadJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (Build.VERSION.SDK_INT < 34) return false
         val center = UploadCenter.get(this)
+        if (params.jobId == UploadSchedule.LOOK) {
+            going[params.jobId] = scope.launch {
+                val waits = center.resume()
+                jobFinished(params, false)
+                if (!waits) UploadSchedule.lookedEnough(applicationContext)
+            }
+            return true
+        }
         val first = params.jobId == UploadSchedule.JOB
         val show: (Notification) -> Unit = {
             if (first && Build.VERSION.SDK_INT >= 34) setNotification(params, NOTIFICATION, it, JOB_END_NOTIFICATION_POLICY_REMOVE) else center.post(it)

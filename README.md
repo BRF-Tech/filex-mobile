@@ -59,8 +59,9 @@ dark theme.</sub>
   (an account behind the lock only while it is open in the app). Many
   deletions made on the phone at once wait for you before they reach the
   server. Notifications show a long sync and say when a folder needs you.
-- **Camera backup**: new photos (and videos, if you want) go to a folder on
-  your server by themselves, on Wi-Fi by default, also while the account is
+- **Camera backup**: the photos in the phone's camera folder, those already
+  there and every new one (and videos, if you want), go to a folder on your
+  server by themselves, on Wi-Fi by default, also while the account is
   locked. Nothing is deleted there and no file is replaced. A photo already in
   the folder is recognised by its SHA-256; on an older server whose file list
   carries none, a file with the same name and size counts as the same photo and
@@ -183,15 +184,17 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/native.ts` | The one native bridge (`FilexNative`) |
 | `scripts/copy-explorer.mjs` | Copies the published explorer into `public/explorer/`, byte for byte |
 | `scripts/build-android.sh` | The whole Android build and check, in order (below) |
+| `scripts/PageSize.java` | Whether the native libraries in an APK or a bundle load with 16 KB memory pages |
 | `scripts/build-android-container.sh` | The same in two throwaway containers with memory and CPU limits |
 | `scripts/smoke-android.mjs` | Smoke run on an emulator or a phone over adb: install, sign in, list, upload a shared file |
 | `scripts/device-test.mjs` | The device tests on an emulator with a throwaway server: the upgrade from the previous release, kept folders, the Files app, the lock, notifications (below) |
-| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with its three checks passed |
+| `scripts/release-gate.mjs` | Refuses a signed build of a commit that is not on `main` with its four checks passed, or while the privacy page the app opens is not on the web |
 | `scripts/ci/` | The CI runner's part: the SDK, the APKs the device tests install, the throwaway server |
-| `.github/workflows/android.yml` | `android-checks`, `android-device-tests`, `android-oldest-server` and `android-screens`, on every push and pull request |
+| `.github/workflows/android.yml` | `android-checks`, `android-device-tests`, `android-oldest-server`, `android-17-local-network` and `android-screens`, on every push and pull request |
 | `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
-| `scripts/make-icons.py` | Makes the launcher, themed, legacy and iOS icons and the Connect screen mark from the filex icon (`desktop/build/icon.png` in the filex repository); needs Pillow |
+| `scripts/make-icons.py` | Draws the launcher, themed, legacy and iOS icons and the iOS start screen from the filex mark, `src/mark.svg`, which the app's own screens show too; `--check` compares them; needs Pillow and fontTools |
+| `scripts/local-network-test.mjs` | Android 17's local network permission on an emulator: when it is asked, a refusal, taking it away and giving it back |
 | `android/app/src/main/java/sh/brf/filex/FilexNativePlugin.java` | Share target, Keystore token store and lock, save dialog, open in / share, kept folders |
 | `android/app/src/main/java/sh/brf/filex/sync/` | Kept folders: each folder's own server key, the background sync (WorkManager), the Files app provider, the deletion hold, notifications |
 | `android/app/src/main/java/sh/brf/filex/transfer/` | Uploads a person starts, going on with the app closed: a user-initiated data transfer job on Android 14 and later with an ordinary job behind it, WorkManager below |
@@ -314,8 +317,15 @@ accepts only commits that passed both:
 | Notifications with a stand-in UnifiedPush app and server: the subscription, a message encrypted for the phone, one that is not is dropped, a locked account's says nothing of what, sign-out ends it | `PushTest` |
 | A locked account's folders leave the Files app when it is locked, when another account is opened, after five minutes in the background and after a restart, and keep syncing meanwhile | `LockTest`, `LockAfterRestartTest` |
 
-Two more jobs run beside them:
+Three more jobs run beside them:
 
+- **`android-17-local-network`**: on an Android 17 emulator, the local network
+  permission (`src/local-network.ts`, `LocalNetwork.kt`). Without it the app
+  does not reach a server at home; it is asked after the app has said why, and
+  never for an internet address; a refusal or a permission taken away says what
+  to do and opens the settings; the camera backup and uploads stop, say so
+  once and go on when it is back, or when the server is reached from another
+  network.
 - **`android-oldest-server`**: the same tests against filex 0.54.0, the oldest
   server the app accepts. A release needs it too.
 - **`android-screens`**: pictures of the app's own screens, light in English
@@ -341,8 +351,9 @@ node scripts/device-test.mjs --serial emulator-5554 \
 
 **The release gate.** Releases are signed on our build machine, never on
 CI, and only from a commit that `scripts/release-gate.mjs` passes: it is on
-`main`, and its latest `android-checks`, `android-device-tests` and
-`android-oldest-server` runs on GitHub concluded `success`. `scripts/build-android-container.sh --signing`
+`main`, and its latest `android-checks`, `android-device-tests`,
+`android-oldest-server` and `android-17-local-network` runs on GitHub concluded `success`, and the
+privacy page the app opens is on the web. `scripts/build-android-container.sh --signing`
 runs it first and builds nothing when it fails; there is no override. A copy
 made with `git archive` carries its commit in `scripts/source-commit`.
 
