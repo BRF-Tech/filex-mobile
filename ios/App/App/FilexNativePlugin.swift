@@ -17,7 +17,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         "keepFolder", "folderPins", "syncFolders", "releaseFolder", "resumeFolder", "settleFolder", "forgetFolders", "lockAccount",
         "uploadInBackground", "pickUploads", "cancelUploads",
         "getFilesApp", "setFilesApp", "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
-        "waitingSaves", "retrySaves", "dropSave", "exportSave", "notificationPermission", "getPush", "setPush"
+        "waitingSaves", "unsentChanges", "retrySaves", "dropSave", "exportSave", "notificationPermission", "getPush", "setPush"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     private let keychain = DispatchQueue(label: "sh.brf.filex.keychain", qos: .userInitiated)

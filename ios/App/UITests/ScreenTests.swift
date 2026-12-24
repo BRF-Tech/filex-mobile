@@ -153,10 +153,28 @@ final class ScreenTests: XCTestCase {
         let next = sheet.toolbars.buttons["Next"]
         if next.waitForExistence(timeout: 10) { next.tap() } else { secret.tap() }
         until("the password field to take the keys", 10) { secret.value(forKey: "hasKeyboardFocus") as? Bool == true }
-        secret.typeText(password + "\n")
-        let keep = sheet.buttons["Not Now"]
-        // By its place: XCTest may close this question on its own just before the tap.
-        if keep.waitForExistence(timeout: 30) { tap(at: keep.frame) }
+        // Only its length shows; sent before it is whole, the page would sit there without an answer.
+        secret.typeText(password)
+        for _ in 0..<3 where !holds(secret, password.count) {
+            secret.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+            secret.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 60) + password)
+        }
+        XCTAssertTrue(holds(secret, password.count), "the whole password is in its field")
+        secret.typeText("\n")
+        // The app is looked at first: once signed in, the browser's own process goes, and asking
+        // it for a button then takes XCTest past its time limit.
+        let keep = sheet.buttons["Not Now"], skip = app.webViews.buttons["Skip tour"], signedIn = app.webViews.buttons["Menu"]
+        let end = Date(timeIntervalSinceNow: 30)
+        while Date() < end, !skip.exists, !signedIn.exists, !opening.exists {
+            // By its place: XCTest may close this question on its own just before the tap.
+            if keep.exists { tap(at: keep.frame); break }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        }
+    }
+
+    private func holds(_ field: XCUIElement, _ count: Int) -> Bool {
+        let whole = NSPredicate { field, _ in ((field as? XCUIElement)?.value as? String)?.count == count }
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: whole, object: field)], timeout: 8) == .completed
     }
 
     // --- the story ------------------------------------------------------

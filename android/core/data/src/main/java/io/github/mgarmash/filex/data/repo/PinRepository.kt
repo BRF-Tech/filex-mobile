@@ -20,6 +20,7 @@ import io.github.mgarmash.filex.sync.plan.Snapshot
 import java.io.File
 import java.io.IOException
 import java.time.Clock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -173,6 +174,18 @@ class PinRepository(
             pinDao.resetOfflineState(pin.accountId, pinId)
         }
         UnpinResult.Removed
+    }
+
+    /** Files of an offline copy that the server does not have as they are here; null when that cannot be told. */
+    suspend fun unsent(accountId: AccountId, pinId: Long): Int? = withContext(workDispatcher) {
+        val pin = pinDao.get(accountId, pinId) ?: return@withContext 0
+        try {
+            pendingLocalChanges(pin).uploads
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Removes a favorite. Offline-enabled favorites use the same safe mirror-removal flow as unpinning. */

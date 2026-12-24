@@ -68,7 +68,7 @@ test('every native call the page makes exists on Android', () => {
   }
   // Listeners are Capacitor's own.
   for (const other of ['addListener', 'removeAllListeners']) used.delete(other);
-  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions', 'waitingSaves', 'retrySaves', 'exportSave', 'dropSave']) {
+  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions', 'waitingSaves', 'unsentChanges', 'retrySaves', 'exportSave', 'dropSave']) {
     assert.ok(used.has(name), `the page calls ${name}`);
   }
   for (const name of used) assert.ok(methods.has(name), `FilexNativePlugin.java has @PluginMethod ${name}`);
@@ -79,8 +79,8 @@ test('sign-out lets the folder keys go before the account key, and the lock hide
   const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
   // Before anything goes: what only this phone has, and a phone that cannot say counts as having some.
   const first = signOut.split('\n').slice(1, 3).join('\n');
-  assert.match(first, /const unsent = await waitingSaves\(keyOf\(account\)\);/);
-  assert.match(first, /unsent\?\.length !== 0 && !\(await ask\(unsent \? s\.savesLost\(unsent\.length\) : s\.savesUnknown, s\.signOutAnyway, 'danger'\)\)\) return;/);
+  assert.match(first, /const unsent = await unsentFiles\(keyOf\(account\)\);/);
+  assert.match(first, /unsent !== 0 && !\(await ask\(unsent \? s\.savesLost\(unsent\) : s\.savesUnknown, s\.signOutAnyway, 'danger'\)\)\) return;/);
   assert.ok(signOut.indexOf('forgetFolders') > 0 && signOut.indexOf('forgetFolders') < signOut.indexOf('revokeToken('));
   const lock = main.slice(main.indexOf('function lock(account: Account)'), main.indexOf('async function unlock()'));
   assert.match(lock, /FilexNative\.lockAccount\(/);
@@ -97,6 +97,17 @@ test('a save that waits says what for', async () => {
   assert.match(s.savesLost(1), /^1 file you saved is /);
   assert.match(s.savesLost(3), /^3 files you saved are /);
   assert.deepEqual(await offline.waitingSaves('x'), [], 'none outside the Android app');
+  assert.equal(await offline.unsentFiles('x'), 0);
+});
+
+test('changes that may be only on this phone are asked about, also when the phone cannot say', () => {
+  assert.equal(offline.pendingWords({ uploads: 2, deletes: 1 }), s.folderPending(3));
+  assert.equal(offline.pendingWords({ uploads: 0, unknown: true }), s.folderPendingUnknown);
+  assert.equal(offline.pendingWords({ uploads: 1, unknown: true }), s.folderPending(1));
+  assert.match(s.folderPendingUnknown, /could not tell.*is lost/);
+  const settings = read('src/settings.ts');
+  const off = settings.slice(settings.indexOf("on('set-files-on'"), settings.indexOf("on('set-wifi'"));
+  assert.ok(off.indexOf('host.ask(pendingWords(now)') > 0 && off.indexOf('host.ask(pendingWords(now)') < off.indexOf('discard: true'));
 });
 
 test('the Files app provider is bound only by the system, and no foreground service is declared', () => {

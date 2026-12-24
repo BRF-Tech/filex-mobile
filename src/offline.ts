@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { keyOf, type Account } from './account';
 import { icon, iconButton, type IconName } from './icons';
-import { FilexNative, hasNative, type FolderPin, type WaitingSave } from './native';
+import { FilexNative, hasNative, type FolderPin, type Unsent, type WaitingSave } from './native';
 import { s, spokenCode } from './strings';
 
 export const supportsPins = () => hasNative() && Capacitor.isNativePlatform();
@@ -57,6 +57,22 @@ export function folderLine(folder: FolderPin, now: number, locale?: string): str
 export async function waitingSaves(account: string): Promise<WaitingSave[] | null> {
   if (!hasNative()) return [];
   return FilexNative.waitingSaves({ account }).then(({ saves }) => saves, () => null);
+}
+
+/** The files that are only on this phone and go with a sign-out: those, and changes in the kept folders. null when that may be some. */
+export async function unsentFiles(account: string): Promise<number | null> {
+  if (!hasNative()) return 0;
+  const [saves, changes] = await Promise.all([
+    waitingSaves(account),
+    FilexNative.unsentChanges({ account }).catch((): Unsent => ({ unknown: true })),
+  ]);
+  const count = (saves?.length ?? 0) + (changes.uploads ?? 0);
+  return count > 0 || (saves && !changes.unknown) ? count : null;
+}
+
+/** The question before changes that are not on the server go. */
+export function pendingWords({ uploads = 0, deletes = 0 }: Unsent): string {
+  return uploads + deletes > 0 ? s.folderPending(uploads + deletes) : s.folderPendingUnknown;
 }
 
 /** The line under a file that waits. */
@@ -225,8 +241,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
         const base = { account: id, serverUrl: account.serverUrl, token, pinId: folder.pinId };
         let result = await FilexNative.releaseFolder(base);
         if (!result.removed) {
-          const pending = (result.uploads ?? 0) + (result.deletes ?? 0);
-          if (!(await ui.ask(s.folderPending(pending), s.removeAnyway, 'danger'))) return;
+          if (!(await ui.ask(pendingWords(result), s.removeAnyway, 'danger'))) return;
           result = await FilexNative.releaseFolder({ ...base, discard: true });
         }
         if (result.removed && result.revoked && result.revoked !== 'revoked') ui.notify(s.folderKeyLeft, true);

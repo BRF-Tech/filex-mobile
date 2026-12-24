@@ -21,9 +21,9 @@ export const OWN_WORDS: ReadonlySet<string> = new Set([
   'insecure', 'insecureNote', 'android.live_insecure', 'ios.live_insecure',
   // Signing out, removing, deleting.
   'signOut', 'confirmSignOut', 'signOutAnyway', 'savesLost', 'savesUnknown', 'removeWithoutUnlock', 'removeAnyway',
-  'saveDrop', 'saveDropConfirm', 'folderRemove', 'folderRemoveConfirm', 'folderPending',
+  'saveDrop', 'saveDropConfirm', 'folderRemove', 'folderRemoveConfirm', 'folderPending', 'folderPendingUnknown',
   'folderHeldDeletes', 'folderDeleteThere', 'folderBringBack',
   // The lock.
   'lockedTitle', 'unlock', 'unlockReason', 'android.unlock', 'android.unlock_detail', 'ios.unlock', 'ios.lock_account',
-  'ios.lock_folders_title', 'ios.lock_folders_text', 'ios.keep_folder',
+  'ios.lock_folders_title', 'ios.lock_folders_text', 'ios.keep_folder', 'ios.lock_place_title', 'ios.lock_place_text', 'ios.lock_place_yes',
 ]);

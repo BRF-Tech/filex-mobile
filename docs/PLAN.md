@@ -419,6 +419,13 @@ In 1.0 on both platforms (decided).
   nothing is removed in order to be added. A place put back is turned off, as
   any new one: the app says so. Tests: `PlaceTests`, and `UpdateTests`, which
   install the app over a place that is turned on and has an unsent file.
+- **Changes that are not on the server.** Taking a place away deletes them, so
+  the app asks first: when a kept folder is removed, the server's place is
+  turned off, the account is signed out, or its place goes because the account
+  is behind the lock now. iOS's own list of pending changes stayed empty for a
+  minute with an unsent file in the place (measured, iOS simulator, server out
+  of reach), so the files are asked one by one too. Where neither can tell, the
+  app says that, and asks all the same; it never counts as none.
 - **Open: a deletion in the Files app.** The code behind it is tested against
   a live server, but the way through the Files app is not proven: in the
   simulator iOS once turned the place on by itself, showed it as "Syncing

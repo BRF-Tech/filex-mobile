@@ -160,42 +160,89 @@ enum FolderDomains {
         try? await NSFileProviderManager(for: domain(place, among: []))?.signalEnumerator(for: .workingSet)
     }
 
-    /// Changes made in the Files app that are not on the server yet.
-    static func pending(_ folder: KeptFolder) async -> (uploads: Int, deletes: Int) {
-        guard let manager = manager(folder) else { return (0, 0) }
+    /// Changes made in the Files app that are not on the server yet. ⚠ nil: it could not be told,
+    /// and that is not none: what still waits goes with the place.
+    static func pending(_ folder: KeptFolder) async -> Int? {
+        await pending(domain(folder, among: []), used: (try? FolderSession.shelf(folder.pinId).written())?.listed ?? true)
+    }
+
+    static func pending(_ place: ServerPlace) async -> Int? {
+        await pending(domain(place, among: []), used: (try? FolderSession.shelf(place).written())?.listed ?? true)
+    }
+
+    /// `used`: false for a place iOS never asked anything of, so nothing was changed there.
+    private static func pending(_ domain: NSFileProviderDomain, used: Bool) async -> Int? {
+        if await standing(domain) == .gone { return 0 }
+        if !used, await isOff(domain) { return 0 }
+        let named = await listed(domain), seen = await FolderFiller.unsent(domain)
+        AppGroup.log.notice("folder: not sent yet: iOS lists \(named ?? -1), its files say \(seen ?? -1)")
+        return waiting(listed: named, seen: seen)
+    }
+
+    /// iOS lists a change late or not at all, so none in its list alone says nothing.
+    static func waiting(listed: Int?, seen: Int?) -> Int? {
+        let most = max(listed ?? 0, seen ?? 0)
+        return most > 0 || seen != nil ? most : nil
+    }
+
+    /// Several places together: what is known to wait, and nil when that is nothing and one could not tell.
+    static func together(_ each: [Int?]) -> Int? {
+        let sum = each.reduce(0) { $0 + ($1 ?? 0) }
+        return sum > 0 || !each.contains(nil) ? sum : nil
+    }
+
+    static func pending(folders: [KeptFolder], places: [ServerPlace]) async -> Int? {
+        await withTaskGroup(of: Int?.self) { group in
+            for folder in folders { group.addTask { await pending(folder) } }
+            for place in places { group.addTask { await pending(place) } }
+            var each: [Int?] = []
+            for await one in group { each.append(one) }
+            return together(each)
+        }
+    }
+
+    private static func listed(_ domain: NSFileProviderDomain) async -> Int? {
+        guard let manager = NSFileProviderManager(for: domain) else { return nil }
         let count = PendingCount()
         let set = manager.enumeratorForPendingItems()
         set.enumerateItems(for: count, startingAt: NSFileProviderPage(NSFileProviderPage.initialPageSortedByName as Data))
-        return await count.value(within: 5)
+        let answer = await count.value(within: 5)
+        withExtendedLifetime(set) {}
+        return answer
     }
 
     private final class PendingCount: NSObject, NSFileProviderEnumerationObserver, @unchecked Sendable {
-        private var uploads = 0
+        private enum Answer { case none, told(Int?) }
+        private var items = 0
         private let lock = NSLock()
-        private var waiting: CheckedContinuation<(uploads: Int, deletes: Int), Never>?
-        private var finished = false
+        private var waiting: CheckedContinuation<Int?, Never>?
+        private var answer = Answer.none
 
-        func didEnumerate(_ updatedItems: [NSFileProviderItemProtocol]) { lock.lock(); uploads += updatedItems.count; lock.unlock() }
-        func finishEnumerating(upTo nextPage: NSFileProviderPage?) { end() }
-        func finishEnumeratingWithError(_ error: Error) { end() }
-
-        private func end() {
-            lock.lock()
-            finished = true
-            let done = waiting
-            waiting = nil
-            let answer = (uploads: uploads, deletes: 0)
-            lock.unlock()
-            done?.resume(returning: answer)
+        func didEnumerate(_ updatedItems: [NSFileProviderItemProtocol]) { lock.lock(); items += updatedItems.count; lock.unlock() }
+        func finishEnumerating(upTo nextPage: NSFileProviderPage?) { end(told: true) }
+        func finishEnumeratingWithError(_ error: Error) {
+            AppGroup.log.error("folder: iOS does not list what waits: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+            end(told: false)
         }
 
-        func value(within seconds: Double) async -> (uploads: Int, deletes: Int) {
+        private func end(told: Bool) {
+            lock.lock()
+            if case .told = answer { lock.unlock(); return }
+            let said: Int? = told ? items : nil
+            answer = .told(said)
+            let done = waiting
+            waiting = nil
+            lock.unlock()
+            done?.resume(returning: said)
+        }
+
+        func value(within seconds: Double) async -> Int? {
             await withCheckedContinuation { continuation in
                 lock.lock()
-                if finished { let n = uploads; lock.unlock(); continuation.resume(returning: (n, 0)); return }
+                if case .told(let said) = answer { lock.unlock(); continuation.resume(returning: said); return }
                 waiting = continuation
                 lock.unlock()
-                DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { self.end() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { self.end(told: false) }
             }
         }
     }
@@ -350,7 +397,10 @@ extension FilexNativePlugin {
                 _ = try? await FolderDomains.remove(folder, accountToken: session.token)
                 throw error
             }
-            for inner in absorbed { _ = try? await FolderDomains.remove(inner, accountToken: session.token) }
+            // One with changes that are only there stays beside the new one.
+            for inner in absorbed {
+                if await FolderDomains.pending(inner) == 0 { _ = try? await FolderDomains.remove(inner, accountToken: session.token) }
+            }
             await FolderDomains.wake(folder)
             // Fetched when the app is opened again, with the place turned on.
             if await FolderDomains.isOff(folder) {
@@ -377,17 +427,28 @@ extension FilexNativePlugin {
 
     /// The lock covers the app. iOS has no way to take a folder out of the
     /// Files app for a while without deleting its copy, so it is said first.
-    @MainActor
     private func agreesToOpenFolder() async -> Bool {
+        await agrees(AppGroup.say("lock_folders_title", "The lock does not cover kept folders", "Kilit, saklanan klasörleri kapsamaz"),
+                     AppGroup.say("lock_folders_text", "This folder will be in the Files app, where anyone who can unlock this phone can open it.",
+                                  "Bu klasör Dosyalar uygulamasında görünür; bu telefonun kilidini açabilen herkes onu açabilir."),
+                     yes: AppGroup.say("keep_folder", "Keep on phone", "Telefonda sakla"))
+    }
+
+    /// The account is behind the lock now, and its place in the Files app is not. Asked again when it is opened next.
+    private func agreesToLoseChanges() async -> Bool {
+        await agrees(AppGroup.say("lock_place_title", "Take the server out of the Files app?", "Sunucu, Dosyalar uygulamasından çıkarılsın mı?"),
+                     AppGroup.say("lock_place_text", "This account is behind the lock now, and the lock does not cover the Files app. Changes made there may not be on the server yet: they are lost when it is taken out.",
+                                  "Bu hesap artık kilidin arkasında, kilit ise Dosyalar uygulamasını kapsamaz. Orada yapılan değişiklikler henüz sunucuda olmayabilir: çıkarınca kaybolur."),
+                     yes: AppGroup.say("lock_place_yes", "Take out anyway", "Yine de çıkar"), destroys: true)
+    }
+
+    @MainActor
+    private func agrees(_ title: String, _ text: String, yes: String, destroys: Bool = false) async -> Bool {
         guard let host = bridge?.viewController, host.presentedViewController == nil else { return false }
         return await withCheckedContinuation { answer in
-            let alert = UIAlertController(
-                title: AppGroup.say("lock_folders_title", "The lock does not cover kept folders", "Kilit, saklanan klasörleri kapsamaz"),
-                message: AppGroup.say("lock_folders_text", "This folder will be in the Files app, where anyone who can unlock this phone can open it.",
-                                      "Bu klasör Dosyalar uygulamasında görünür; bu telefonun kilidini açabilen herkes onu açabilir."),
-                preferredStyle: .alert)
+            let alert = UIAlertController(title: title, message: text, preferredStyle: .alert)
             alert.addAction(UIAlertAction(title: AppGroup.say("cancel", "Cancel", "Vazgeç"), style: .cancel) { _ in answer.resume(returning: false) })
-            alert.addAction(UIAlertAction(title: AppGroup.say("keep_folder", "Keep on phone", "Telefonda sakla"), style: .default) { _ in answer.resume(returning: true) })
+            alert.addAction(UIAlertAction(title: yes, style: destroys ? .destructive : .default) { _ in answer.resume(returning: true) })
             host.present(alert, animated: true)
         }
     }
@@ -409,7 +470,12 @@ extension FilexNativePlugin {
             let since = SignOuts.shared.count(session.account)
             let shelf = try KeptFolders.shelf()
             if call.getBool("enabled") != true {
-                for place in try shelf.current().places where place.account == session.account { _ = try await FolderDomains.remove(place, accountToken: session.token) }
+                let mine = try shelf.current().places.filter { $0.account == session.account }
+                if call.getBool("discard") != true {
+                    let waiting = await FolderDomains.pending(folders: [], places: mine)
+                    if waiting != 0 { return try filesApp(session.account).merging(Self.said(waiting)) { $1 } }
+                }
+                for place in mine { _ = try await FolderDomains.remove(place, accountToken: session.token) }
                 return try filesApp(session.account)
             }
             if Self.isLocked(session.account) { throw ServerError.because("locked") }
@@ -441,7 +507,11 @@ extension FilexNativePlugin {
         let since = SignOuts.shared.count(session.account)
         Task {
             guard let place = try? KeptFolders.shelf().read().places.first(where: { $0.account == session.account }) else { return }
-            if Self.isLocked(session.account) { _ = try? await FolderDomains.remove(place, accountToken: session.token); return }
+            if Self.isLocked(session.account) {
+                if await FolderDomains.pending(place) != 0, !(await agreesToLoseChanges()) { return }
+                _ = try? await FolderDomains.remove(place, accountToken: session.token)
+                return
+            }
             if let now = try? await FolderDomains.fit(place, session, since: since), now != place { await FolderDomains.wake(now) }
         }
     }
@@ -511,10 +581,20 @@ extension FilexNativePlugin {
             let folder = try kept(call)
             if call.getBool("discard") != true {
                 let waiting = await FolderDomains.pending(folder)
-                if waiting.uploads + waiting.deletes > 0 { return ["removed": false, "uploads": waiting.uploads, "deletes": waiting.deletes] }
+                if waiting != 0 { return (["removed": false] as [String: Any]).merging(Self.said(waiting)) { $1 } }
             }
             let outcome = try await FolderDomains.remove(folder, accountToken: call.getString("token"))
             return ["removed": true, "revoked": outcome.rawValue]
+        }
+    }
+
+    /// A number of changes that wait, as the page knows it.
+    private static func said(_ waiting: Int?) -> [String: Any] { ["uploads": waiting ?? 0, "unknown": waiting == nil] }
+
+    @objc func unsentChanges(_ call: CAPPluginCall) {
+        answer(call) {
+            let account = call.getString("account"), book = try KeptFolders.shelf().written()
+            return Self.said(await FolderDomains.pending(folders: book.folders.filter { $0.account == account }, places: book.places.filter { $0.account == account }))
         }
     }
 

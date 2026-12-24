@@ -195,7 +195,9 @@ class PinRepositoryTest {
                 "missing.txt" to BaselineEntry(missingSig, missingSig, isDir = false),
             ),
         )
+        assertEquals(0, repository.unsent(LEGACY_ACCOUNT_ID, pinned.pinId))
         changed.writeText("v2 is longer")
+        assertEquals("what is deleted here is not lost", 1, repository.unsent(LEGACY_ACCOUNT_ID, pinned.pinId))
 
         val result = repository.unpin(LEGACY_ACCOUNT_ID, pinned.pinId, discardLocalChanges = false)
 

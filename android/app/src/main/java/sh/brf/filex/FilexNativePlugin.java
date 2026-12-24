@@ -1399,6 +1399,14 @@ public class FilexNativePlugin extends Plugin {
         folderCall(call, "saves unavailable", () -> folders().waitingSaves(account));
     }
 
+    /** Changes in the account's kept folders that the server does not have yet. */
+    @PluginMethod
+    public void unsentChanges(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("missing account"); return; }
+        folderCall(call, "changes unavailable", () -> folders().unsentChanges(account));
+    }
+
     @PluginMethod
     public void retrySaves(PluginCall call) {
         folderCall(call, "retry failed", () -> { folders().getFiles().resume(true); return null; });

@@ -92,6 +92,13 @@ export interface FilesAppState {
   enabled: boolean;
 }
 
+/** Changes made on this phone that the server does not have. ⚠ `unknown`: it could not be told, which is not none. */
+export interface Unsent {
+  uploads?: number;
+  deletes?: number;
+  unknown?: boolean;
+}
+
 /** A file another app saved through the Files app that the server does not have yet. Android; iOS keeps such files itself and names none. */
 export interface WaitingSave {
   id: string;
@@ -215,7 +222,7 @@ export interface FilexNativePlugin {
    * where the server can. Without `discard`, changes not on the server yet
    * stop it (`removed: false` with their counts).
    */
-  releaseFolder(options: { account: string; serverUrl: string; token: string; pinId: number; discard?: boolean }): Promise<{ removed: boolean; uploads?: number; deletes?: number; revoked?: 'revoked' | 'unsupported' | 'failed' }>;
+  releaseFolder(options: { account: string; serverUrl: string; token: string; pinId: number; discard?: boolean }): Promise<{ removed: boolean; revoked?: 'revoked' | 'unsupported' | 'failed' } & Unsent>;
   /** A new key for a folder whose key the server no longer accepts. */
   resumeFolder(options: { account: string; serverUrl: string; token: string; pinId: number }): Promise<void>;
   /** The answer to a held pass: upload the files only here, delete on the server what was deleted here, or bring it back. */
@@ -251,8 +258,14 @@ export interface FilexNativePlugin {
   getSyncOptions(): Promise<SyncOptions>;
   setSyncOptions(options: SyncOptions): Promise<SyncOptions>;
   getFilesApp(options: { account: string }): Promise<FilesAppState>;
-  /** On iOS it mints a key per storage and says how to turn the place on; code `locked`, `refused`, `forbidden` or `unreachable`. */
-  setFilesApp(options: { account: string; enabled: boolean }): Promise<FilesAppState>;
+  /**
+   * On iOS it mints a key per storage and says how to turn the place on; turned off without `discard`, changes
+   * not on the server yet stop it (still `enabled`, with their number). Android keeps and sends them.
+   * Rejects with code `locked`, `refused`, `forbidden` or `unreachable`.
+   */
+  setFilesApp(options: { account: string; enabled: boolean; discard?: boolean }): Promise<FilesAppState & Unsent>;
+  /** What was changed on this phone in the account's kept folders (on iOS in its server's place too) and is not on the server yet. */
+  unsentChanges(options: { account: string }): Promise<Unsent>;
   waitingSaves(options: { account: string }): Promise<{ saves: WaitingSave[] }>;
   /** Sends what waits now, the refused ones too. */
   retrySaves(): Promise<void>;

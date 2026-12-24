@@ -983,6 +983,20 @@ final class PlaceTests: XCTestCase {
         XCTAssertEqual(done.left, 1)
     }
 
+    /// What could not be told is never "nothing waits": the place would go without a question.
+    func testWhatWaitsIsNotTold() {
+        XCTAssertEqual(FolderDomains.waiting(listed: 0, seen: 0), 0)
+        XCTAssertEqual(FolderDomains.waiting(listed: nil, seen: 0), 0)
+        XCTAssertEqual(FolderDomains.waiting(listed: 0, seen: 2), 2)
+        XCTAssertEqual(FolderDomains.waiting(listed: 3, seen: nil), 3)
+        XCTAssertNil(FolderDomains.waiting(listed: 0, seen: nil))
+        XCTAssertNil(FolderDomains.waiting(listed: nil, seen: nil))
+        XCTAssertEqual(FolderDomains.together([]), 0)
+        XCTAssertEqual(FolderDomains.together([0, 0]), 0)
+        XCTAssertEqual(FolderDomains.together([nil, 2]), 2)
+        XCTAssertNil(FolderDomains.together([0, nil]))
+    }
+
     /// iOS that drops it every time is not asked for ever.
     func testAPlaceLostAgainAndAgainIsLeft() async throws {
         let (folder, domain) = try await self.folder()
@@ -1041,6 +1055,8 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(now?.userEnabled, true, "turned on")
         let photo = try await read("photo.txt", folder)
         XCTAssertEqual(photo, Data("not a photo\n".utf8))
+        let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
+        XCTAssertTrue(none, "nothing waits yet")
         try await server(away: true)
         try await inPlace(folder) { root in
             var failure: NSError?, done: Result<Void, Error> = .success(())
@@ -1050,7 +1066,7 @@ final class UpdateTests: XCTestCase {
             if let failure { throw failure }
             try done.get()
         }
-        let waits = try await within(60) { await FolderDomains.pending(folder).uploads > 0 }
+        let waits = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 0 }
         XCTAssertTrue(waits, "the change waits for the server")
     }
 
@@ -1072,5 +1088,7 @@ final class UpdateTests: XCTestCase {
         try await server(away: false)
         let sent = try await within(240) { await FolderDomains.wake(folder); return (try? Data(contentsOf: there)) == Self.words }
         XCTAssertTrue(sent, "what waited arrives after the update")
+        let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
+        XCTAssertTrue(none, "and nothing waits any more")
     }
 }

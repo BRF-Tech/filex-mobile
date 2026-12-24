@@ -6,7 +6,7 @@ import { FilexNative, hasNative, type OpenedNotification, type UploadState } fro
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsFolders, supportsPins, waitingSaves, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, unsentFiles, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { askedAgain, keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
@@ -157,6 +157,7 @@ function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary'):
 const settings = mountSettings({
   account: () => (current ? keyOf(current.account) : null),
   folder: () => folder,
+  ask,
 });
 
 /** The offline files over the file view; Back or the close button leaves it. */
@@ -213,12 +214,13 @@ function closeWorkspace(): void {
 /**
  * Sign out of an account on this phone: its key is revoked on the server when
  * the server can (filex 0.70 and later), then forgotten here with its offline
- * files. `token` is null when the server already refused it. What another app
- * saved and only this phone has would go too: that is asked about first.
+ * files. `token` is null when the server already refused it. What only this
+ * phone has, saved by another app or changed in a kept folder, would go too:
+ * that is asked about first.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
-  const unsent = await waitingSaves(keyOf(account));
-  if (unsent?.length !== 0 && !(await ask(unsent ? s.savesLost(unsent.length) : s.savesUnknown, s.signOutAnyway, 'danger'))) return;
+  const unsent = await unsentFiles(keyOf(account));
+  if (unsent !== 0 && !(await ask(unsent ? s.savesLost(unsent) : s.savesUnknown, s.signOutAnyway, 'danger'))) return;
   loading(s.loading, account.serverUrl);
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()

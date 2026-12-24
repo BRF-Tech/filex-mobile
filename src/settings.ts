@@ -7,6 +7,7 @@
  */
 import { Capacitor } from '@capacitor/core';
 import { FilexNative, hasNative, type BackupState, type FilesAppState, type PushState, type SyncOptions } from './native';
+import { pendingWords } from './offline';
 import { s, spokenCode } from './strings';
 
 interface Host {
@@ -14,6 +15,7 @@ interface Host {
   account: () => string | null;
   /** The folder on screen. */
   folder: () => string;
+  ask: (text: string, yes: string, tone: 'danger') => Promise<boolean>;
 }
 
 /** What the backup is at, in one or two sentences. */
@@ -163,7 +165,11 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
       if (!$('set-push-why').hidden) $('set-push-why').scrollIntoView({ block: 'nearest' });
     }));
     on('set-files-on', (enabled) => void change(async (account) => {
-      files = await FilexNative.setFilesApp({ account, enabled });
+      let now = await FilexNative.setFilesApp({ account, enabled });
+      if (!enabled && now.enabled && (now.uploads || now.unknown) && (await host.ask(pendingWords(now), s.removeAnyway, 'danger'))) {
+        now = await FilexNative.setFilesApp({ account, enabled, discard: true });
+      }
+      files = now;
     }));
     on('set-wifi', (wifiOnly) => void change(async (accountId) => {
       sync = await FilexNative.setSyncOptions({ wifiOnly });

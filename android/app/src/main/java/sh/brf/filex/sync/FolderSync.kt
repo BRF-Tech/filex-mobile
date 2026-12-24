@@ -252,6 +252,12 @@ class FolderSync private constructor(context: Context) {
         return JSObject().put("saves", saves)
     }
 
+    /** What signing out would lose of the kept folders. ⚠ A folder that cannot be looked at makes it `unknown`, not none. */
+    fun unsentChanges(account: String): JSObject = runBlocking {
+        val each = accountId(account)?.let { id -> folderPins(id).map { pins.unsent(id, it.id) } }.orEmpty()
+        JSObject().put("uploads", each.sumOf { it ?: 0 }).put("unknown", each.any { it == null })
+    }
+
     fun waitingSave(account: String, save: String): File? = accountId(account)?.let { files.waitingOne(it, save) }?.content
 
     fun dropSave(account: String, save: String) {

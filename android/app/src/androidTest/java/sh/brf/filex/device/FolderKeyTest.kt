@@ -61,6 +61,11 @@ class FolderKeyTest {
                 kept to requireNotNull(DeviceEnv.sync.keys.read(kept.accountId.value, kept.pinId, DeviceEnv.server)).token
             }
             for ((kept, key) in keys) assertEquals("a folder key works before", 200, listWith(key, kept))
+            assertEquals("everything is on the server", 0, DeviceEnv.sync.unsentChanges(person.account).getInt("uploads"))
+            two.local("only-here.txt").writeText("not sent")
+            val unsent = DeviceEnv.sync.unsentChanges(person.account)
+            assertEquals("the page asks before it goes", 1, unsent.getInt("uploads"))
+            assertFalse(unsent.getBoolean("unknown"))
             val result = DeviceEnv.sync.forget(person.account, person.token)
             assertEquals(2, result.getInt("revoked"))
             assertEquals(0, result.getInt("left"))

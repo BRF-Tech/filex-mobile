@@ -61,6 +61,36 @@ actor FolderFiller {
         return complete && !Task.isCancelled
     }
 
+    /// How many files of a place are only on this phone; nil when there may be more than could be looked at.
+    /// ⚠ Folders nobody opened are left out: looking into them would list a whole server.
+    static func unsent(_ domain: NSFileProviderDomain, within seconds: UInt64 = 10) async -> Int? {
+        let look = Task { () -> Int? in
+            guard let root = try? await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else { return nil }
+            let scoped = root.startAccessingSecurityScopedResource()
+            defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+            var folders = [root], count = 0, complete = true
+            while let next = folders.popLast() {
+                guard !Task.isCancelled, let entries = await read(next, { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.isDirectoryKey]) }) else {
+                    complete = false
+                    continue
+                }
+                for var entry in entries where entry.lastPathComponent != ".Trash" {
+                    entry.removeAllCachedResourceValues()
+                    let state = try? entry.resourceValues(forKeys: [.isDirectoryKey, .ubiquitousItemIsUploadedKey, .ubiquitousItemDownloadingStatusKey])
+                    if state?.isDirectory == true {
+                        if state?.ubiquitousItemDownloadingStatus != .notDownloaded { folders.append(entry) }
+                    } else if let sent = state?.ubiquitousItemIsUploaded {
+                        if !sent { count += 1 }
+                    } else { complete = false }
+                }
+            }
+            return count > 0 || complete ? count : nil
+        }
+        let limit = Task { try await Task.sleep(nanoseconds: seconds * 1_000_000_000); look.cancel() }
+        defer { limit.cancel() }
+        return await look.value
+    }
+
     static func isHere(_ file: URL) -> Bool {
         var file = file
         file.removeAllCachedResourceValues()
