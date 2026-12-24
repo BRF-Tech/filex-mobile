@@ -48,6 +48,7 @@ const TEXTS: Record<string, Record<string, string>> = {
     folderRemoveConfirm: '{name} nicht mehr auf diesem Telefon behalten? Die Kopie hier wird gelöscht, der Server behält den Ordner.',
     folderPending: '{n} Änderungen von diesem Telefon sind noch nicht auf dem Server. Trotzdem entfernen? Diese Änderungen gehen verloren.',
     folderPending_one: '{n} Änderung von diesem Telefon ist noch nicht auf dem Server. Trotzdem entfernen? Diese Änderung geht verloren.',
+    folderPendingUnknown: 'filex konnte nicht feststellen, ob alle auf diesem Telefon vorgenommenen Änderungen auf dem Server sind. Trotzdem entfernen? Änderungen, die nicht dort sind, gehen verloren.',
     insecure: 'Verbindung nicht verschlüsselt',
     insecureNote: 'Verbindung nicht verschlüsselt (http): Ihr Passwort und Ihre Dateien gehen unverschlüsselt durch das Netzwerk. Verwenden Sie sie nur in einem Netzwerk, dem Sie vertrauen.',
     'android.unlock': 'filex entsperren',
@@ -60,6 +61,9 @@ const TEXTS: Record<string, Record<string, string>> = {
     'ios.lock_folders_title': 'Die Sperre schützt behaltene Ordner nicht',
     'ios.lock_folders_text': 'Dieser Ordner erscheint in der App „Dateien“. Wer dieses Telefon entsperren kann, kann ihn dort öffnen.',
     'ios.keep_folder': 'Auf dem Telefon behalten',
+    'ios.lock_place_title': 'Den Server aus der App „Dateien“ entfernen?',
+    'ios.lock_place_text': 'Dieses Konto ist jetzt durch die Sperre geschützt, die App „Dateien“ aber nicht. Dort vorgenommene Änderungen sind möglicherweise noch nicht auf dem Server: Sie gehen verloren, wenn der Server aus der App entfernt wird.',
+    'ios.lock_place_yes': 'Trotzdem entfernen',
   },
   es: {
     consentTitle: '¿Conectar con {name}?',
@@ -100,6 +104,7 @@ const TEXTS: Record<string, Record<string, string>> = {
     folderRemoveConfirm: '¿Dejar de conservar {name} en este teléfono? Se elimina la copia de aquí; el servidor conserva la carpeta.',
     folderPending: '{n} cambios hechos en este teléfono aún no están en el servidor. ¿Quitar de todos modos? Se perderán.',
     folderPending_one: '{n} cambio hecho en este teléfono aún no está en el servidor. ¿Quitar de todos modos? Se perderá.',
+    folderPendingUnknown: 'filex no pudo saber si todos los cambios hechos en este teléfono están en el servidor. ¿Quitar de todos modos? Los que no estén se perderán.',
     insecure: 'Conexión sin cifrar',
     insecureNote: 'Conexión sin cifrar (http): su contraseña y sus archivos cruzan la red sin cifrar. Úsela solo en una red de confianza.',
     'android.unlock': 'Desbloquear filex',
@@ -112,6 +117,9 @@ const TEXTS: Record<string, Record<string, string>> = {
     'ios.lock_folders_title': 'El bloqueo no protege las carpetas conservadas',
     'ios.lock_folders_text': 'Esta carpeta estará en la app Archivos, donde puede abrirla cualquiera que pueda desbloquear este teléfono.',
     'ios.keep_folder': 'Conservar en el teléfono',
+    'ios.lock_place_title': '¿Quitar el servidor de la app Archivos?',
+    'ios.lock_place_text': 'Esta cuenta ya está protegida con el bloqueo, pero el bloqueo no cubre la app Archivos. Es posible que los cambios hechos allí aún no estén en el servidor: se perderán al quitarlo de la app.',
+    'ios.lock_place_yes': 'Quitar de todos modos',
   },
   fr: {
     consentTitle: 'Se connecter à {name}\u202f?',
@@ -152,6 +160,7 @@ const TEXTS: Record<string, Record<string, string>> = {
     folderRemoveConfirm: 'Ne plus garder {name} sur ce téléphone\u202f? La copie ici est supprimée\u202f; le serveur garde le dossier.',
     folderPending: '{n} modifications faites sur ce téléphone ne sont pas encore sur le serveur. Retirer quand même\u202f? Elles seront perdues.',
     folderPending_one: '{n} modification faite sur ce téléphone n’est pas encore sur le serveur. Retirer quand même\u202f? Elle sera perdue.',
+    folderPendingUnknown: 'filex n’a pas pu savoir si toutes les modifications faites sur ce téléphone sont sur le serveur. Retirer quand même\u202f? Celles qui n’y sont pas seront perdues.',
     insecure: 'Connexion non chiffrée',
     insecureNote: 'Connexion non chiffrée (http)\u00a0: votre mot de passe et vos fichiers traversent le réseau en clair. À utiliser seulement sur un réseau de confiance.',
     'android.unlock': 'Déverrouiller filex',
@@ -164,6 +173,9 @@ const TEXTS: Record<string, Record<string, string>> = {
     'ios.lock_folders_title': 'Le verrou ne protège pas les dossiers gardés',
     'ios.lock_folders_text': 'Ce dossier sera dans l’app Fichiers, où toute personne qui peut déverrouiller ce téléphone peut l’ouvrir.',
     'ios.keep_folder': 'Garder sur le téléphone',
+    'ios.lock_place_title': 'Retirer le serveur de l’app Fichiers\u202f?',
+    'ios.lock_place_text': 'Ce compte est maintenant protégé par le verrou, mais le verrou ne couvre pas l’app Fichiers. Les modifications qui y ont été faites ne sont peut-être pas encore sur le serveur\u00a0: elles seront perdues quand il sera retiré de l’app.',
+    'ios.lock_place_yes': 'Retirer quand même',
   },
 };
 
