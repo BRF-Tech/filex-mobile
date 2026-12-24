@@ -745,6 +745,7 @@ function wire(): void {
     show('connect');
   });
   $('#server').addEventListener('input', addressChanged);
+  $('#privacy').addEventListener('click', () => void openBrowser(PRIVACY_URL).catch(() => undefined));
   $<HTMLFormElement>('#connect-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     sayError('connect', null);
@@ -807,6 +808,9 @@ function wire(): void {
     if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock(current.account);
   });
 }
+
+/** Both stores ask for the policy inside the app too: the same page their listings name (docs/store/privacy-page.md). */
+const PRIVACY_URL = 'https://docs.filex.sh/MOBILE-PRIVACY';
 
 /** A locked account asks again after the app has been away this long. */
 const RELOCK_AFTER_MS = 5 * 60 * 1000;
