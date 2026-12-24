@@ -432,8 +432,8 @@ open class FolderDocumentsProvider : DocumentsProvider() {
         if (mode == "r") {
             return ParcelFileDescriptor.open(answered { files.fetch(doc.accountId, doc.path, signal) }, ParcelFileDescriptor.MODE_READ_ONLY)
         }
-        // "w" may keep or drop what the file held; dropping it spares fetching it first.
-        val edit = answered { files.edit(doc.accountId, doc.path, keep = mode == "rw", signal) }
+        // "w" may keep or drop what the file held; dropping it spares fetching it first. An app that then writes nothing saved nothing.
+        val edit = answered { files.edit(doc.accountId, doc.path, keep = mode == "rw", clears = mode == "wt", signal) }
         val how = if (mode == "rw") ParcelFileDescriptor.MODE_READ_WRITE else ParcelFileDescriptor.MODE_WRITE_ONLY or ParcelFileDescriptor.MODE_TRUNCATE
         return try {
             files.hand(edit, how)

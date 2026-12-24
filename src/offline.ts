@@ -53,10 +53,10 @@ export function folderLine(folder: FolderPin, now: number, locale?: string): str
   }
 }
 
-/** Files other apps saved that are only on this phone; none where the system keeps them itself (iOS). */
-export async function waitingSaves(account: string): Promise<WaitingSave[]> {
+/** Files other apps saved that are only on this phone; none where the system keeps them itself (iOS), null when the phone could not say. */
+export async function waitingSaves(account: string): Promise<WaitingSave[] | null> {
   if (!hasNative()) return [];
-  return (await FilexNative.waitingSaves({ account }).catch(() => ({ saves: [] }))).saves;
+  return FilexNative.waitingSaves({ account }).then(({ saves }) => saves, () => null);
 }
 
 /** The line under a file that waits. */
@@ -298,7 +298,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
       supportsFolders()
         ? FilexNative.folderPins({ account: id }).catch(() => ({ folders: [] as FolderPin[] }))
         : { folders: [] as FolderPin[] },
-      waitingSaves(id),
+      waitingSaves(id).then((all) => all ?? []),
     ]);
     if (!live()) return;
     ui.list.replaceChildren();

@@ -92,6 +92,32 @@ class EditsTest {
     }
 
     @Test
+    fun nothingWrittenIsNothingSavedUnlessTheAppAskedForAnEmptyFile() {
+        val edits = Edits(home)
+        val opened = edits.begin(me, doc, "3:1", null, clears = false)
+        assertFalse(edits.close(opened))
+        assertNull(edits.read(opened.id))
+        assertTrue(edits.close(edits.begin(me, doc, "3:1", null, clears = true)))
+        val written = edits.begin(me, doc, "3:1", null, clears = false).also { it.content.writeText("x") }
+        assertTrue(edits.close(written))
+    }
+
+    @Test
+    fun theCopyBesideAFileIsRemembered() {
+        val edits = Edits(home)
+        val half = edits.begin(me, doc, "3:1", null).also { it.content.writeText("ha"); edits.abandon(it) }
+        edits.beside(half.id, "one")
+        edits.sentBeside(Edits.Beside(me, doc, "one", "2:1"))
+        edits.sentBeside(Edits.Beside(me, doc, "one", "3:2"))
+        val after = Edits(home)
+        assertEquals("one", after.read(half.id)!!.beside)
+        assertEquals(listOf("3:2"), after.besides(me).map { it.signature })
+        assertEquals("it is no save", listOf(half.id), after.ready())
+        after.forget(me, null)
+        assertTrue(after.besides(me).isEmpty())
+    }
+
+    @Test
     fun whatWaitsGoesAlongToTheAccountsNewId() {
         val other = AccountId("1b0e4a54-6d0c-3f2f-9d3e-0a2b1c3d4e5f")
         val edits = Edits(home)

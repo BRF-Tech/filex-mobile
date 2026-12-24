@@ -308,9 +308,10 @@ class ServerFiles(private val sync: FolderSync) {
 
     /**
      * A copy for an app to write into. [keep]: it starts with what the file
-     * holds now, else empty. [hand] gives it to the app.
+     * holds now, else empty; [clears]: the app asked for it empty (Edits.begin).
+     * [hand] gives it to the app.
      */
-    internal fun edit(id: AccountId, path: RemotePath, keep: Boolean, signal: CancellationSignal?): Edits.Edit {
+    internal fun edit(id: AccountId, path: RemotePath, keep: Boolean, clears: Boolean, signal: CancellationSignal?): Edits.Edit {
         val waiting = edits.latest(id, path)
         val now = if (waiting == null) entry(id, path, maxAge = 0) ?: throw FileNotFoundException("not on the server") else null
         if (now?.dir == true) throw FileNotFoundException("document is not a file")
@@ -318,7 +319,7 @@ class ServerFiles(private val sync: FolderSync) {
         val folder = try { look(id, path.parent()) } catch (error: IOException) { if (waiting == null) throw error else lastSeen(id, path.parent()) }
         if (folder != null) mayChange(folder, folder.entries.firstOrNull { it.path == path })
         val from = if (keep) fetch(id, path, signal) else null
-        return edits.begin(id, path, base = waiting?.let { "$AFTER${it.id}" } ?: requireNotNull(now).signature, from = from)
+        return edits.begin(id, path, base = waiting?.let { "$AFTER${it.id}" } ?: requireNotNull(now).signature, from = from, clears = clears)
     }
 
     /**
@@ -465,7 +466,7 @@ class ServerFiles(private val sync: FolderSync) {
                     notifier.outcomeGone("save-${edit.id}")
                     if (beside != null) {
                         notifier.outcome(
-                            "unfinished-${edit.id}", context.getString(R.string.sync_failed_title, edit.path.name),
+                            unfinishedTag(edit.account, edit.path), context.getString(R.string.sync_failed_title, edit.path.name),
                             context.getString(R.string.files_unfinished, beside), R.string.files_public_problem, needsPerson = true,
                         )
                     }
@@ -492,20 +493,78 @@ class ServerFiles(private val sync: FolderSync) {
         }
     }
 
-    /** What an app left without finishing: next to the file, which stays as it is. Returns its name. */
+    /**
+     * What an app left without finishing: next to the file, which stays as it
+     * is. Returns its name, chosen once (Edits.beside): a try that ended after
+     * the upload finds its own copy there and makes no second one. The copy an
+     * earlier save of this file left is replaced, unless somebody changed it.
+     */
     private suspend fun sendBeside(edit: Edits.Edit): String {
         val (server, token) = key(edit.account)
-        val api = client(server, token, long = true)
+        val uploader = Uploader(client(server, token, long = true), server)
         val bookmarks = RoomUploadBookmarkStore(sync.database.uploadBookmarkDao(), edit.account)
+        val folder = edit.path.parent()
         val stamp = stamp(edit.content)
-        val name = putBeside(Uploader(api, server), bookmarks, edit.account, edit.path.parent(), unfinishedName(edit.path.name, ZonedDateTime.now()), edit.content)
-        changed(edit.account, edit.path.parent())
-        val there = entry(edit.account, edit.path.parent().child(name), maxAge = 0)
-        if (there?.size != edit.content.length()) throw IOException("the server has ${there?.size} bytes of what there is")
+        var name = edit.beside
+        var sent = false
+        var uploaded = false
+        for (turn in 0..50) {
+            val there = look(edit.account, folder, maxAge = 0).entries
+            val last = edits.besides(edit.account).firstOrNull { it.path == edit.path }
+            if (name == null) {
+                name = last?.takeIf { old -> there.any { it.path.name == old.name && it.signature == old.signature } }?.name
+                    ?: freeName(unfinishedName(edit.path.name, ZonedDateTime.now()), there)
+                edits.beside(edit.id, name)
+            }
+            val now = there.firstOrNull { it.path.name.equals(name, ignoreCase = true) }
+            if (now != null && (if (uploaded) !now.dir && now.size == edit.content.length() else holds(edit, now))) {
+                edits.sentBeside(Edits.Beside(edit.account, edit.path, now.path.name, now.signature))
+                sent = true
+                break
+            }
+            if (uploaded) throw IOException("the server does not list what there is, or not all of it")
+            val expect = when {
+                now == null -> "none"
+                !now.dir && last != null && last.name == now.path.name && last.signature == now.signature -> now.signature
+                else -> { name = null; continue }
+            }
+            try {
+                uploader.upload(folder, name, FileUploadSource(edit.content), edit.content.path, edit.content.lastModified(), expect, bookmarks)
+                uploaded = true
+            } catch (crossed: PreconditionFailedException) {
+                name = null
+            }
+        }
+        if (!sent) throw IOException("no free name for what there is")
+        changed(edit.account, folder)
+        // Kept until nobody writes to it any more; what comes then takes this copy's place.
         if (stamp(edit.content) != stamp) throw IOException("the file is still being written")
         edits.done(edit, null)
-        return name
+        return name ?: throw IOException("no name")
     }
+
+    /** Whether the server's file has the very bytes of the save. */
+    private fun holds(edit: Edits.Edit, there: ServerEntry): Boolean {
+        if (there.dir || there.size != edit.content.length()) return false
+        val theirs = File.createTempFile("theirs", null, context.cacheDir)
+        try {
+            download(edit.account, there, theirs, null)
+            return same(theirs, edit.content)
+        } finally {
+            theirs.delete()
+        }
+    }
+
+    private fun freeName(name: String, there: List<ServerEntry>): String {
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        for (n in 1..50) {
+            val free = if (n == 1) name else "${name.substring(0, dot)} ($n)${name.substring(dot)}"
+            if (there.none { it.path.name.equals(free, ignoreCase = true) }) return free
+        }
+        throw IOException("no free name beside the file")
+    }
+
+    private fun unfinishedTag(id: AccountId, path: RemotePath) = "unfinished-" + digest("${id.value}\n$path")
 
     private fun stamp(file: File) = "${file.length()}:${file.lastModified()}"
 
@@ -581,10 +640,8 @@ class ServerFiles(private val sync: FolderSync) {
     }
 
     private suspend fun putBeside(uploader: Uploader, bookmarks: RoomUploadBookmarkStore, id: AccountId, folder: RemotePath, name: String, file: File): String {
-        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
         for (n in 1..50) {
-            val free = if (n == 1) name else "${name.substring(0, dot)} ($n)${name.substring(dot)}"
-            if (look(id, folder, maxAge = 0).entries.any { it.path.name.equals(free, ignoreCase = true) }) continue
+            val free = freeName(name, look(id, folder, maxAge = 0).entries)
             try {
                 uploader.upload(folder, free, FileUploadSource(file), "$id beside $folder/$free", file.lastModified(), "none", bookmarks)
                 return free
@@ -621,6 +678,7 @@ class ServerFiles(private val sync: FolderSync) {
     fun forget(id: AccountId) {
         locked(id)
         for (edit in edits.waiting(id)) notifier.outcomeGone("save-${edit.id}")
+        for (copy in edits.besides(id)) notifier.outcomeGone(unfinishedTag(id, copy.path))
         edits.forget(id, null)
     }
 

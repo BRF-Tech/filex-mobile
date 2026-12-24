@@ -212,8 +212,8 @@ function closeWorkspace(): void {
  * saved and only this phone has would go too: that is asked about first.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
-  const unsent = (await waitingSaves(keyOf(account))).length;
-  if (unsent > 0 && !(await ask(s.savesLost(unsent), s.signOutAnyway, 'danger'))) return;
+  const unsent = await waitingSaves(keyOf(account));
+  if (unsent?.length !== 0 && !(await ask(unsent ? s.savesLost(unsent.length) : s.savesUnknown, s.signOutAnyway, 'danger'))) return;
   loading(s.loading, account.serverUrl);
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()

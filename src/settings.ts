@@ -65,7 +65,8 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   function title(): void {
     const without = !!backup && !backup.supported;
     const words = without ? s.settingsNoBackup : s.settings;
-    $('set-wifi-hint').textContent = without ? s.setWifiHintNoBackup : s.setWifiHint;
+    // On iOS the system decides when such a save goes.
+    $('set-wifi-hint').textContent = [without ? s.setWifiHintNoBackup : s.setWifiHint, Capacitor.getPlatform() === 'ios' ? '' : s.setWifiSaves].join(' ').trim();
     // Android copies the camera folder, iOS the whole photo library (BackupPhotos.swift).
     $('set-backup-hint').textContent = Capacitor.getPlatform() === 'ios' ? s.setBackupHintIos : s.setBackupHint;
     $('settings-title').textContent = words;

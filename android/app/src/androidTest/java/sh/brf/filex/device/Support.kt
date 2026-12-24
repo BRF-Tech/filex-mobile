@@ -78,7 +78,7 @@ fun shell(command: String): String =
 /** The account saved on this phone without the lock, as the plugin's saveToken stores its key, and opened once. */
 fun Person.signedInHere() = signedInHere(account, token)
 
-fun signedInHere(account: String, token: String) {
+fun signedInHere(account: String, token: String, server: String = DeviceEnv.server) {
     val alias = "filex.token.v1"
     val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val key = (store.getEntry(alias, null) as KeyStore.SecretKeyEntry?)?.secretKey
@@ -93,7 +93,7 @@ fun signedInHere(account: String, token: String) {
         }.generateKey()
     val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
         init(Cipher.ENCRYPT_MODE, key)
-        updateAAD("$account\n${DeviceEnv.server}".toByteArray(Charsets.UTF_8))
+        updateAAD("$account\n$server".toByteArray(Charsets.UTF_8))
     }
     val sealed = cipher.doFinal(token.toByteArray(Charsets.UTF_8))
     val b64 = Base64.getEncoder()
@@ -102,9 +102,9 @@ fun signedInHere(account: String, token: String) {
     check(
         DeviceEnv.context.getSharedPreferences("filex.tokens", Context.MODE_PRIVATE).edit()
             .putString(name, "v2:${b64.encodeToString(cipher.iv)}:${b64.encodeToString(sealed)}")
-            .putString("$name.url", DeviceEnv.server)
+            .putString("$name.url", server)
             .commit(),
     )
     check(FilexNativePlugin.tokenAtHand(DeviceEnv.context, account) == token) { "the stored key does not open" }
-    DeviceEnv.sync.know(account, DeviceEnv.server)
+    DeviceEnv.sync.know(account, server)
 }

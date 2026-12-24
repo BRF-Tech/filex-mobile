@@ -6,8 +6,12 @@ import java.io.File
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -40,17 +44,26 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
         val refused: Int? = null,
         /** The person was told that it still waits. */
         val told: Boolean = false,
+        /** What an unfinished one is called on the server: chosen once, so that a second try finds what the first one left. */
+        val beside: String? = null,
     )
+
+    /** The copy of an unfinished save that was last put beside a file: the next one takes its place. */
+    data class Beside(val account: AccountId, val path: RemotePath, val name: String, val signature: String)
+
+    /** Next to [home], where every name is a save. */
+    private val besides = File(home.path + "-beside.json")
 
     /** Being made or open in this process: an app holds the file. */
     private val held = HashSet<String>()
 
-    fun begin(account: AccountId, path: RemotePath, base: String, from: File?): Edit {
+    /** [clears]: the app asked for an empty file ("wt"), so that closing it untouched is a change; without it nothing written is nothing saved. */
+    fun begin(account: AccountId, path: RemotePath, base: String, from: File?, clears: Boolean = true): Edit {
         val id = UUID.randomUUID().toString()
         synchronized(this) { held += id }
         try {
             val content = File(File(home, id).apply { mkdirs() }, "content")
-            val was = if (from != null) copied(from, content) else null.also { content.createNewFile() }
+            val was = if (from != null) copied(from, content) else content.createNewFile().let { if (clears) null else sha256(content) }
             return synchronized(this) {
                 val made = maxOf(clock(), (all().maxOfOrNull { it.made } ?: 0L) + 1)
                 Edit(id, account, path, base, made, open = true, was = was, content = content).also(::write)
@@ -129,9 +142,38 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
         read(id)?.let { write(it.copy(told = true)) }
     }
 
+    @Synchronized
+    fun beside(id: String, name: String) {
+        read(id)?.let { write(it.copy(beside = name)) }
+    }
+
+    @Synchronized
+    fun besides(account: AccountId): List<Beside> = allBesides().filter { it.account == account }
+
+    @Synchronized
+    fun sentBeside(sent: Beside) = write(allBesides().filterNot { it.account == sent.account && it.path == sent.path } + sent)
+
+    private fun allBesides(): List<Beside> = runCatching {
+        Json.parseToJsonElement(besides.readText()).jsonArray.map { line ->
+            fun text(name: String) = line.jsonObject[name]!!.jsonPrimitive.content
+            Beside(AccountId(text("account")), RemotePath.parse(text("path")), text("name"), text("signature"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun write(all: List<Beside>) {
+        val next = File(besides.path + ".new")
+        next.writeText(
+            buildJsonArray {
+                for (one in all.takeLast(MAX_BESIDES)) addJsonObject { put("account", one.account.value); put("path", one.path.toString()); put("name", one.name); put("signature", one.signature) }
+            }.toString(),
+        )
+        check(next.renameTo(besides)) { "could not write down a copy" }
+    }
+
     /** The account goes by another id now. */
     @Synchronized
     fun reassign(from: AccountId, to: AccountId) {
+        if (besides(from).isNotEmpty()) write(allBesides().map { if (it.account == from) it.copy(account = to) else it })
         for (edit in all()) if (edit.account == from) write(edit.copy(account = to))
     }
 
@@ -159,6 +201,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
     /** Lets go of what was written at or below [path] (null: anywhere in the account). */
     @Synchronized
     fun forget(account: AccountId, path: RemotePath?) {
+        if (path == null && besides(account).isNotEmpty()) write(allBesides().filterNot { it.account == account })
         for (edit in all()) {
             if (edit.account == account && (path == null || inside(path, edit.path) != null)) File(home, edit.id).deleteRecursively()
         }
@@ -181,6 +224,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
             doubt = text("doubt") == "true",
             refused = text("refused")?.toIntOrNull(),
             told = text("told") == "true",
+            beside = text("beside"),
         ).takeIf { it.content.isFile }
     }.getOrNull()
 
@@ -199,6 +243,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
                 if (edit.doubt) put("doubt", true)
                 edit.refused?.let { put("refused", it) }
                 if (edit.told) put("told", true)
+                edit.beside?.let { put("beside", it) }
             }.toString(),
         )
         check(next.renameTo(File(folder, "about.json"))) { "could not write down a save" }
@@ -206,6 +251,7 @@ internal class Edits(private val home: File, private val clock: () -> Long = Sys
 
     companion object {
         private const val ABANDONED_MS = 60_000L
+        private const val MAX_BESIDES = 200
 
         /** What is left of [path] below [folder], "" for the same, null when it is elsewhere. */
         fun inside(folder: RemotePath, path: RemotePath): String? = when {

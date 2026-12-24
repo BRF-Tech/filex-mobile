@@ -77,7 +77,10 @@ test('every native call the page makes exists on Android', () => {
 test('sign-out lets the folder keys go before the account key, and the lock hides the folders', () => {
   const main = read('src/main.ts');
   const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
-  assert.match(signOut, /^async function signOut\([^\n]*\n  const unsent = \(await waitingSaves\(keyOf\(account\)\)\)\.length;\n  if \(unsent > 0 && !\(await ask\(s\.savesLost\(unsent\), s\.signOutAnyway, 'danger'\)\)\) return;/, 'what only this phone has is asked about before anything goes');
+  // Before anything goes: what only this phone has, and a phone that cannot say counts as having some.
+  const first = signOut.split('\n').slice(1, 3).join('\n');
+  assert.match(first, /const unsent = await waitingSaves\(keyOf\(account\)\);/);
+  assert.match(first, /unsent\?\.length !== 0 && !\(await ask\(unsent \? s\.savesLost\(unsent\.length\) : s\.savesUnknown, s\.signOutAnyway, 'danger'\)\)\) return;/);
   assert.ok(signOut.indexOf('forgetFolders') > 0 && signOut.indexOf('forgetFolders') < signOut.indexOf('revokeToken('));
   const lock = main.slice(main.indexOf('function lock(account: Account)'), main.indexOf('async function unlock()'));
   assert.match(lock, /FilexNative\.lockAccount\(/);

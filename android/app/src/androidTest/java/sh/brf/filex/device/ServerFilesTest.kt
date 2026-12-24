@@ -20,8 +20,18 @@ import io.github.mgarmash.filex.model.RemotePath
 import java.io.FileNotFoundException
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -143,7 +153,96 @@ class ServerFilesTest {
             assertArrayEquals(text("ha"), person.read(folder.child(eventually("what failed") { beside("failed.txt") })))
             for (name in names) assertArrayEquals(name, text("the original"), person.read(folder.child(name)))
             assertEquals("nothing written, nothing sent", names.size + 2, person.names(folder).size)
-            assertTrue("the person is told", notifications().activeNotifications.count { it.tag.orEmpty().startsWith("unfinished-") } >= 2)
+            assertTrue("the person is told", unfinishedNotices() >= 2)
+
+            // The same app again: its next copy takes the place of the last one.
+            ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.adoptFd(open("taken.txt").detachFd())).use { it.write(text("later still")) }
+            eventually("the newer copy") { true.takeIf { person.names(folder).any { name -> name.startsWith("taken (unfinished copy") && person.read(folder.child(name)).contentEquals(text("later still")) } } }
+            assertEquals("one copy of each", names.size + 2, person.names(folder).size)
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    private fun unfinishedNotices() = notifications().activeNotifications.count { it.tag.orEmpty().startsWith("unfinished-") }
+
+    @Test
+    fun signedOutNothingIsSaidOfTheFiles() {
+        val person = Person.create("notice")
+        try {
+            val folder = person.folder(unique("dt-notice"), mapOf("a.txt" to text("the original")))
+            person.signedInHere()
+            val files = DeviceEnv.sync.files
+            val before = unfinishedNotices()
+            val edit = files.edits.begin(requireNotNull(DeviceEnv.sync.accountId(person.account)), folder.child("a.txt"), "1:1", null)
+            edit.content.writeText("half")
+            assertTrue(files.edits.abandon(edit))
+            assertTrue(runBlocking { files.send() })
+            eventually("the person is told", 10) { true.takeIf { unfinishedNotices() == before + 1 } }
+            person.forgetHere()
+            eventually("and no more once signed out", 10) { true.takeIf { unfinishedNotices() == before } }
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** The upload got through and the answer after it did not: the next try finds the copy, and makes no other. */
+    @Test
+    fun aCopyIsMadeOnce() {
+        val person = Person.create("once")
+        val sent = AtomicBoolean()
+        val behind = OkHttpClient()
+        val server = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path.orEmpty().contains("action=index") && sent.compareAndSet(true, false)) return MockResponse().setResponseCode(503)
+                    val body = request.body.readByteArray().takeIf { request.method == "POST" }?.toRequestBody(request.getHeader("Content-Type")?.toMediaTypeOrNull())
+                    val ask = Request.Builder().url(DeviceEnv.server + request.path).method(request.method!!, body)
+                    for (name in listOf("Authorization", "User-Agent")) request.getHeader(name)?.let { ask.header(name, it) }
+                    return behind.newCall(ask.build()).execute().use { answer ->
+                        if (answer.isSuccessful && request.path.orEmpty().contains("action=upload")) sent.set(true)
+                        MockResponse().setResponseCode(answer.code).setHeader("Content-Type", answer.header("Content-Type") ?: "application/json")
+                            .setBody(Buffer().write(answer.body.bytes()))
+                    }
+                }
+            }
+            start()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-once"), mapOf("a.txt" to text("the original")))
+            signedInHere(account, person.token, address)
+            val files = DeviceEnv.sync.files
+            val edit = files.edits.begin(requireNotNull(DeviceEnv.sync.accountId(account)), folder.child("a.txt"), "1:1", null)
+            edit.content.writeText("half")
+            assertTrue(files.edits.abandon(edit))
+            assertFalse("the listing after the upload failed", runBlocking { files.send() })
+            assertEquals("it is there all the same", 2, person.names(folder).size)
+            assertTrue(runBlocking { files.send() })
+            assertEquals("and there once", 2, person.names(folder).size)
+            assertNull(files.edits.read(edit.id))
+        } finally {
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** "w" leaves open what becomes of the bytes; "wt" asks for an empty file. */
+    @Test
+    fun openedAndClosedUntouchedTheFileStays() {
+        val person = Person.create("untouched")
+        try {
+            val folder = person.folder(unique("dt-untouched"), mapOf("a.txt" to text("the original")))
+            person.signedInHere()
+            val file = requireNotNull(Docs.child(person.shown(folder), "a.txt")).documentId
+            write(file, ByteArray(0), "w")
+            repeat(10) {
+                Thread.sleep(1000)
+                assertArrayEquals(text("the original"), person.read(folder.child("a.txt")))
+            }
+            write(file, ByteArray(0), "wt")
+            eventually("emptied on purpose") { true.takeIf { person.read(folder.child("a.txt")).isEmpty() } }
         } finally {
             person.forgetHere()
         }
