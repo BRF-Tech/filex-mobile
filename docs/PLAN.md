@@ -424,8 +424,12 @@ In 1.0 on both platforms (decided).
   turned off, the account is signed out, or its place goes because the account
   is behind the lock now. iOS's own list of pending changes stayed empty for a
   minute with an unsent file in the place (measured, iOS simulator, server out
-  of reach), so the files are asked one by one too. Where neither can tell, the
-  app says that, and asks all the same; it never counts as none.
+  of reach), and after the server had everything it still named four files
+  (measured too), so the files are asked one by one, and a complete look at
+  them is the answer. The list counts only when a folder could not be read, a
+  file did not say, or the time was up. Where neither can tell, the app says
+  that, and asks all the same; it never counts as none. The price: a rename or
+  a deletion that has not reached the server yet is not asked about.
   Signing out also cancels uploads that wait, on both platforms: the question
   says how many. On Android a folder is written down only once the server gave
   its key: it takes in folders kept inside it, and is never taken back.

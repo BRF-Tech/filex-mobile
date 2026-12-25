@@ -61,10 +61,10 @@ actor FolderFiller {
         return complete && !Task.isCancelled
     }
 
-    /// How many files of a place are only on this phone; nil when there may be more than could be looked at.
-    static func unsent(_ domain: NSFileProviderDomain, within seconds: UInt64 = 15) async -> Int? {
-        let work = Task { () -> Int? in
-            guard let root = try? await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else { return nil }
+    /// The files of a place that are only on this phone. Not complete: there may be more than could be looked at.
+    static func unsent(_ domain: NSFileProviderDomain, within seconds: UInt64 = 15) async -> Seen {
+        let work = Task { () -> Seen in
+            guard let root = try? await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else { return Seen(isComplete: false) }
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }
             return await settled { await look(root) }
@@ -74,21 +74,22 @@ actor FolderFiller {
         return await work.value
     }
 
-    /// What one look at a place found. `isFresh`: something in it changed moments ago.
+    /// What a look at a place found. `isComplete`: every folder listed here was read, every file in them
+    /// said whether it is sent, and the time was enough. `isFresh`: something in it changed moments ago.
     struct Seen: Equatable { var count = 0, isComplete = true, isFresh = false }
 
     /// ⚠ iOS calls a file that was just written "uploaded" until it has taken note of it: where
     /// something changed moments ago, none is only an answer once it still is a little later.
-    static func settled(within seconds: TimeInterval = freshFor, every pause: TimeInterval = 0.3, _ look: () async -> Seen) async -> Int? {
+    static func settled(within seconds: TimeInterval = freshFor, every pause: TimeInterval = 0.3, _ look: () async -> Seen) async -> Seen {
         let end = Date().addingTimeInterval(seconds)
         var isFirst = true
         while true {
-            let seen = await look()
-            if seen.count > 0 { return seen.count }
-            guard seen.isComplete else { return nil }
-            guard seen.isFresh, isFirst || Date() < end else { return 0 }
+            var seen = await look()
+            guard seen.count == 0, seen.isComplete, seen.isFresh else { return seen }
+            seen.isComplete = false // Unless a later look finds it at rest.
+            guard isFirst || Date() < end else { return seen }
             isFirst = false
-            do { try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) } catch { return nil }
+            do { try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) } catch { return seen }
         }
     }
 
@@ -121,6 +122,7 @@ actor FolderFiller {
                 } else { seen.isComplete = false }
             }
         }
+        if Task.isCancelled { seen.isComplete = false }
         return seen
     }
 

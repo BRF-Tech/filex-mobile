@@ -174,15 +174,20 @@ enum FolderDomains {
     private static func pending(_ domain: NSFileProviderDomain, used: Bool) async -> Int? {
         if await standing(domain) == .gone { return 0 }
         if !used, await isOff(domain) { return 0 }
-        let named = await listed(domain), seen = await FolderFiller.unsent(domain)
-        AppGroup.log.notice("folder: not sent yet: iOS lists \(named ?? -1), its files say \(seen ?? -1)")
+        let seen = await FolderFiller.unsent(domain)
+        let named = seen.isComplete ? nil : await listed(domain)
+        AppGroup.log.notice("folder: not sent yet: its files say \(seen.count), complete \(seen.isComplete), iOS lists \(named ?? -1)")
         return waiting(listed: named, seen: seen)
     }
 
-    /// iOS lists a change late or not at all, so none in its list alone says nothing.
-    static func waiting(listed: Int?, seen: Int?) -> Int? {
-        let most = max(listed ?? 0, seen ?? 0)
-        return most > 0 || seen != nil ? most : nil
+    /// What a complete look at the files found is the answer. iOS's own list comes late, and still names
+    /// files the server has had for a while: it counts only where the look was not complete, and none
+    /// in it says nothing. ⚠ The price: a rename or a deletion that has not reached the server is in no
+    /// file, so it is not asked about when the place goes.
+    static func waiting(listed: Int?, seen: FolderFiller.Seen) -> Int? {
+        if seen.isComplete { return seen.count }
+        let most = max(listed ?? 0, seen.count)
+        return most > 0 ? most : nil
     }
 
     /// Several places together: what is known to wait, and nil when that is nothing and one could not tell.
@@ -202,13 +207,7 @@ enum FolderDomains {
     }
 
     private static func listed(_ domain: NSFileProviderDomain) async -> Int? {
-        guard let manager = NSFileProviderManager(for: domain) else { return nil }
-        let count = PendingCount()
-        let set = manager.enumeratorForPendingItems()
-        set.enumerateItems(for: count, startingAt: NSFileProviderPage(NSFileProviderPage.initialPageSortedByName as Data))
-        let answer = await count.value(within: 5)
-        withExtendedLifetime(set) {}
-        guard let answer else { return nil }
+        guard let manager = NSFileProviderManager(for: domain), let answer = await pendingItems(manager) else { return nil }
         var waits = 0, untold = 0
         for item in answer {
             var file: Bool?
@@ -221,6 +220,16 @@ enum FolderDomains {
         }
         if !answer.isEmpty { AppGroup.log.notice("folder: iOS lists \(answer.count), \(waits) not on the server, \(untold) without saying") }
         return waits
+    }
+
+    /// iOS's own list of what waits; nil when it gives none.
+    static func pendingItems(_ manager: NSFileProviderManager) async -> [NSFileProviderItem]? {
+        let count = PendingCount()
+        let set = manager.enumeratorForPendingItems()
+        set.enumerateItems(for: count, startingAt: NSFileProviderPage(NSFileProviderPage.initialPageSortedByName as Data))
+        let answer = await count.value(within: 5)
+        withExtendedLifetime(set) {}
+        return answer
     }
 
     /// ⚠ iOS's list also names what changed on the server and has not come to this phone yet: that is not

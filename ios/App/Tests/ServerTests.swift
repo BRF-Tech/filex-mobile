@@ -1391,12 +1391,16 @@ final class PlaceTests: XCTestCase {
 
     /// What could not be told is never "nothing waits": the place would go without a question.
     func testWhatWaitsIsNotTold() {
-        XCTAssertEqual(FolderDomains.waiting(listed: 0, seen: 0), 0)
-        XCTAssertEqual(FolderDomains.waiting(listed: nil, seen: 0), 0)
-        XCTAssertEqual(FolderDomains.waiting(listed: 0, seen: 2), 2)
-        XCTAssertEqual(FolderDomains.waiting(listed: 3, seen: nil), 3)
-        XCTAssertNil(FolderDomains.waiting(listed: 0, seen: nil))
-        XCTAssertNil(FolderDomains.waiting(listed: nil, seen: nil))
+        func all(_ count: Int) -> FolderFiller.Seen { FolderFiller.Seen(count: count) }
+        func part(_ count: Int) -> FolderFiller.Seen { FolderFiller.Seen(count: count, isComplete: false) }
+        XCTAssertEqual(FolderDomains.waiting(listed: 3, seen: all(0)), 0, "iOS still names what the server has: no warning")
+        XCTAssertEqual(FolderDomains.waiting(listed: nil, seen: all(0)), 0)
+        XCTAssertEqual(FolderDomains.waiting(listed: 0, seen: all(1)), 1)
+        XCTAssertEqual(FolderDomains.waiting(listed: nil, seen: all(1)), 1)
+        XCTAssertEqual(FolderDomains.waiting(listed: 3, seen: part(0)), 3, "half a look: the list counts")
+        XCTAssertEqual(FolderDomains.waiting(listed: 1, seen: part(2)), 2)
+        XCTAssertNil(FolderDomains.waiting(listed: 0, seen: part(0)), "not told is not none")
+        XCTAssertNil(FolderDomains.waiting(listed: nil, seen: part(0)))
         XCTAssertFalse(FolderDomains.isOnlyHere(listed: true, file: nil), "it is to come from the server")
         XCTAssertFalse(FolderDomains.isOnlyHere(listed: nil, file: true))
         XCTAssertTrue(FolderDomains.isOnlyHere(listed: false, file: nil))
@@ -1410,7 +1414,7 @@ final class PlaceTests: XCTestCase {
 
     /// A file written a moment ago still counts as sent: "none" is asked again before it is believed.
     func testNoneIsAskedAgainWhileSomethingIsFresh() async {
-        func answer(_ looks: [FolderFiller.Seen], within seconds: TimeInterval = 5) async -> (Int?, Int) {
+        func answer(_ looks: [FolderFiller.Seen], within seconds: TimeInterval = 5) async -> (FolderFiller.Seen, Int) {
             var asked = 0
             let said = await FolderFiller.settled(within: seconds, every: 0.01) {
                 asked += 1
@@ -1420,19 +1424,40 @@ final class PlaceTests: XCTestCase {
         }
         let quiet = FolderFiller.Seen(), fresh = FolderFiller.Seen(isFresh: true)
         var got = await answer([quiet])
-        XCTAssertEqual(got.0, 0)
+        XCTAssertEqual(got.0, quiet)
         XCTAssertEqual(got.1, 1, "nothing changed: no wait")
         got = await answer([fresh, fresh, FolderFiller.Seen(count: 2, isFresh: true)])
-        XCTAssertEqual(got.0, 2)
+        XCTAssertEqual(got.0.count, 2)
         got = await answer([fresh, fresh, quiet])
-        XCTAssertEqual(got.0, 0)
+        XCTAssertEqual(got.0, quiet)
         XCTAssertEqual(got.1, 3)
         got = await answer([fresh], within: 0.1)
-        XCTAssertEqual(got.0, 0, "it ends")
+        XCTAssertFalse(got.0.isComplete, "it ends, and the time was not enough")
         got = await answer([fresh, quiet], within: 0)
         XCTAssertEqual(got.1, 2, "also a slow first look is followed by another")
         got = await answer([fresh, FolderFiller.Seen(isComplete: false)])
-        XCTAssertNil(got.0)
+        XCTAssertFalse(got.0.isComplete)
+    }
+
+    /// A folder that cannot be read, or a file that says nothing, and the look is not complete.
+    func testALookThatMissesSomethingIsNotComplete() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let gone = await FolderFiller.look(folder)
+        XCTAssertFalse(gone.isComplete)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = await FolderFiller.look(folder)
+        XCTAssertTrue(empty.isComplete)
+        try Data("x".utf8).write(to: folder.appendingPathComponent("in no place of ours.txt"))
+        let silent = await FolderFiller.look(folder)
+        XCTAssertFalse(silent.isComplete && silent.count == 0, "a file that says nothing is not none")
+        let late = Task { () -> FolderFiller.Seen in
+            while !Task.isCancelled { await Task.yield() }
+            return await FolderFiller.look(folder)
+        }
+        late.cancel()
+        let cut = await late.value
+        XCTAssertFalse(cut.isComplete, "the time was up")
     }
 
     /// iOS takes back the file it hands over: a picked photo is copied to a place of its own, under the name iOS gives it.
@@ -1546,6 +1571,7 @@ final class UpdateTests: XCTestCase {
             XCTAssertEqual(waits, 0, "nothing was changed on this phone")
             try await Task.sleep(for: .seconds(1))
         }
+        await tellPending("before a change", domain)
         try await server(away: true)
         // Beside a file that is not here: the folder itself may then count as not downloaded.
         try await write(Self.deep, folder)
@@ -1555,6 +1581,7 @@ final class UpdateTests: XCTestCase {
         try await write(Self.name, folder)
         let both = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 1 }
         XCTAssertTrue(both, "the changes wait for the server")
+        await tellPending("two changed", domain)
         try await measure(folder)
     }
 
@@ -1594,6 +1621,26 @@ final class UpdateTests: XCTestCase {
         let listed = try await within(60) { try await self.names("Deep", folder).contains("later.txt") }
         XCTAssertTrue(listed)
         try await tell("opened", folder)
+    }
+
+    /// What kind of change iOS's own list names, for the log.
+    private func tellPending(_ when: String, _ domain: NSFileProviderDomain) async {
+        guard let manager = NSFileProviderManager(for: domain), let items = await FolderDomains.pendingItems(manager) else {
+            print("PENDING \(when): no list")
+            return
+        }
+        var kinds: [String: Int] = [:]
+        for item in items {
+            let file = try? await manager.getUserVisibleURL(for: item.itemIdentifier)
+            let kind: String
+            if item.parentItemIdentifier == .trashContainer || file == nil {
+                kind = "deletion"
+            } else if item.isUploaded == false {
+                kind = file.flatMap(FolderFiller.isSent) == true ? "content, but its file says sent" : "content"
+            } else { kind = "name or place" }
+            kinds[kind, default: 0] += 1
+        }
+        print("PENDING \(when): \(items.count) \(kinds)")
     }
 
     /// What iOS says of the folder below, for the log.
@@ -1650,9 +1697,11 @@ final class UpdateTests: XCTestCase {
         let below = there.deletingLastPathComponent().appendingPathComponent(Self.deep)
         let sentBelow = try await within(120) { await FolderDomains.wake(folder); return (try? Data(contentsOf: below)) == Self.words }
         XCTAssertTrue(sentBelow)
+        await tellPending("all sent", domain)
         let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
         XCTAssertTrue(none, "and nothing waits any more")
         try await changeWhatMoved(folder, there.deletingLastPathComponent())
+        await tellPending("moved and sent", domain)
     }
 
     private func move(_ from: String, to: String, _ folder: KeptFolder) async throws {
