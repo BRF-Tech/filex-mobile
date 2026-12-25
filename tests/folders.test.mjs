@@ -78,7 +78,9 @@ test('sign-out lets the folder keys go before the account key, and the lock hide
   const main = read('src/main.ts');
   const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
   // What only this phone has stays, is named on the Connect screen, and goes only when the person says so there.
-  assert.match(signOut, /forgetFolders\(\{ account: keyOf\(account\), token: token \?\? undefined, keep: true \}\)/);
+  assert.match(signOut, /forgetFolders\(\{ account: keyOf\(account\), token: token \?\? undefined, keep \}\)/);
+  const first = signOut.slice(0, signOut.indexOf('FilexNative.'));
+  assert.match(first, /let keep = true;\s*const waits = await waitingWords\(keyOf\(account\)\);\s*if \(waits\) \{\s*show\(back\);\s*const said = await askOr\(waits, s\.signOut, s\.leftDelete\);\s*if \(!said\) return;\s*keep = said !== 'other';/);
   const left = main.slice(main.indexOf('async function renderLeft('), main.indexOf('async function renderLeft(') + 1600);
   assert.match(left, /leftBehind\(listAccounts\(\)\.map\(keyOf\)\)/);
   assert.match(left, /if \(!\(await ask\(s\.leftDeleteConfirm\(email\), s\.saveDrop, 'danger'\)\)\) return;[\s\S]*forgetFolders\(\{ account \}\)/);
@@ -100,6 +102,9 @@ test('a save that waits says what for', async () => {
   assert.match(s.filesLeft(3), /^3 files are /);
   assert.deepEqual(await offline.waitingSaves('x'), [], 'none outside the Android app');
   assert.deepEqual(await offline.leftBehind(['x']), []);
+  assert.equal(await offline.waitingWords('x'), null);
+  assert.equal(offline.shortEmail('someone@example.org'), 's…@example.org');
+  assert.equal(offline.shortEmail('someone'), 's…');
   assert.equal(offline.leftWords(0, false), null);
   assert.equal(offline.leftWords(2, true), s.filesLeft(2));
   assert.equal(offline.leftWords(0, true), s.filesLeftUnknown);

@@ -149,6 +149,7 @@ export const en = {
   filesLeft_one: '1 file is only on this phone and not on the server yet. It goes there when you sign in to this account again, and to no other account.',
   filesLeft: '{n} files are only on this phone and not on the server yet. They go there when you sign in to this account again, and to no other account.',
   filesLeftUnknown: 'filex could not tell whether files that are not on the server yet are still on this phone. If there are any, they go there when you sign in to this account again.',
+  leftDelete: 'Delete anyway',
   leftDeleteConfirm: 'Delete what is only on this phone of {account}? The server does not have it.',
   setWifiSaves: 'So do files other apps save through the Files app.',
   // i18n: Button: keeps a folder on the phone, synced both ways
@@ -362,6 +363,7 @@ export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<
   saveDropConfirm: '{name} bu telefondan silinsin mi? Sunucuda yok.',
   filesLeft: '{n} dosya yalnız bu telefonda, henüz sunucuda değil. Bu hesaba yeniden giriş yapınca sunucuya gider, başka bir hesaba gönderilmez.',
   filesLeftUnknown: 'Sunucuya gitmemiş dosyaların hâlâ bu telefonda olup olmadığı bilinmiyor. Varsa bu hesaba yeniden giriş yapınca gönderilir.',
+  leftDelete: 'Yine de sil',
   leftDeleteConfirm: '{account} hesabının yalnız bu telefonda duran dosyaları silinsin mi? Sunucuda yoklar.',
   setWifiSaves: 'Başka uygulamaların Dosyalar üzerinden kaydettiği dosyalar da bekler.',
   keepFolder: 'Telefonda tut',

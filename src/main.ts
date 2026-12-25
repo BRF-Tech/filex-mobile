@@ -6,7 +6,7 @@ import { FilexNative, hasNative, type OpenedNotification, type UploadState } fro
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsFolders, supportsPins, leftBehind, uploadWords, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, leftBehind, shortEmail, uploadWords, waitingWords, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { askedAgain, keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
@@ -139,10 +139,18 @@ function closeMenu(): void {
  * WebView's own confirm() shows English buttons on a Turkish phone). Back
  * answers no.
  */
-let answer: ((yes: boolean) => void) | null = null;
+let answer: ((yes: boolean | 'other') => void) | null = null;
 /** `lang`: of the text and its yes; the app's own words, unless it is a pack's. */
-function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary', lang = ownLang()): Promise<boolean> {
+async function ask(text: string, yes: string, tone: 'primary' | 'danger' = 'primary', lang = ownLang()): Promise<boolean> {
+  return (await askOr(text, yes, null, tone, lang)) === true;
+}
+
+/** The same with a second way to say yes, which deletes (`other`). */
+function askOr(text: string, yes: string, other: string | null, tone: 'primary' | 'danger' = 'primary', lang = ownLang()): Promise<boolean | 'other'> {
   answer?.(false);
+  $('#ask-other').hidden = other === null;
+  $('#ask-other').textContent = other ?? '';
+  $('#ask-other').lang = lang;
   $('#ask-text').textContent = text;
   $('#ask-text').lang = $('#ask-yes').lang = lang;
   $('#ask-yes').textContent = yes;
@@ -221,13 +229,24 @@ function closeWorkspace(): void {
  * the server can (filex 0.70 and later), then forgotten here with its offline
  * files. `token` is null when the server already refused it. ⚠ What only this
  * phone has, saved by another app, changed in a kept folder or waiting to go
- * up, stays for the same account, and the Connect screen says so.
+ * up, stays for the same account, and the Connect screen says so. The person
+ * is told first, and can have it deleted: the phone may not be theirs.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
+  const back = view === 'loading' ? 'connect' : view;
   loading(s.loading, account.serverUrl); // Looking for what is not sent can take some seconds.
+  let keep = true;
+  const waits = await waitingWords(keyOf(account));
+  if (waits) {
+    show(back);
+    const said = await askOr(waits, s.signOut, s.leftDelete);
+    if (!said) return;
+    keep = said !== 'other';
+    loading(s.loading, account.serverUrl);
+  }
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()
-    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined, keep: true }).catch(() => ({ revoked: 0, left: 0 }))
+    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined, keep }).catch(() => ({ revoked: 0, left: 0 }))
     : { revoked: 0, left: 0 };
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
@@ -909,7 +928,8 @@ async function renderLeft(): Promise<void> {
     const row = document.createElement('div');
     row.className = 'left';
     const cut = account.lastIndexOf('|');
-    const email = account.slice(cut + 1);
+    // The phone can be in other hands by now: enough for its owner to know it by.
+    const email = shortEmail(account.slice(cut + 1));
     const who = document.createElement('p');
     who.className = 'left-who';
     who.textContent = `${email} · ${serverLabel(account.slice(0, cut)).text}`;
@@ -1054,6 +1074,7 @@ function wire(): void {
   $('#menu-offline').addEventListener('click', () => void current?.tools.showPins());
   $('#ask-no').addEventListener('click', () => answer?.(false));
   $('#ask-yes').addEventListener('click', () => answer?.(true));
+  $('#ask-other').addEventListener('click', () => answer?.('other'));
   $('#ask').addEventListener('keydown', (ev) => {
     if (ev.key !== 'Escape') return;
     ev.stopPropagation();

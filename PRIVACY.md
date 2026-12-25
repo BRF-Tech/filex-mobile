@@ -43,10 +43,12 @@ Removing an account from the app deletes its key, its offline files and its
 kept folders from the phone, stops its backup and notifications, and revokes
 those keys on servers that offer it. What is only on this phone is not deleted
 then: uploads and saves that wait, and kept folders with changes that did not
-reach the server. The Connect screen names them and lets you delete them; they
-go to your server when you sign in to the same account again, and to no other
-account. On an iPhone such a folder stays in the Files app until then. Photos already backed up stay on your
-server. Uninstalling the app deletes everything it kept.
+reach the server. The app says so when you sign out, and can delete them then.
+The Connect screen names them, with the account's address shortened, and lets
+you delete them; they go to your server when you sign in to the same account
+again, and to no other account. On an iPhone such a folder stays in the Files
+app until then. Photos already backed up stay on your server. Uninstalling the
+app deletes everything it kept.
 
 ## What leaves the phone
 

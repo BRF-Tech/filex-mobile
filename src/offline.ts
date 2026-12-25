@@ -59,18 +59,29 @@ export async function waitingSaves(account: string): Promise<WaitingSave[] | nul
   return FilexNative.waitingSaves({ account }).then(({ saves }) => saves, () => null);
 }
 
+/** What is said of the account's files that are not on the server; null when there are none. */
+export async function waitingWords(account: string): Promise<string | null> {
+  if (!hasNative()) return null;
+  const [saves, changes] = await Promise.all([
+    waitingSaves(account),
+    FilexNative.unsentChanges({ account }).catch((): Unsent => ({ unknown: true })),
+  ]);
+  return leftWords((saves?.length ?? 0) + (changes.uploads ?? 0) + (changes.queued ?? 0), !saves || !!changes.unknown);
+}
+
+/** `b…@example.org`: who it is, for the person it belongs to. */
+export function shortEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  return `${[...email][0] ?? ''}…${at > 0 ? email.slice(at) : ''}`;
+}
+
 /** Signed-out accounts with files here that are not on the server, and what is said of them. */
 export async function leftBehind(signedIn: readonly string[]): Promise<{ account: string; text: string }[]> {
   if (!supportsFolders()) return [];
   const { accounts } = await FilexNative.leftBehind().catch(() => ({ accounts: [] as string[] }));
-  const each = await Promise.all(accounts.filter((account) => !signedIn.includes(account)).map(async (account) => {
-    const [saves, changes] = await Promise.all([
-      waitingSaves(account),
-      FilexNative.unsentChanges({ account }).catch((): Unsent => ({ unknown: true })),
-    ]);
-    const files = (saves?.length ?? 0) + (changes.uploads ?? 0) + (changes.queued ?? 0);
-    return { account, text: leftWords(files, !saves || !!changes.unknown) };
-  }));
+  const each = await Promise.all(accounts.filter((account) => !signedIn.includes(account)).map(async (account) => (
+    { account, text: await waitingWords(account) }
+  )));
   return each.filter((one): one is { account: string; text: string } => one.text !== null);
 }
 
