@@ -881,8 +881,12 @@ final class PlaceTests: XCTestCase {
         let made = try KeptFolders.shelf().change { $0.keep(account: self.server + "|" + UUID().uuidString, server: self.server, path: "Files://Docs") }
         guard case .kept(let folder, _) = made else { throw CocoaError(.fileNoSuchFile) }
         try SharedKeychain.save(Data("none".utf8), as: folder.keyName)
+        // Left behind, the app would put it back, beside the places of the tests on the screen.
+        addTeardownBlock { _ = try? await FolderDomains.remove(folder, accountToken: nil) }
         let domain = FolderDomains.domain(folder, among: [])
-        try await FolderDomains.add(domain)
+        // A slow Mac knew the app's extension only 80 seconds after it was installed.
+        let known = try await within(180) { (try? await FolderDomains.add(domain, tries: 1)) != nil }
+        XCTAssertTrue(known, "iOS does not know the extension")
         let now = await FolderDomains.standing(domain)
         XCTAssertEqual(now, .there)
         return (folder, domain)
