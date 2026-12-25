@@ -70,6 +70,8 @@ export interface BackupState extends BackupSettings {
   pending: number;
   uploaded: number;
   failed: number;
+  /** A key it no longer uses is still valid on the server, which was away; tried again whenever the state is asked for. */
+  keyLeft?: boolean;
   /** Whose state it is (the event says it too). */
   accountId?: string;
   /** Android 14 and iOS let a person allow only some photos: `some` backs up just those. */
@@ -90,6 +92,8 @@ export interface FilesAppState {
   /** False while the account is behind the lock on iOS, which cannot take a place out of the Files app for a while. */
   supported: boolean;
   enabled: boolean;
+  /** Turned off just now, and a key of it could not be ended on the server. */
+  keysLeft?: boolean;
 }
 
 /** Changes made on this phone that the server does not have. ⚠ `unknown`: it could not be told, which is not none. */
@@ -130,9 +134,10 @@ export interface PushState {
    * Why it is not on, when it is not: `server` (its filex does not offer it),
    * `no-distributor` (Android: no UnifiedPush app installed), `permission`
    * (notifications are off for the app), `failed` (the registration did not
-   * go through). Null when nothing is wrong.
+   * go through). `left`: just turned off, and the server could not be told.
+   * Null when nothing is wrong.
    */
-  reason: 'server' | 'no-distributor' | 'permission' | 'failed' | null;
+  reason: 'server' | 'no-distributor' | 'permission' | 'failed' | 'left' | null;
   /** Android: the UnifiedPush app that carries them. Null on iOS (APNs). */
   distributor: string | null;
 }

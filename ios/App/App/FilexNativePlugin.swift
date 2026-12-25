@@ -65,6 +65,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         renewServerPlace()
         BackupRunner.shared.startAutomatic()
         UploadRunner.shared.resume()
+        if let session { Task { await BackupRunner.shared.endLeft(session) } }
     }
 
     @objc private func checkShares() { notifyListeners("shared", data: [:]) }

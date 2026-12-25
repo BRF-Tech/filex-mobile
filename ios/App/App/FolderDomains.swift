@@ -475,8 +475,9 @@ extension FilexNativePlugin {
                     let waiting = await FolderDomains.pending(folders: [], places: mine)
                     if waiting != 0 { return try filesApp(session.account).merging(Self.said(waiting)) { $1 } }
                 }
-                for place in mine { _ = try await FolderDomains.remove(place, accountToken: session.token) }
-                return try filesApp(session.account)
+                var outcomes: [ServerClient.Revocation] = []
+                for place in mine { outcomes += try await FolderDomains.remove(place, accountToken: session.token) }
+                return try filesApp(session.account).merging(["keysLeft": outcomes.contains { $0 != .revoked }]) { $1 }
             }
             if Self.isLocked(session.account) { throw ServerError.because("locked") }
             return try await showServer(session, since: since)

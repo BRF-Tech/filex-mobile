@@ -24,7 +24,9 @@ sends goes to the filex server you connect to, and nowhere else.
   server lists it with the account's API keys, where you can revoke it.
 
 - The camera backup, when you turn it on, has a key of its own as well: it
-  opens the backup's folder only and cannot delete there. The app keeps a
+  opens the backup's folder only and cannot delete there. Turning the backup
+  off ends that key on your server; if the server cannot be reached, the app
+  says so, keeps the key and tries again when you open it. The app keeps a
   list of which photos were sent (their number on the phone, date and size),
   not copies of them.
 - Files you upload in the background: a copy until the server has it, and a

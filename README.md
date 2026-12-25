@@ -333,7 +333,7 @@ accepts only commits that passed both:
 | Each folder's own server key; removing the folder, or signing out, revokes it on the server | `FolderKeyTest` |
 | Photos in the camera roll, and each new one, reach the server unchanged, also while the account is locked; a file of the same name stays; the backup's key cannot delete; waiting for the charger and for a network that is not metered | `BackupTest` |
 | Background uploads: a key of their own that goes when they are through, nothing overwritten, one lost file does not hold up the others, a place that holds no files is refused | `UploadTest` |
-| Signing out while the server is still answering: a key made meanwhile for a folder, the camera backup or an upload is not kept and is ended on the server, also after signing in again; one account's slow sign-out holds up no other | `KeyRaceTest` |
+| Signing out while the server is still answering: a key made meanwhile for a folder, the camera backup or an upload is not kept and is ended on the server, also after signing in again; one account's slow sign-out holds up no other. The camera backup turned off while the server is away: the app says that its key is still valid there, and ends it once the server is back | `KeyRaceTest` |
 | Notifications with a stand-in UnifiedPush app and server: the subscription, a message encrypted for the phone, one that is not is dropped, a locked account's says nothing of what, sign-out ends it, also while the server is still answering | `PushTest` |
 | A locked account's folders leave the Files app when it is locked, when another account is opened, after five minutes in the background and after a restart, and keep syncing meanwhile | `LockTest`, `LockAfterRestartTest` |
 

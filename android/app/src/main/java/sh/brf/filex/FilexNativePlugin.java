@@ -693,6 +693,7 @@ public class FilexNativePlugin extends Plugin {
                 held = open = new Open(account, token);
                 push().opened(account, base, token);
                 uploads().opened(account, token);
+                backups().opened(account, token);
                 offline.activate(account);
                 folders().know(account, base);
                 folders().getLock().opened(account);
@@ -746,6 +747,7 @@ public class FilexNativePlugin extends Plugin {
                 held = open = new Open(account, token);
                 push().opened(account, base, token);
                 uploads().opened(account, token);
+                backups().opened(account, token);
                 offline.activate(account);
                 folders().know(account, base);
                 folders().getLock().opened(account);
@@ -1301,7 +1303,10 @@ public class FilexNativePlugin extends Plugin {
         if (account == null) { call.reject("missing account"); return; }
         Open now = openFor(call);
         String base = server;
-        folderCall(call, "backup unavailable", () -> backups().state(account, base, now == null ? null : now.token()));
+        folderCall(call, "backup unavailable", () -> {
+            if (now != null) backups().endLeft(account, now.token());
+            return backups().state(account, base, now == null ? null : now.token());
+        });
     }
 
     /** Turning it on asks for the photos first; without them it stays as it was (code `permission`). */

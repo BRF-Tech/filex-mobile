@@ -17,6 +17,11 @@ struct BackupAccount: Codable, Equatable {
     var state = "idle"
     /// The server takes the draft the system's own uploader speaks.
     var resumable = false
+    /// Keys the server has not ended yet, and nothing here uses.
+    var left: [LeftKey]?
+
+    /// `name`: its place in the Keychain.
+    struct LeftKey: Codable, Equatable { var name: String; var id: Int64? }
 
     /// The server in the account's name, `server|email`.
     static func server(of account: String) -> String { account.range(of: "|", options: .backwards).map { String(account[..<$0.lowerBound]) } ?? "" }
