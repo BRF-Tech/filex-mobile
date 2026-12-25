@@ -243,8 +243,11 @@ export interface FilexNativePlugin {
    * `refused`, `unreachable`, `locked`.
    */
   uploadInBackground(options: { accountId: string; path: string; files: string[] }): Promise<{ started: number }>;
-  /** The system's file picker, then the same (0: nothing was picked). */
-  pickUploads(options: { accountId: string; path: string }): Promise<{ started: number }>;
+  /**
+   * The system's file picker (on iOS its photos and its camera too), then the
+   * same (0: nothing was picked). `skipped`: picked, and could not be read.
+   */
+  pickUploads(options: { accountId: string; path: string }): Promise<{ started: number; skipped?: number }>;
   cancelUploads(): Promise<void>;
   addListener(event: 'uploadState', fn: (state: UploadState) => void): Promise<PluginListenerHandle>;
   getBackup(options: { accountId: string }): Promise<BackupState>;

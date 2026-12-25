@@ -348,6 +348,23 @@ final class ScreenTests: XCTestCase {
         look("share-uploaded")
     }
 
+    /// The phone's own picker: the photos, without asking for the photo library, and the Files app.
+    func test3UploadsAPhotoPickedInTheApp() throws {
+        let before = try FileManager.default.contentsOfDirectory(atPath: storage.path)
+        openAccount()
+        menu("Upload in the background")
+        let library = wait(find("Photo Library", .button))
+        XCTAssertTrue(find("Choose Files", .button).exists)
+        look("upload-from")
+        library.tap()
+        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo'")).firstMatch
+        press(photo, 60)
+        look("upload-photos")
+        press(app.navigationBars.buttons["Add"].firstMatch, 20)
+        until("the picked photo on the server", 90) { ((try? FileManager.default.contentsOfDirectory(atPath: storage.path).count) ?? 0) > before.count }
+        look("upload-picked")
+    }
+
     /// The server's own interface, in its separate session.
     func test4OpensTheServersInterface() {
         openAccount()

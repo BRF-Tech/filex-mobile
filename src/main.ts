@@ -26,6 +26,7 @@ import {
 import { claim, collect, confirmOrEnd, ConnectError, leave, parseConnectLink, shownEmail, type Claimed, type ConnectLink } from './qr-connect';
 import { CameraError, scan } from './qr-scan';
 import { storagePath } from './folder-path';
+import { startUploadWith } from './host-upload';
 import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
@@ -535,6 +536,8 @@ async function openExplorer(account: Account, token: string): Promise<void> {
       void saveFromServer(file.path, file.name || baseName(file.path));
       return true;
     },
+    // Upload, with the phone's own picker and in the background (src/host-upload.ts).
+    startUpload: startUploadWith(supportsFolders, pickUploads),
   };
   const tools = mountOfflineTools(offlineUi(), account, token, el);
   // The first folder is not announced, only each change.
@@ -1012,7 +1015,7 @@ function wire(): void {
     if (!$('#app-menu').hidden && !$('#app-menu').contains(target) && !$('#menu-button').contains(target)) closeMenu();
   });
   $('#offline-close').addEventListener('click', () => { $('#offline-sheet').hidden = true; });
-  $('#menu-upload').addEventListener('click', () => void pickUploads());
+  $('#menu-upload').addEventListener('click', () => void pickUploads(folder));
   $('#menu-settings').addEventListener('click', () => {
     closeMenu();
     void settings.open();
@@ -1259,24 +1262,34 @@ async function uploadInBackground(files: string[]): Promise<boolean> {
   }
 }
 
-async function pickUploads(): Promise<void> {
+/** Picked, and could not be read: said with how the others ended. */
+let unreadable = 0;
+
+/** The phone's picker, and what is picked goes to `into` in the background. The code it was refused with, which the person has been told. */
+async function pickUploads(into: string): Promise<string | null> {
   closeMenu();
   const here = current;
-  if (!here) return;
+  if (!here) return null;
   try {
-    await FilexNative.pickUploads({ accountId: keyOf(here.account), path: folder });
+    const { started, skipped = 0 } = await FilexNative.pickUploads({ accountId: keyOf(here.account), path: into });
+    if (started) unreadable += skipped;
+    else if (skipped) transfer(s.uploadsFailed(skipped), true);
+    return null;
   } catch (err) {
     const code = errorCode(err);
     transfer(code === 'encrypted' ? s.uploadEncrypted : code === 'place' ? s.uploadNoFolder
       : code === 'forbidden' ? s.uploadForbidden : code === 'unreachable' ? s.folderUnreachable : s.fileFailed, true);
+    return code ?? 'failed';
   }
 }
 
 /** What the phone's own uploads are at, in the status line; the folder on screen is read again when they end. */
 function uploadNews(state: UploadState): void {
   if (state.active) return transfer(s.uploading(Math.min(state.done + state.failed + 1, state.total), state.total));
+  const failed = state.failed + unreadable;
+  unreadable = 0;
   if (!state.total) return transfer('');
-  transfer(state.failed ? s.uploadsFailed(state.failed) : s.uploaded(state.done), true);
+  transfer(failed ? s.uploadsFailed(failed) : s.uploaded(state.done), true);
   void explorerElement()?.reload?.();
 }
 

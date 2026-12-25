@@ -73,6 +73,9 @@ dark theme.</sub>
   is not sent again.
 - **Share to filex** from any app, then pick the folder and upload. The upload,
   or one started with *Upload in the background*, goes on with the app closed.
+  So does the file view's own **Upload**, once the app carries the filex release
+  after 0.74.1. On an iPhone you choose from the photo library, the camera or
+  the Files app.
 - **Notifications** from your server with the app closed, without Google:
   through a [UnifiedPush](https://unifiedpush.org/) app you choose, encrypted
   for your phone. Needs a filex server that offers it.
@@ -189,6 +192,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/server-version.ts` | The minimum filex server version and the check against `/api/files/capabilities` |
 | `src/account.ts` | The account; its token goes only to the native keystore |
 | `src/share.ts` | Files shared from other apps, handed to the explorer's own upload |
+| `src/host-upload.ts` | The explorer's own Upload, handed to the phone's picker and the background uploads |
 | `src/save.ts` | The explorer's Download: the system's save dialog behind `showSaveFilePicker`, and the server's download links |
 | `src/settings.ts` | The settings sheet: camera backup, notifications, only on Wi-Fi |
 | `src/notification.ts` | Where a tapped notification leads |

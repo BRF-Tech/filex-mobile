@@ -160,6 +160,41 @@ test('the shell drives the explorer through its own methods and hooks only', () 
   }
 });
 
+test('the explorer’s Upload goes to the phone’s picker, and stays the explorer’s where it must', async () => {
+  const { startUploadWith } = load('host-upload', {});
+  const picked = [], reports = [];
+  let able = true, answer = null;
+  const hook = startUploadWith(() => able, async path => {
+    picked.push(path);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  const ask = async (path, files = null) => {
+    let over = 0;
+    const took = hook({ path, files, folders: [] }, { file() {}, done() { over++; } });
+    // At once: a promise is no answer to the explorer.
+    assert.equal(typeof took, 'boolean');
+    await new Promise(resolve => setTimeout(resolve));
+    reports.push(over);
+    return took;
+  };
+  assert.equal(await ask('Files://Docs'), true);
+  assert.deepEqual(picked, ['Files://Docs'], 'the folder the explorer names');
+  assert.equal(await ask('Files://Docs', [{ file: {}, folder: '' }]), false, 'a dropped file is in the page');
+  answer = new Error('lost');
+  assert.equal(await ask('Files://Docs'), true);
+  answer = 'encrypted';
+  assert.equal(await ask('Files://Secret'), true);
+  assert.equal(await ask('Files://Secret'), false, 'told to use the explorer’s own Upload: now it is');
+  answer = 'forbidden';
+  assert.equal(await ask('Files://Docs'), true);
+  assert.equal(await ask('Files://Docs'), true);
+  able = false;
+  assert.equal(await ask('Files://Docs'), false);
+  assert.deepEqual(reports, [1, 0, 1, 1, 0, 1, 1, 0], 'each upload that was taken is ended once');
+  assert.match(read('src/main.ts'), /startUpload: startUploadWith\(supportsFolders, pickUploads\)/);
+});
+
 test('the suggested name is a file name and nothing more', () => {
   assert.equal(save.suggestedName('Q4 report.pdf'), 'Q4 report.pdf');
   assert.equal(save.suggestedName('../../etc/passwd'), 'passwd');

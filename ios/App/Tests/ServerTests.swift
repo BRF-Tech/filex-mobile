@@ -1078,6 +1078,28 @@ final class PlaceTests: XCTestCase {
         XCTAssertNil(got.0)
     }
 
+    /// iOS takes back the file it hands over: a picked photo is copied to a place of its own, under its own name.
+    func testAPickedPhotoIsCopied() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let words = Data("not really a picture".utf8), file = folder.appendingPathComponent("Beach.jpg")
+        try words.write(to: file)
+        let item = try XCTUnwrap(NSItemProvider(contentsOf: file))
+        let first = await UploadPicker.copy(item), second = await UploadPicker.copy(item)
+        let one = try XCTUnwrap(first), two = try XCTUnwrap(second)
+        XCTAssertNotEqual(one, two)
+        XCTAssertEqual(try Data(contentsOf: one), words)
+        XCTAssertEqual(one.pathExtension, "jpg")
+        UploadPicker.clear(one)
+        UploadPicker.clear(two)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: one.deletingLastPathComponent().path))
+        UploadPicker.clear(file)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "only a place of its own goes")
+        let nothing = await UploadPicker.copy(NSItemProvider())
+        XCTAssertNil(nothing)
+    }
+
     /// A copy keeps its old date, and is new here all the same.
     func testACopyWithAnOldDateIsFresh() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -1,7 +1,10 @@
+import AVFoundation
 import BackgroundTasks
 import Capacitor
 import Network
+import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Work the person started that goes on when the app is left: iOS 26 shows
 /// its progress and its Stop itself. False on an older iOS, or when the
@@ -284,29 +287,144 @@ extension ServerClient {
     }
 }
 
-/// The system's file picker for "Upload in the background".
-final class UploadPicker: NSObject, UIDocumentPickerDelegate {
+/// Where files to upload come from: the photos, the camera or the Files app, the
+/// same three the file view's own Upload offers in a browser. The photos are
+/// iOS's own picker: the app gets what is picked and needs no permission.
+@MainActor
+final class UploadPicker: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, UIImagePickerControllerDelegate,
+    UINavigationControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    typealias Picked = (files: [URL], skipped: Int)
     static let shared = UploadPicker()
-    private var answer: (([URL]) -> Void)?
+    private var answer: ((Picked) -> Void)?
 
-    @MainActor func pick(over host: UIViewController?) async -> [URL] {
-        guard let host, host.presentedViewController == nil, answer == nil else { return [] }
+    func pick(over host: UIViewController?) async -> Picked {
+        guard let host, host.presentedViewController == nil, answer == nil else { return ([], 0) }
         return await withCheckedContinuation { continuation in
             answer = { continuation.resume(returning: $0) }
-            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
-            picker.allowsMultipleSelection = true
-            picker.delegate = self
-            host.present(picker, animated: true)
+            let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+            sheet.addAction(UIAlertAction(title: AppGroup.say("upload_photos", "Photo Library", "Fotoğraf Arşivi"), style: .default) { _ in self.photos(host) })
+            // Refused once, it would be a black screen.
+            if UIImagePickerController.isSourceTypeAvailable(.camera), ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) {
+                sheet.addAction(UIAlertAction(title: AppGroup.say("upload_camera", "Take Photo or Video", "Fotoğraf veya Video Çek"), style: .default) { _ in self.camera(host) })
+            }
+            sheet.addAction(UIAlertAction(title: AppGroup.say("upload_files", "Choose Files", "Dosya Seç"), style: .default) { _ in self.files(host) })
+            sheet.addAction(UIAlertAction(title: AppGroup.say("cancel", "Cancel", "Vazgeç"), style: .cancel) { _ in self.finish([]) })
+            sheet.popoverPresentationController?.sourceView = host.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 1, height: 1)
+            sheet.popoverPresentationController?.permittedArrowDirections = []
+            host.present(sheet, animated: true)
         }
     }
 
-    private func finish(_ urls: [URL]) {
+    private func finish(_ files: [URL], skipped: Int = 0) {
         let done = answer
         answer = nil
-        done?(urls)
+        done?((files, skipped))
+    }
+
+    private func show(_ picker: UIViewController, over host: UIViewController) {
+        // Pulled down, not every picker says that nothing was picked.
+        picker.presentationController?.delegate = self
+        host.present(picker, animated: true)
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish([]) }
+
+    // --- the Files app
+
+    private func files(_ host: UIViewController) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = self
+        show(picker, over: host)
     }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { finish(urls) }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish([]) }
+
+    // --- the photos
+
+    private func photos(_ host: UIViewController) {
+        var wanted = PHPickerConfiguration()
+        wanted.selectionLimit = 0
+        // As it was taken, not made into another format.
+        wanted.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: wanted)
+        picker.delegate = self
+        show(picker, over: host)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        let items = results.map(\.itemProvider)
+        Task {
+            var files: [URL] = []
+            // One after another: a photo that is only in iCloud is fetched first.
+            for item in items { if let file = await Self.copy(item) { files.append(file) } }
+            finish(files, skipped: items.count - files.count)
+        }
+    }
+
+    /// The photo's or video's own file, in a place of its own: iOS takes back the one it hands over.
+    nonisolated static func copy(_ item: NSItemProvider) async -> URL? {
+        let types = item.registeredTypeIdentifiers
+        guard let type = types.first(where: { UTType($0).map { $0.conforms(to: .image) || $0.conforms(to: .movie) } ?? false }) ?? types.first else { return nil }
+        return await withCheckedContinuation { continuation in
+            _ = item.loadFileRepresentation(forTypeIdentifier: type) { file, error in
+                if let error { AppGroup.log.error("upload: not read: \((error as NSError).domain, privacy: .public) \((error as NSError).code)") }
+                continuation.resume(returning: file.flatMap { from in try? place(from.lastPathComponent) { try FileManager.default.copyItem(at: from, to: $0) } })
+            }
+        }
+    }
+
+    nonisolated private static func place(_ name: String, _ write: (URL) throws -> Void) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("picked-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(name)
+        try write(file)
+        return file
+    }
+
+    /// The place of its own a picked photo had: empty once it was taken over.
+    nonisolated static func clear(_ file: URL) {
+        let folder = file.deletingLastPathComponent()
+        if folder.lastPathComponent.hasPrefix("picked-") { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    // --- the camera
+
+    private func camera(_ host: UIViewController) {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        let can = UIImagePickerController.availableMediaTypes(for: .camera) ?? []
+        picker.mediaTypes = [UTType.image.identifier, UTType.movie.identifier].filter(can.contains)
+        picker.videoQuality = .typeHigh
+        picker.delegate = self
+        show(picker, over: host)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+        finish([])
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        picker.dismiss(animated: true)
+        let form = DateFormatter()
+        form.locale = Locale(identifier: "en_US_POSIX")
+        form.dateFormat = "yyyyMMdd_HHmmss"
+        let name = form.string(from: Date())
+        let video = info[.mediaURL] as? URL
+        let photo = info[.originalImage] as? UIImage
+        Task.detached {
+            let file: URL?
+            if let video {
+                file = try? Self.place("VID_\(name).\(video.pathExtension.lowercased())") { try FileManager.default.copyItem(at: video, to: $0) }
+            } else {
+                file = photo?.jpegData(compressionQuality: 0.92).flatMap { data in try? Self.place("IMG_\(name).jpg") { try data.write(to: $0) } }
+            }
+            await self.finish(file.map { [$0] } ?? [], skipped: file == nil ? 1 : 0)
+        }
+    }
 }
 
 extension FilexNativePlugin {
@@ -334,8 +452,10 @@ extension FilexNativePlugin {
             let device = await MainActor.run { Self.deviceName }
             // Asked first: nobody picks files for a folder that takes none.
             _ = try await UploadRunner.shared.take([], session, to: call.getString("path") ?? "", device: device)
-            let files = await UploadPicker.shared.pick(over: bridge?.viewController)
-            return ["started": files.isEmpty ? 0 : try await UploadRunner.shared.take(files, session, to: call.getString("path") ?? "", device: device)]
+            let picked = await UploadPicker.shared.pick(over: bridge?.viewController)
+            defer { for file in picked.files { UploadPicker.clear(file) } }
+            let started = picked.files.isEmpty ? 0 : try await UploadRunner.shared.take(picked.files, session, to: call.getString("path") ?? "", device: device)
+            return ["started": started, "skipped": picked.skipped]
         }
     }
 
