@@ -2,6 +2,7 @@ import Network
 import Photos
 import FileProvider
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 import XCTest
 @testable import App
@@ -1339,7 +1340,7 @@ final class PlaceTests: XCTestCase {
         XCTAssertNil(got.0)
     }
 
-    /// iOS takes back the file it hands over: a picked photo is copied to a place of its own, under its own name.
+    /// iOS takes back the file it hands over: a picked photo is copied to a place of its own, under the name iOS gives it.
     func testAPickedPhotoIsCopied() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1351,7 +1352,8 @@ final class PlaceTests: XCTestCase {
         let one = try XCTUnwrap(first), two = try XCTUnwrap(second)
         XCTAssertNotEqual(one, two)
         XCTAssertEqual(try Data(contentsOf: one), words)
-        XCTAssertEqual(one.pathExtension, "jpg")
+        // iOS writes the ending its own way: "jpeg" for a "jpg".
+        XCTAssertEqual(UTType(filenameExtension: one.pathExtension), .jpeg)
         UploadPicker.clear(one)
         UploadPicker.clear(two)
         XCTAssertFalse(FileManager.default.fileExists(atPath: one.deletingLastPathComponent().path))
@@ -1526,8 +1528,10 @@ final class UpdateTests: XCTestCase {
 
     func testAfter() async throws {
         let (folder, domain) = try place()
-        let standing = await FolderDomains.standing(domain), now = try await listed(domain)
-        XCTAssertEqual(standing, .there, "the place outlived the update")
+        // Right after an update iOS may not know the app's extension yet and names no place at all (-2001).
+        let stands = try await within(180) { await FolderDomains.standing(domain) == .there }
+        XCTAssertTrue(stands, "the place outlived the update")
+        let now = try await listed(domain)
         XCTAssertEqual(now?.userEnabled, true, "and is still turned on")
         let photo = try await read("photo.txt", folder)
         XCTAssertEqual(photo, Data("not a photo\n".utf8), "kept here, without the server")
