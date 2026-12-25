@@ -172,8 +172,9 @@ class FolderSync private constructor(context: Context) {
      * What was made for the account while the server was asked is written down
      * by [work], unless the person signed out [since]: [forget] takes away what
      * was written before it began, and nothing is written after. A key that was
-     * [minted] meanwhile is given back, also when it cannot be stored. ⚠ Sign-out
-     * waits for [work]: nothing slow, and no server, in it.
+     * [minted] meanwhile is given back, also when it cannot be stored; [ended] once
+     * the server has taken it. ⚠ Sign-out waits for [work]: nothing slow, and no
+     * server, in it.
      */
     internal suspend fun <T> whileSignedIn(
         account: String,
@@ -181,6 +182,7 @@ class FolderSync private constructor(context: Context) {
         server: String,
         token: String,
         minted: FolderCredentials.Minted? = null,
+        ended: () -> Unit = {},
         work: suspend () -> T,
     ): T {
         try {
@@ -188,7 +190,8 @@ class FolderSync private constructor(context: Context) {
         } catch (error: Throwable) {
             if (minted != null) {
                 val outcome = credentials.revoke(server, minted.token, minted.id, token)
-                if (outcome != Revocation.REVOKED) Log.w(TAG, "a new key could not be given back: ${outcome.name.lowercase(Locale.ROOT)}")
+                if (outcome == Revocation.REVOKED) ended()
+                else Log.w(TAG, "a new key could not be given back: ${outcome.name.lowercase(Locale.ROOT)}")
             }
             throw error
         }
@@ -280,43 +283,59 @@ class FolderSync private constructor(context: Context) {
         // here, so once it is written down it is not taken back.
         sweepKeys(account, token)
         val minted = credentials.mint(server, token, folder, FolderCredentials.label(device, folder))
-        val pinned = whileSignedIn(account, since, server, token, minted) { pinWith(minted, id, server, folder) }
+        val pinned = whileSignedIn(account, since, server, token, minted, ended = { dropNew(id, server, minted) }) {
+            pinWith(minted, id, server, folder)
+        }
         // Folders inside this one are synced with it from now on: their keys go.
-        for (inner in pinned.absorbedPinIds) letGoKey(id, inner, server, token)
+        for (inner in pinned.absorbedPinIds) letGoKey(id, inner, server, token, orLater = true)
         FolderSchedule.enqueue(context, id, pinned.pinId, RunMode.MANUAL)
         FolderSchedule.ensurePeriodic(context, wanted = true)
         rootsChanged()
         result.put("outcome", "kept").put("pinId", pinned.pinId)
     }
 
-    /** Written under a slot of its own before the folder is, so that [sweepKeys] finds it when the app ends in between. */
+    /**
+     * Written under a slot of its own before the folder is, so that [sweepKeys] finds it when the app
+     * ends in between. ⚠ When it fails the slot stays until the server has ended the key ([dropNew]).
+     */
     private suspend fun pinWith(minted: FolderCredentials.Minted, id: AccountId, server: String, folder: RemotePath): PinResult.Pinned {
         val taken = keys.pins(id.value).toSet()
         val slot = NEW_KEYS.first { it !in taken }
         keys.put(id.value, slot, server, minted.token, minted.id)
-        try {
-            val entry = RemoteEntry(folder, EntryType.DIR, size = 0, lastModified = 0, nodeId = 0, mimeType = null, thumbUrl = null)
-            val pinned = pins.pin(id, entry)
-            if (pinned !is PinResult.Pinned) throw FolderSyncException("failed", (pinned as? PinResult.Error)?.message ?: "kept meanwhile")
-            // Should this fail, the folder stays, says that it has no key and asks for one (resume).
-            keys.put(id.value, pinned.pinId, server, minted.token, minted.id, from = slot)
-            return pinned
-        } catch (error: Throwable) {
-            keys.remove(id.value, slot)
-            throw error
+        val entry = RemoteEntry(folder, EntryType.DIR, size = 0, lastModified = 0, nodeId = 0, mimeType = null, thumbUrl = null)
+        val pinned = pins.pin(id, entry)
+        if (pinned !is PinResult.Pinned) throw FolderSyncException("failed", (pinned as? PinResult.Error)?.message ?: "kept meanwhile")
+        // Should this fail, the folder stays, says that it has no key and asks for one (resume).
+        keys.put(id.value, pinned.pinId, server, minted.token, minted.id, from = slot)
+        return pinned
+    }
+
+    /** The server ended a new key: its slot is free. */
+    private fun dropNew(id: AccountId, server: String, minted: FolderCredentials.Minted) {
+        for (slot in keys.pins(id.value)) {
+            if (slot in NEW_KEYS && keys.read(id.value, slot, server)?.token == minted.token) keys.remove(id.value, slot)
         }
     }
 
-    /** Ends keys that were made for a folder the app did not come to write down. */
+    /**
+     * Ends keys that no folder has: made for one the app did not come to write down, or of one that was
+     * taken into another folder or let go, and the app ended before the server was told.
+     */
     internal suspend fun sweepKeys(account: String, token: String) {
         val id = accountId(account) ?: return
         val server = server(id) ?: return
+        val since = signOuts(account)
         // Nothing is being written now, so what is under these slots was left there.
-        val left = signOuts.keep(account, signOuts(account)) {
-            keys.pins(id.value).filter { it in NEW_KEYS }.associateWith { keys.read(id.value, it, server) }
+        val left = signOuts.keep(account, since) {
+            val kept = folderPins(id).map { it.id }.toSet()
+            keys.pins(id.value).filter { it in NEW_KEYS || (it > 0 && it !in kept) }.associateWith { keys.read(id.value, it, server) }
         }
         for ((slot, key) in left) {
-            if (key == null || credentials.revoke(server, key.token, key.serverId, token) == Revocation.REVOKED) keys.remove(id.value, slot)
+            if (key != null && credentials.revoke(server, key.token, key.serverId, token) != Revocation.REVOKED) continue
+            // ⚠ The folder can have been kept again meanwhile, under the same number and with a key of its own.
+            signOuts.keep(account, since) {
+                if (keys.read(id.value, slot, server)?.token == key?.token) forgetKey(id, slot)
+            }
         }
     }
 
@@ -325,16 +344,23 @@ class FolderSync private constructor(context: Context) {
         whileSignedIn(account, since, server, token, minted) { keys.put(id.value, pinId, server, minted.token, minted.id) }
     }
 
-    /** Revokes a folder's key where it can and forgets it here, with the folder's work and notifications. */
-    private fun letGoKey(id: AccountId, pinId: Long, server: String?, accountToken: String?): Revocation {
+    /**
+     * Revokes a folder's key where it can and forgets it here, with the folder's work and notifications.
+     * [orLater]: a key the server still takes stays for [sweepKeys].
+     */
+    private fun letGoKey(id: AccountId, pinId: Long, server: String?, accountToken: String?, orLater: Boolean = false): Revocation {
         FolderSchedule.cancel(context, id, pinId)
         val key = server?.let { keys.read(id.value, pinId, it) }
         val outcome = if (key == null || server == null) Revocation.REVOKED
         else credentials.revoke(server, key.token, key.serverId, accountToken)
-        keys.remove(id.value, pinId)
+        forgetKey(id, pinId, keepKey = orLater && outcome != Revocation.REVOKED)
+        return outcome
+    }
+
+    private fun forgetKey(id: AccountId, pinId: Long, keepKey: Boolean = false) {
+        if (!keepKey) keys.remove(id.value, pinId)
         registry.put(mapOf(holdName(pinId) to null, approvedName(pinId) to null))
         notifier.clearAll(pinId)
-        return outcome
     }
 
     fun list(account: String): JSObject = runBlocking {

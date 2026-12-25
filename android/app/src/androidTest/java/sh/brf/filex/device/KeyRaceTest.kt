@@ -168,6 +168,68 @@ class KeyRaceTest {
         }
     }
 
+    /** The app ended after a folder was taken into another one, before the server was told: its key goes when the account is opened next. */
+    @Test
+    fun theKeyOfAFolderNobodyKeepsIsGivenBack() {
+        val person = Person.create("leftkey")
+        try {
+            val kept = person.keep(unique("dt-leftkey"), emptyMap())
+            val id = kept.accountId.value
+            val minted = sync.credentials.mint(DeviceEnv.server, person.token, kept.folder, "device test")
+            val nobodys = kept.pinId + 1000
+            sync.keys.put(id, nobodys, DeviceEnv.server, minted.token, minted.id)
+            assertNull("the key works", refusal(minted.token))
+            runBlocking { sync.sweepKeys(person.account, person.token) }
+            assertEquals(401, refusal(minted.token))
+            assertEquals("the folder's own key stays", listOf(kept.pinId), sync.keys.pins(id))
+            assertNull(refusal(requireNotNull(sync.keys.read(id, kept.pinId, DeviceEnv.server)).token))
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** The folder cannot be written down, and the server does not end the new key: the phone keeps it until it does. */
+    @Test
+    fun aKeyTheServerDidNotEndStaysToBeEnded() {
+        val person = Person.create("notended")
+        val deaf = AtomicBoolean(true)
+        val server = between { request, pass ->
+            if (deaf.get() && request.method == "DELETE") MockResponse().setResponseCode(503) else pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-notended"), emptyMap())
+            sync.know(account, address)
+            val id = requireNotNull(sync.accountId(account)).value
+            // A file where the folder's copy would go.
+            val inTheWay = File(sync.syncDir, "pins/$id/${folder.storage}")
+            assertTrue(inTheWay.parentFile!!.mkdirs())
+            inTheWay.writeText("in the way")
+
+            assertTrue(runCatching { keep(account, address, person, folder) }.exceptionOrNull() is FolderSyncException)
+            val slot = sync.keys.pins(id).single()
+            assertTrue("not under a folder's number: $slot", slot in FolderSync.NEW_KEYS)
+            val key = requireNotNull(sync.keys.read(id, slot, address)).token
+            assertNull("the server still takes it", refusal(key))
+
+            runBlocking { sync.sweepKeys(account, person.token) }
+            assertEquals("still not ended, still known", listOf(slot), sync.keys.pins(id))
+
+            deaf.set(false)
+            runBlocking { sync.sweepKeys(account, person.token) }
+            assertEquals(401, refusal(key))
+            assertEquals(emptyList<Long>(), sync.keys.pins(id))
+
+            // And when the server does end it at once, nothing stays.
+            assertTrue(runCatching { keep(account, address, person, folder) }.exceptionOrNull() is FolderSyncException)
+            assertEquals(emptyList<Long>(), sync.keys.pins(id))
+        } finally {
+            runCatching { sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
     @Test
     fun aKeyThatCannotBeStoredIsGivenBack() {
         val person = Person.create("nostore")
