@@ -116,9 +116,8 @@ class BackgroundStore private constructor(context: Context) : SQLiteOpenHelper(c
         )
     }
 
-    /** Sign-out. */
-    fun forget(account: String) {
-        writableDatabase.delete("uploads", "account = ?", arrayOf(account))
+    /** Sign-out: what the camera backup sent. ⚠ Not the uploads: each has a file to let go of, or stays (UploadCenter.forget). */
+    fun forgetBackup(account: String) {
         writableDatabase.delete("backup", "account = ?", arrayOf(account))
     }
 

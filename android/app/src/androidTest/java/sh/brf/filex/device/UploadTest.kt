@@ -215,6 +215,29 @@ class UploadTest {
         }
     }
 
+    /** Signed out and nothing is to stay: the phone keeps no copy of what waited. */
+    @Test
+    fun aSignOutThatDeletesLeavesNoCopy() {
+        val person = Person.create("deletes")
+        val server = between { request, pass ->
+            if (request.path.orEmpty().contains("action=upload")) MockResponse().setResponseCode(503) else pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-deletes"), emptyMap())
+            center.take(account, address, person.token, folder.toString(), listOf(shared("only.txt", text("not to stay"))))
+            val copy = File(requireNotNull(Uri.parse(store.uploadsOf(account).single().source).path))
+            assertTrue("it waits", copy.exists())
+            DeviceEnv.sync.forget(account, person.token)
+            assertTrue(store.uploadsOf(account).isEmpty())
+            assertFalse("nor its folder in the outbox", requireNotNull(copy.parentFile).exists())
+        } finally {
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
     /** What waits is counted: the Connect screen says how much a signed-out account has here. */
     @Test
     fun whatWaitsIsCounted() {

@@ -382,7 +382,6 @@ class UploadCenter private constructor(private val context: Context) {
     /** The account goes with all it has here. The keys go with the account's others (FolderSync.forget). */
     fun forget(account: String) {
         for (row in store.uploadsOf(account)) drop(row)
-        store.forget(account)
     }
 
     private fun drop(row: UploadRow) {

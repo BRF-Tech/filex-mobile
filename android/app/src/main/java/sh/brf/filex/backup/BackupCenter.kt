@@ -207,7 +207,7 @@ class BackupCenter private constructor(private val context: Context) {
     /** Sign-out: no more work, nothing remembered. The key goes with the account's others (FolderSync.forget). */
     fun forget(account: String) {
         BackupSchedule.cancel(context, account)
-        store.forget(account)
+        store.forgetBackup(account)
         prefs.put(prefs.keys().filter { it.endsWith("|$account") }.associateWith { null })
         notifier.progressDone(tag(account))
         notifier.outcomeGone(tag(account))

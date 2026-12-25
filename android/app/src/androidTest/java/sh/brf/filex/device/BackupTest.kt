@@ -123,7 +123,7 @@ class BackupTest {
 
             // The app's memory lost (a new install): nothing is sent twice.
             val before = person.names(folder)
-            BackgroundStore.get(DeviceEnv.context).forget(person.account)
+            BackgroundStore.get(DeviceEnv.context).forgetBackup(person.account)
             assertTrue(state(person).getInt("pending") >= 3)
             assertTrue(center.now(person.account))
             eventually("a pass over what is there already", 180) { if (state(person).getInt("pending") == 0) true else null }
