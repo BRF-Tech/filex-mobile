@@ -214,6 +214,7 @@ class UploadCenter private constructor(private val context: Context) {
         val since = sync.signOuts(account)
         background.execute {
             runCatching { runBlocking { renewKeys(account, token, since) } }
+            runCatching { runBlocking { sync.renewFolders(account, token, android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }) } }
             runCatching { runBlocking { sweepKeys(account, token) } }
             runCatching { runBlocking { sync.sweepKeys(account, token) } }
         }
@@ -228,7 +229,7 @@ class UploadCenter private constructor(private val context: Context) {
      * network's permission (LocalNetwork).
      */
     fun resume(): Boolean {
-        val left = store.uploads()
+        val left = sendable()
         if (left.isEmpty()) return false
         if (left.map { it.account }.distinct().all { account -> serverOf(account)?.let { LocalNetwork.blocked(context, it) } == true }) return true
         // Without a key it would only be turned down again: [opened] gets a new one.
@@ -237,9 +238,12 @@ class UploadCenter private constructor(private val context: Context) {
         return false
     }
 
+    /** Not those of an account that is signed out: they wait for it (FolderSync.isLeft). */
+    private fun sendable(): List<UploadRow> = store.uploads().filter { !sync.isLeft(it.account) }
+
     /** "Only on Wi-Fi" changed: a run going on stops, and what is left starts under the new rule. */
     fun networkChanged() {
-        val left = store.uploads()
+        val left = sendable()
         if (left.isEmpty()) return
         UploadSchedule.cancel(context)
         UploadSchedule.start(context, left.sumOf { it.size })
@@ -265,7 +269,7 @@ class UploadCenter private constructor(private val context: Context) {
         var lastShown = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
-            val left = store.uploads().filter { it.id !in later && held[it.account] != true && it.account to it.slot !in keyless }
+            val left = sendable().filter { it.id !in later && held[it.account] != true && it.account to it.slot !in keyless }
             val row = left.firstOrNull() ?: break
             if (held.getOrPut(row.account) { serverOf(row.account)?.let { LocalNetwork.stops(context, row.account, it) } ?: false }) continue
             val total = done + failed + left.size
@@ -313,7 +317,7 @@ class UploadCenter private constructor(private val context: Context) {
         if (held.containsValue(true)) UploadSchedule.lookAgain(context)
         val waiting = later.isNotEmpty()
         turnedDown.addAll(keyless)
-        val stopped = store.uploads().count { it.account to it.slot in keyless }
+        val stopped = sendable().count { it.account to it.slot in keyless }
         tell(done, done + failed + later.size + stopped, failed, active = waiting, refused = stopped)
         if (failed > 0 || stopped > 0) {
             val said = listOfNotNull(
@@ -342,10 +346,10 @@ class UploadCenter private constructor(private val context: Context) {
     }
 
     fun startingNotification(): Notification {
-        val row = store.uploads().firstOrNull() ?: return notifier.progressNotification(
+        val row = sendable().firstOrNull() ?: return notifier.progressNotification(
             Words.text(context, R.string.upload_starting), R.string.upload_starting, 0, 0, 0, 0, cancelIntent(),
         )
-        return progressNotification(RemotePath.parse(row.folder), 1, store.uploads().size, 0, row.size)
+        return progressNotification(RemotePath.parse(row.folder), 1, sendable().size, 0, row.size)
     }
 
     private fun progressNotification(folder: RemotePath, index: Int, total: Int, bytes: Long, bytesTotal: Long): Notification =
@@ -365,16 +369,17 @@ class UploadCenter private constructor(private val context: Context) {
     /** The person's Cancel: what has not gone up is forgotten; what has, stays on the server. */
     fun cancelAll() {
         UploadSchedule.cancel(context)
-        for (row in store.uploads()) drop(row)
+        // ⚠ Not what another account left here when it was signed out.
+        for (row in sendable()) drop(row)
         runBlocking { sweepKeys(null, null) }
         postDone()
         tell(0, 0, 0, active = false)
     }
 
-    /** How many uploads [forget] would cancel. */
+    /** How many uploads are not through. */
     fun waiting(account: String): Int = store.uploadsOf(account).size
 
-    /** Sign-out. The keys go with the account's others (FolderSync.forget). */
+    /** The account goes with all it has here. The keys go with the account's others (FolderSync.forget). */
     fun forget(account: String) {
         for (row in store.uploadsOf(account)) drop(row)
         store.forget(account)

@@ -68,7 +68,7 @@ test('every native call the page makes exists on Android', () => {
   }
   // Listeners are Capacitor's own.
   for (const other of ['addListener', 'removeAllListeners']) used.delete(other);
-  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions', 'waitingSaves', 'unsentChanges', 'retrySaves', 'exportSave', 'dropSave']) {
+  for (const name of ['openAuth', 'closeAuth', 'keepFolder', 'folderPins', 'releaseFolder', 'forgetFolders', 'leftBehind', 'lockAccount', 'notificationPermission', 'setBackup', 'setPush', 'setSyncOptions', 'waitingSaves', 'unsentChanges', 'retrySaves', 'exportSave', 'dropSave']) {
     assert.ok(used.has(name), `the page calls ${name}`);
   }
   for (const name of used) assert.ok(methods.has(name), `FilexNativePlugin.java has @PluginMethod ${name}`);
@@ -77,9 +77,12 @@ test('every native call the page makes exists on Android', () => {
 test('sign-out lets the folder keys go before the account key, and the lock hides the folders', () => {
   const main = read('src/main.ts');
   const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
-  // Before anything goes: what only this phone has, and a phone that cannot say counts as having some.
-  const first = signOut.slice(0, signOut.indexOf('FilexNative.'));
-  assert.match(first, /loading\([^\n]*\n\s*const lost = await leavingWords\(keyOf\(account\)\);\s*if \(lost\) \{\s*show\(back\);\s*if \(!\(await ask\(lost, s\.signOutAnyway, 'danger'\)\)\) return;/);
+  // What only this phone has stays, is named on the Connect screen, and goes only when the person says so there.
+  assert.match(signOut, /forgetFolders\(\{ account: keyOf\(account\), token: token \?\? undefined, keep: true \}\)/);
+  const left = main.slice(main.indexOf('async function renderLeft('), main.indexOf('async function renderLeft(') + 1600);
+  assert.match(left, /leftBehind\(listAccounts\(\)\.map\(keyOf\)\)/);
+  assert.match(left, /if \(!\(await ask\(s\.leftDeleteConfirm\(email\), s\.saveDrop, 'danger'\)\)\) return;[\s\S]*forgetFolders\(\{ account \}\)/);
+  assert.equal(main.match(/forgetFolders\(/g).length, 2, 'no other call deletes them');
   assert.ok(signOut.indexOf('forgetFolders') > 0 && signOut.indexOf('forgetFolders') < signOut.indexOf('revokeToken('));
   const lock = main.slice(main.indexOf('function lock(account: Account)'), main.indexOf('async function unlock()'));
   assert.match(lock, /FilexNative\.lockAccount\(/);
@@ -93,15 +96,13 @@ test('a save that waits says what for', async () => {
   assert.equal(offline.saveLine(save()), s.saveWaiting);
   assert.equal(offline.saveLine(save({ unfinished: true })), s.saveUnfinished);
   assert.equal(offline.saveLine(save({ unfinished: true, refused: true })), s.saveRefused);
-  assert.match(s.savesLost(1), /^1 file you saved is /);
-  assert.match(s.savesLost(3), /^3 files you saved are /);
+  assert.match(s.filesLeft(1), /^1 file is /);
+  assert.match(s.filesLeft(3), /^3 files are /);
   assert.deepEqual(await offline.waitingSaves('x'), [], 'none outside the Android app');
-  assert.equal(await offline.leavingWords('x'), null);
-  assert.equal(offline.lostWords(0, 0, false), null);
-  assert.equal(offline.lostWords(2, 0, true), s.savesLost(2));
-  assert.equal(offline.lostWords(0, 3, false), s.uploadsLost(3));
-  assert.equal(offline.lostWords(1, 1, false), `${s.savesLost(1)} ${s.uploadsLost(1)}`);
-  assert.equal(offline.lostWords(0, 1, true), `${s.savesUnknown} ${s.uploadsLost(1)}`);
+  assert.deepEqual(await offline.leftBehind(['x']), []);
+  assert.equal(offline.leftWords(0, false), null);
+  assert.equal(offline.leftWords(2, true), s.filesLeft(2));
+  assert.equal(offline.leftWords(0, true), s.filesLeftUnknown);
 });
 
 test('files whose key the server ended are said to be here still, not to have failed or gone up', () => {

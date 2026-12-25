@@ -7,6 +7,7 @@ import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,6 +16,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import sh.brf.filex.sync.FolderSyncException
+import sh.brf.filex.transfer.UploadCenter
 
 /**
  * Each kept folder has a server key of its own, listed under the
@@ -100,6 +102,60 @@ class FolderKeyTest {
         }
     }
 
+    /** Signed out with a file that is only here: it waits, out of the Files app and without a key, and only for the same person. */
+    @Test
+    fun whatIsOnlyHereWaitsForTheSameAccount() {
+        val person = Person.create("stays")
+        val other = Person.create("staysnot")
+        val sync = DeviceEnv.sync
+        val uploads = UploadCenter.get(DeviceEnv.context)
+        fun signIn(who: Person) {
+            sync.know(who.account, DeviceEnv.server)
+            sync.signedIn(who.account)
+            uploads.opened(who.account, who.token)
+        }
+        fun left() = sync.leftBehind().getJSONArray("accounts").let { all -> (0 until all.length()).map { all.getString(it) } }
+        try {
+            val same = person.keep(unique("dt-same"), mapOf("a.txt" to text("a")))
+            val changed = person.keep(unique("dt-changed"), mapOf("b.txt" to text("b")))
+            same.awaitIdle()
+            changed.awaitIdle()
+            val keys = listOf(same, changed).map { it to requireNotNull(sync.keys.read(it.accountId.value, it.pinId, DeviceEnv.server)).token }
+            val gone = same.local("a.txt")
+            val only = changed.local("only-here.txt").apply { writeText("the only copy") }
+
+            sync.forget(person.account, person.token, keep = true)
+            for ((kept, key) in keys) assertEquals("every key ended", 401, listWith(key, kept))
+            assertFalse("what the server has is gone from here", gone.exists())
+            assertEquals("the only copy", only.readText())
+            assertNull("the Files app shows nothing of it", Docs.root(person))
+            assertEquals(listOf(person.account), left())
+            assertEquals(1, sync.unsentChanges(person.account).getInt("uploads"))
+
+            signIn(other)
+            sync.goOn()
+            changed.awaitIdle()
+            assertEquals("not sent for somebody else", setOf("b.txt"), person.names(changed.folder))
+            assertTrue(only.exists())
+
+            signIn(person)
+            assertEquals(emptyList<String>(), left())
+            eventually("it goes on for the same person", 120) { if ("only-here.txt" in person.names(changed.folder)) true else null }
+            assertArrayEquals(text("the only copy"), person.read(changed.child("only-here.txt")))
+
+            changed.awaitIdle()
+            only.writeText("changed again")
+            sync.forget(person.account, person.token, keep = true)
+            assertEquals(listOf(person.account), left())
+            sync.forget(person.account, null)
+            assertFalse("deleted when the person says so", only.exists())
+            assertEquals(emptyList<String>(), left())
+        } finally {
+            person.forgetHere()
+            other.forgetHere()
+        }
+    }
+
     @Test
     fun signingOutRevokesEveryFolderKey() {
         val person = Person.create("signout")
@@ -115,7 +171,7 @@ class FolderKeyTest {
             assertEquals("everything is on the server", 0, DeviceEnv.sync.unsentChanges(person.account).getInt("uploads"))
             two.local("only-here.txt").writeText("not sent")
             val unsent = DeviceEnv.sync.unsentChanges(person.account)
-            assertEquals("the page asks before it goes", 1, unsent.getInt("uploads"))
+            assertEquals("it is counted", 1, unsent.getInt("uploads"))
             assertFalse(unsent.getBoolean("unknown"))
             val result = DeviceEnv.sync.forget(person.account, person.token)
             assertEquals(2, result.getInt("revoked"))

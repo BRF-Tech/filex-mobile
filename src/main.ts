@@ -6,7 +6,7 @@ import { FilexNative, hasNative, type OpenedNotification, type UploadState } fro
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsFolders, supportsPins, leavingWords, uploadWords, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, leftBehind, uploadWords, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { askedAgain, keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
@@ -219,22 +219,15 @@ function closeWorkspace(): void {
 /**
  * Sign out of an account on this phone: its key is revoked on the server when
  * the server can (filex 0.70 and later), then forgotten here with its offline
- * files. `token` is null when the server already refused it. What only this
+ * files. `token` is null when the server already refused it. ⚠ What only this
  * phone has, saved by another app, changed in a kept folder or waiting to go
- * up, would go too: that is asked about first.
+ * up, stays for the same account, and the Connect screen says so.
  */
 async function signOut(account: Account, token: string | null, why: 'refused' | 'invalidated' = 'refused'): Promise<void> {
-  const back = view === 'loading' ? 'connect' : view;
-  loading(s.loading, account.serverUrl); // Counting can take some seconds.
-  const lost = await leavingWords(keyOf(account));
-  if (lost) {
-    show(back);
-    if (!(await ask(lost, s.signOutAnyway, 'danger'))) return;
-    loading(s.loading, account.serverUrl);
-  }
+  loading(s.loading, account.serverUrl); // Looking for what is not sent can take some seconds.
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()
-    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined }).catch(() => ({ revoked: 0, left: 0 }))
+    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined, keep: true }).catch(() => ({ revoked: 0, left: 0 }))
     : { revoked: 0, left: 0 };
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
@@ -900,6 +893,43 @@ function renderAccounts(): void {
     row.append(open, out);
     list.append(row);
   }
+  void renderLeft();
+}
+
+let leftTurn = 0;
+
+/** Under the saved accounts: what signed-out ones still have here, and the way to delete it. */
+async function renderLeft(): Promise<void> {
+  const turn = ++leftTurn;
+  const found = await leftBehind(listAccounts().map(keyOf));
+  if (turn !== leftTurn) return;
+  const card = $('#left');
+  card.hidden = found.length === 0;
+  card.replaceChildren(...found.map(({ account, text }) => {
+    const row = document.createElement('div');
+    row.className = 'left';
+    const cut = account.lastIndexOf('|');
+    const email = account.slice(cut + 1);
+    const who = document.createElement('p');
+    who.className = 'left-who';
+    who.textContent = `${email} · ${serverLabel(account.slice(0, cut)).text}`;
+    const what = document.createElement('p');
+    what.textContent = text;
+    what.lang = ownLang();
+    const drop = document.createElement('button');
+    drop.type = 'button';
+    drop.className = 'secondary';
+    drop.textContent = s.saveDrop;
+    drop.lang = ownLang();
+    drop.onclick = async () => {
+      if (!(await ask(s.leftDeleteConfirm(email), s.saveDrop, 'danger'))) return;
+      drop.disabled = true;
+      await FilexNative.forgetFolders({ account }).catch(() => undefined);
+      await renderLeft();
+    };
+    row.append(who, what, drop);
+    return row;
+  }));
 }
 
 /**

@@ -295,11 +295,12 @@ enum FolderDomains {
 
     /// A new key in the place of one the server no longer accepts, under its name: a password
     /// change that signs the phones out ends every one. `write` notes its number, and says false
-    /// when nothing needs the key any more. True when there is a new one.
-    static func renewKey(_ name: String, _ use: String, verbs: String, folder: String, days: Int? = nil, device: String,
+    /// when nothing needs the key any more. True when there is a new one. `replacing`: also one that
+    /// still works, which ends then.
+    static func renewKey(_ name: String, _ use: String, verbs: String, folder: String, days: Int? = nil, device: String, replacing: Bool = false,
                          _ session: FilexNativePlugin.Session, since: Int, _ write: (Int64?) throws -> Bool) async throws -> Bool {
         let was = SharedKeychain.load(name)
-        guard await isRefused(name, server: session.server) else { return false }
+        if !replacing { guard await isRefused(name, server: session.server) else { return false } }
         let key = try await ServerClient(server: session.server, token: session.token)
             .mint(label: KeyLabel.make(use, device: device, folder: folder), verbs: verbs, folder: folder, days: days)
         let isKept = try await keep(key, session, since: since) { () -> Bool in
@@ -308,7 +309,9 @@ enum FolderDomains {
             try SharedKeychain.save(Data(key.token.utf8), as: name)
             return true
         }
-        if !isKept { await giveBack(key, session) }
+        if !isKept { await giveBack(key, session) } else if replacing, let was {
+            await end(server: session.server, token: String(decoding: was, as: UTF8.self), keyId: nil, accountToken: nil)
+        }
         return isKept
     }
 
@@ -378,6 +381,23 @@ enum FolderDomains {
         }
         try KeptFolders.shelf().change { $0.dropPlace(place.number) }
         try? FolderSession.shelf(place).remove()
+        return outcomes
+    }
+
+    /// Signed out with changes that are only here: the place stays with them, and without its key. ⚠ iOS
+    /// has no way to hide it for a while, and taking it out would delete them.
+    static func leave(_ folder: KeptFolder, accountToken: String?) async throws -> ServerClient.Revocation {
+        await FolderFiller.shared.stop(folder.pinId)
+        let outcome = await revoke(server: folder.server, key: folder.keyName, keyId: folder.keyId, accountToken: accountToken)
+        try KeptFolders.shelf().change { $0.edit(folder.pinId) { $0.keyId = nil; $0.again = true; $0.status = "auth_required" } }
+        return outcome
+    }
+
+    static func leave(_ place: ServerPlace, accountToken: String?) async -> [ServerClient.Revocation] {
+        var outcomes: [ServerClient.Revocation] = []
+        for storage in place.storages {
+            outcomes.append(await revoke(server: place.server, key: storage.keyName, keyId: storage.keyId, accountToken: accountToken))
+        }
         return outcomes
     }
 
@@ -475,7 +495,7 @@ extension FilexNativePlugin {
             .mint(label: KeyLabel.make("sync", device: device, folder: folder.path), verbs: "read,write,delete", folder: folder.path)
         try await FolderDomains.keep(key, session, since: since) {
             try SharedKeychain.save(Data(key.token.utf8), as: folder.keyName)
-            try KeptFolders.shelf().change { $0.edit(folder.pinId) { $0.keyId = key.id; $0.status = "queued" } }
+            try KeptFolders.shelf().change { $0.edit(folder.pinId) { $0.keyId = key.id; $0.again = nil; $0.status = "queued" } }
         }
     }
 
@@ -565,11 +585,44 @@ extension FilexNativePlugin {
         Task {
             guard let place = try? KeptFolders.shelf().read().places.first(where: { $0.account == session.account }) else { return }
             if Self.isLocked(session.account) {
-                if await FolderDomains.pending(place) != 0, !(await agreesToLoseChanges()) { return }
+                if await FolderDomains.pending(place) != 0, !(await agreesToLoseChanges()) {
+                    // They can be sent then, also those of before a sign-out: it goes when it is opened next.
+                    if let now = try? await FolderDomains.fit(place, session, since: since) { await FolderDomains.wake(now) }
+                    return
+                }
                 _ = try? await FolderDomains.remove(place, accountToken: session.token)
                 return
             }
             if let now = try? await FolderDomains.fit(place, session, since: since), now != place { await FolderDomains.wake(now) }
+        }
+    }
+
+    /// New keys for the kept folders after a sign-in: what waited in them goes on.
+    func renewKeptFolders() {
+        guard let session else { return }
+        let since = SignOuts.shared.count(session.account)
+        Task { await renewKeptFolders(session, since: since) }
+    }
+
+    func renewKeptFolders(_ session: Session, since: Int) async {
+        let device = await MainActor.run { Self.deviceName }
+        for folder in ((try? KeptFolders.shelf().read().folders) ?? []) where folder.account == session.account && folder.again == true {
+            do {
+                let isNew = try await FolderDomains.renewKey(folder.keyName, "sync", verbs: "read,write,delete", folder: folder.path,
+                                                             device: device, replacing: true, session, since: since) { id in
+                    try KeptFolders.shelf().change { (book: inout KeptFolders) -> Bool in
+                        guard book.folders.contains(where: { $0.pinId == folder.pinId }) else { return false }
+                        book.edit(folder.pinId) { $0.keyId = id; $0.again = nil; $0.status = "queued" }
+                        return true
+                    }
+                }
+                guard isNew else { continue }
+                try? await FolderDomains.manager(folder)?.signalErrorResolved(NSFileProviderError(.notAuthenticated))
+                await FolderDomains.wake(folder)
+            } catch {
+                // It says that it has no key and offers the same; tried again when the account is opened next.
+                AppGroup.log.error("folder: no new key: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+            }
         }
     }
 
@@ -679,12 +732,23 @@ extension FilexNativePlugin {
     @objc func forgetFolders(_ call: CAPPluginCall) {
         answer(call) { [self] in
             guard let account = call.getString("account") else { throw CocoaError(.fileNoSuchFile) }
-            let done = await signOut(account, token: call.getString("token"))
+            let done = await signOut(account, token: call.getString("token"), keep: call.getBool("keep") ?? false)
             return ["revoked": done.revoked, "left": done.left]
         }
     }
 
-    func signOut(_ account: String, token: String?) async -> (revoked: Int, left: Int) {
+    /// The accounts with something here, as the page names them. It knows which are signed out.
+    @objc func leftBehind(_ call: CAPPluginCall) {
+        answer(call) {
+            let book = try KeptFolders.shelf().written()
+            let queued = await UploadRunner.shared.accounts()
+            return ["accounts": Array(Set(book.folders.map(\.account) + book.places.map(\.account) + queued)).sorted()]
+        }
+    }
+
+    /// `keep`: ⚠ not what only this phone has. Files that wait and places with changes stay, without
+    /// a key, until the same account signs in or the person deletes them (this again, without `keep`).
+    func signOut(_ account: String, token: String?, keep: Bool = false) async -> (revoked: Int, left: Int) {
         // From here on nothing that is still being made for the account is written down.
         SignOuts.shared.begin(account)
         defer { SignOuts.shared.end(account) }
@@ -693,13 +757,21 @@ extension FilexNativePlugin {
         // What cannot be taken away does not keep the rest: its keys end all the same, and it counts as left.
         if book == nil { outcomes.append(.failed) }
         for folder in book?.folders ?? [] where folder.account == account {
-            do { outcomes.append(try await FolderDomains.remove(folder, accountToken: token)) } catch {
+            do {
+                // Not told is not "nothing waits".
+                let stays = await keep ? FolderDomains.pending(folder) != 0 : false
+                outcomes.append(try await stays ? FolderDomains.leave(folder, accountToken: token) : FolderDomains.remove(folder, accountToken: token))
+            } catch {
                 AppGroup.log.error("folder: not taken away: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
                 _ = await FolderDomains.revoke(server: folder.server, key: folder.keyName, keyId: folder.keyId, accountToken: token)
                 outcomes.append(.failed)
             }
         }
         for place in book?.places ?? [] where place.account == account {
+            if keep, await FolderDomains.pending(place) != 0 {
+                outcomes += await FolderDomains.leave(place, accountToken: token)
+                continue
+            }
             do { outcomes += try await FolderDomains.remove(place, accountToken: token) } catch {
                 AppGroup.log.error("server: not taken away: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
                 for storage in place.storages { _ = await FolderDomains.revoke(server: place.server, key: storage.keyName, keyId: storage.keyId, accountToken: token) }
@@ -707,7 +779,7 @@ extension FilexNativePlugin {
             }
         }
         if let outcome = await BackupRunner.shared.forget(account, token: token) { outcomes.append(outcome) }
-        outcomes += await UploadRunner.shared.forget(account, token: token)
+        outcomes += await keep ? UploadRunner.shared.leave(account, token: token) : UploadRunner.shared.forget(account, token: token)
         await forgetPush(account, token: token)
         let revoked = outcomes.filter { $0 == .revoked }.count
         return (revoked, outcomes.count - revoked)

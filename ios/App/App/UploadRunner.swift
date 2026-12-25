@@ -212,7 +212,7 @@ actor UploadRunner {
         guard let shelf = try? self.shelf(), let box = try? outbox() else { return false }
         /// What was on the list when it could last be read. Out of reach, the rest waits for the next time.
         var known: [UploadQueue.Row] = []
-        var done = 0, failed = 0, later = Set<String>(), refused = Set<String>(), listings: [String: [ServerFile]] = [:]
+        var done = 0, failed = 0, later = Set<String>(), refused = Set<String>(), signedOut = Set<String>(), listings: [String: [ServerFile]] = [:]
         while !Task.isCancelled {
             guard let rows = try? shelf.current().rows else { break }
             known = rows
@@ -231,7 +231,11 @@ actor UploadRunner {
                     if !drop(row, shelf, file) { later.insert(row.id) }
                     continue
                 }
-                guard let key = try SharedKeychain.find(row.key) else { throw ServerError.refused }
+                guard let key = try SharedKeychain.find(row.key) else {
+                    signedOut.insert(row.key)
+                    later.formUnion(rows.filter { $0.key == row.key }.map(\.id))
+                    continue
+                }
                 let client = ServerClient(server: row.server, token: String(decoding: key, as: UTF8.self), wifiOnly: KeptFolders.wifiOnly)
                 var there: [ServerFile]
                 if let listed = listings[row.key] { there = listed } else { there = try await client.list(row.folder) }
@@ -253,7 +257,8 @@ actor UploadRunner {
         }
         await endKeys(token: nil)
         let rest = try? shelf.current().rows
-        let here = (rest ?? known).filter { FileManager.default.fileExists(atPath: box.appendingPathComponent($0.id).path) }
+        // Those of a signed-out account are no part of this: the Connect screen names them.
+        let here = (rest ?? known).filter { !signedOut.contains($0.key) && FileManager.default.fileExists(atPath: box.appendingPathComponent($0.id).path) }
         var left = here.count
         // Not known is not "all sent".
         if rest == nil { left = max(left, 1) }
@@ -299,7 +304,38 @@ actor UploadRunner {
         return rows.filter { $0.account == account && FileManager.default.fileExists(atPath: box.appendingPathComponent($0.id).path) }.count
     }
 
-    /// The person's Cancel, or a sign-out: what has not gone up is forgotten.
+    /// The accounts files wait for.
+    func accounts() -> [String] { Array(Set(((try? shelf().written().rows) ?? []).map(\.account))) }
+
+    /// A sign-out: the files stay, and wait without a key for the same account.
+    func leave(_ account: String, token: String?) async -> [ServerClient.Revocation] {
+        guard let shelf = try? self.shelf(), let rows = try? shelf.current().rows else { return [.failed] }
+        guard rows.contains(where: { $0.account == account }) else { return [] }
+        await pause()
+        var outcomes: [ServerClient.Revocation] = [], ended = Set<String>()
+        for row in (try? shelf.current().rows) ?? rows where row.account == account && ended.insert(row.key).inserted {
+            outcomes.append(await FolderDomains.revoke(server: row.server, key: row.key, keyId: row.keyId, accountToken: token))
+        }
+        Self.tell(0, 0, 0, active: false)
+        go(asked: false)
+        return outcomes
+    }
+
+    /// Its account was signed out: its key went, and it waits for the same one. ⚠ A Keychain that is out of reach says nothing.
+    private static func isLeft(_ row: UploadQueue.Row) -> Bool {
+        do { return try SharedKeychain.find(row.key) == nil } catch { return false }
+    }
+
+    /// ⚠ Not what another account left here when it was signed out: that has no key.
+    func cancel() async {
+        let rows = (try? shelf().current().rows) ?? []
+        for account in Set(rows.map(\.account)) {
+            let mine = rows.filter { $0.account == account }
+            if mine.contains(where: { !Self.isLeft($0) }) { await forget(account, token: nil) }
+        }
+    }
+
+    /// The account goes, or the person's Cancel: what has not gone up is forgotten.
     @discardableResult
     func forget(_ account: String?, token: String?) async -> [ServerClient.Revocation] {
         guard let shelf = try? self.shelf(), let box = try? outbox(), let rows = try? shelf.current().rows else { return [.failed] }
@@ -514,6 +550,6 @@ extension FilexNativePlugin {
     }
 
     @objc func cancelUploads(_ call: CAPPluginCall) {
-        answer(call) { await UploadRunner.shared.forget(nil, token: nil); return [:] }
+        answer(call) { await UploadRunner.shared.cancel(); return [:] }
     }
 }

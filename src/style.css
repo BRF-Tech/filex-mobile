@@ -435,6 +435,18 @@ body:has(#workspace:not([hidden])) {
 .account + .account {
   border-top: 1px solid var(--fe-border-soft);
 }
+.left + .left {
+  margin-top: var(--fe-gap);
+  padding-top: var(--fe-gap);
+  border-top: 1px solid var(--fe-border-soft);
+}
+.left p {
+  margin: 0 0 var(--fe-gap-sm);
+  overflow-wrap: anywhere;
+}
+.left-who {
+  font-weight: 600;
+}
 #shell .account-open {
   flex: 1;
   min-width: 0;

@@ -59,20 +59,24 @@ export async function waitingSaves(account: string): Promise<WaitingSave[] | nul
   return FilexNative.waitingSaves({ account }).then(({ saves }) => saves, () => null);
 }
 
-/** What a sign-out loses, to be asked about: files only this phone has (saves, changes in kept folders) and uploads that wait. null when nothing. */
-export async function leavingWords(account: string): Promise<string | null> {
-  if (!hasNative()) return null;
-  const [saves, changes] = await Promise.all([
-    waitingSaves(account),
-    FilexNative.unsentChanges({ account }).catch((): Unsent => ({ unknown: true })),
-  ]);
-  return lostWords((saves?.length ?? 0) + (changes.uploads ?? 0), changes.queued ?? 0, !saves || !!changes.unknown);
+/** Signed-out accounts with files here that are not on the server, and what is said of them. */
+export async function leftBehind(signedIn: readonly string[]): Promise<{ account: string; text: string }[]> {
+  if (!supportsFolders()) return [];
+  const { accounts } = await FilexNative.leftBehind().catch(() => ({ accounts: [] as string[] }));
+  const each = await Promise.all(accounts.filter((account) => !signedIn.includes(account)).map(async (account) => {
+    const [saves, changes] = await Promise.all([
+      waitingSaves(account),
+      FilexNative.unsentChanges({ account }).catch((): Unsent => ({ unknown: true })),
+    ]);
+    const files = (saves?.length ?? 0) + (changes.uploads ?? 0) + (changes.queued ?? 0);
+    return { account, text: leftWords(files, !saves || !!changes.unknown) };
+  }));
+  return each.filter((one): one is { account: string; text: string } => one.text !== null);
 }
 
-/** ⚠ `unknown` is not none: it is said as well, unless files that wait are named already. */
-export function lostWords(files: number, queued: number, unknown: boolean): string | null {
-  const parts = [files > 0 ? s.savesLost(files) : unknown ? s.savesUnknown : '', queued > 0 ? s.uploadsLost(queued) : ''];
-  return parts.filter(Boolean).join(' ') || null;
+/** ⚠ `unknown` is not none: it is said as well, unless files that wait are named already. null: nothing waits. */
+export function leftWords(files: number, unknown: boolean): string | null {
+  return files > 0 ? s.filesLeft(files) : unknown ? s.filesLeftUnknown : null;
 }
 
 /** How the background uploads ended. What waits for a key is not lost, and not said to be. */

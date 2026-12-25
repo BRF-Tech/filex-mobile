@@ -14,7 +14,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         "saveToken", "loadToken", "deleteToken", "download", "openFile", "listPins", "removePin", "setBarStyle",
         "takeLiveNotice", "biometricStatus", "deviceLabel", "shareFile", "saveFromServer",
         "pickSaveTarget", "targetWrite", "targetClose", "targetAbort",
-        "keepFolder", "folderPins", "syncFolders", "releaseFolder", "resumeFolder", "settleFolder", "forgetFolders", "lockAccount",
+        "keepFolder", "folderPins", "syncFolders", "releaseFolder", "resumeFolder", "settleFolder", "forgetFolders", "leftBehind", "lockAccount",
         "uploadInBackground", "pickUploads", "cancelUploads",
         "getFilesApp", "setFilesApp", "getSyncOptions", "setSyncOptions", "getBackup", "setBackup", "backupNow",
         "waitingSaves", "unsentChanges", "retrySaves", "dropSave", "exportSave", "notificationPermission", "getPush", "setPush"
@@ -63,6 +63,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
     private func opened() {
         renewPush()
         renewServerPlace()
+        renewKeptFolders()
         BackupRunner.shared.startAutomatic()
         if let session { UploadRunner.shared.opened(session) }
     }
@@ -243,6 +244,9 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
             guard status == errSecSuccess else { call.reject("Keychain unavailable (\(status))"); return }
             UserDefaults.standard.set(biometric, forKey: Self.lockMark(account))
             downloads.activate(account, server, token)
+            do { try KeptFolders.shelf().change { $0.signedIn(account) } } catch {
+                AppGroup.log.error("folder: a sign-in is not noted: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+            }
             session = Session(account: account, server: server, token: token)
             call.resolve()
         }

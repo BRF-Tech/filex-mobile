@@ -162,6 +162,8 @@ class FolderRun(private val sync: FolderSync) {
     suspend fun run(accountId: AccountId, pinId: Long, mode: RunMode): Outcome {
         val pin = sync.database.pinDao().get(accountId, pinId) ?: return Outcome.DONE
         if (!pin.offlineEnabled || pin.kind != PinKind.DIR) return Outcome.DONE
+        // Signed out: it waits for the account, and the Connect screen says so.
+        if (sync.isLeft(accountId)) return Outcome.DONE
         val folder = folderName(pin)
         val server = sync.server(accountId)
         val key = server?.let { sync.keys.read(accountId.value, pinId, it) }

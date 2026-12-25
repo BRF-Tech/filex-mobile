@@ -14,6 +14,8 @@ struct KeptFolder: Codable, Equatable {
     var lastSync: Int64?
     /// When "syncing" began: iOS may stop the extension in the middle of it.
     var since: Double?
+    /// It gets a new key once its account is open: the person signed out, or in again.
+    var again: Bool?
 
     func isStale(now: Date = Date()) -> Bool { status == "syncing" && (since ?? 0) + 60 < now.timeIntervalSince1970 }
 
@@ -92,6 +94,11 @@ struct KeptFolders: Codable {
         next += 1
         folders.append(folder)
         return .kept(folder, absorbed: inner)
+    }
+
+    /// The person signed in, which can be after the server ended every key this phone had.
+    mutating func signedIn(_ account: String) {
+        for at in folders.indices where folders[at].account == account { folders[at].again = true }
     }
 
     mutating func drop(_ pinId: Int) {

@@ -231,8 +231,13 @@ export interface FilexNativePlugin {
   resumeFolder(options: { account: string; serverUrl: string; token: string; pinId: number }): Promise<void>;
   /** The answer to a held pass: upload the files only here, delete on the server what was deleted here, or bring it back. */
   settleFolder(options: { account: string; pinId: number; action: 'upload' | 'delete' | 'restore' }): Promise<void>;
-  /** Signing out: every key made for this phone revoked where the server can (`left` could not be), the copies deleted. */
-  forgetFolders(options: { account: string; token?: string }): Promise<{ revoked: number; left: number }>;
+  /**
+   * Signing out: every key made for this phone revoked where the server can (`left` could not be), the copies deleted.
+   * `keep`: not what only this phone has. That waits for the same account to sign in, or for this again without `keep`.
+   */
+  forgetFolders(options: { account: string; token?: string; keep?: boolean }): Promise<{ revoked: number; left: number }>;
+  /** The accounts that may have something waiting here though they are signed out; those that are not can be among them. */
+  leftBehind(): Promise<{ accounts: string[] }>;
   /** The page locked the account: its kept folders leave the Files app until it is unlocked. */
   lockAccount(options: { account: string }): Promise<void>;
   /** Android 13 and later ask the person once; `granted` says whether notifications will show. */
@@ -271,7 +276,7 @@ export interface FilexNativePlugin {
    * Rejects with code `locked`, `refused`, `forbidden` or `unreachable`.
    */
   setFilesApp(options: { account: string; enabled: boolean; discard?: boolean }): Promise<FilesAppState & Unsent>;
-  /** What signing out would lose: changes in the account's kept folders (on iOS in its server's place too), and the uploads that wait. */
+  /** What is not on the server yet: changes in the account's kept folders (on iOS in its server's place too), and the uploads that wait. */
   unsentChanges(options: { account: string }): Promise<Unsent>;
   waitingSaves(options: { account: string }): Promise<{ saves: WaitingSave[] }>;
   /** Sends what waits now, the refused ones too. */

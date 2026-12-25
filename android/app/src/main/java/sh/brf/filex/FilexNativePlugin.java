@@ -692,9 +692,10 @@ public class FilexNativePlugin extends Plugin {
                 server = base;
                 held = open = new Open(account, token);
                 push().opened(account, base, token);
+                folders().know(account, base);
+                folders().signedIn(account);
                 uploads().opened(account, token);
                 offline.activate(account);
-                folders().know(account, base);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
                 call.resolve();
@@ -745,9 +746,9 @@ public class FilexNativePlugin extends Plugin {
                 server = base;
                 held = open = new Open(account, token);
                 push().opened(account, base, token);
+                folders().know(account, base);
                 uploads().opened(account, token);
                 offline.activate(account);
-                folders().know(account, base);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
                 call.resolve(ret);
@@ -1107,13 +1108,20 @@ public class FilexNativePlugin extends Plugin {
         folderCall(call, "settle failed", () -> { folders().settle(account, pinId, action); return null; });
     }
 
-    /** Sign-out: every folder key of the account revoked where the server can, its copies deleted. */
+    /** The signed-out accounts something of waits here for. */
+    @PluginMethod
+    public void leftBehind(PluginCall call) {
+        folderCall(call, "unavailable", () -> folders().leftBehind());
+    }
+
+    /** Sign-out: every folder key of the account revoked where the server can, its copies deleted; with `keep`, not what only this phone has. */
     @PluginMethod
     public void forgetFolders(PluginCall call) {
         String account = call.getString("account");
         if (account == null) { call.reject("missing account"); return; }
         String token = call.getString("token");
-        folderCall(call, "forget failed", () -> folders().forget(account, token));
+        boolean keep = call.getBoolean("keep", false);
+        folderCall(call, "forget failed", () -> folders().forget(account, token, keep));
     }
 
     /** The page locked the account: its folders leave the Files app. */

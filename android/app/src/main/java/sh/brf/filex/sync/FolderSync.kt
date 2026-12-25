@@ -99,14 +99,38 @@ class FolderSync private constructor(context: Context) {
      * engine's database comes with the first one, or the first save
      * ([ensureAccount]). ⚠ A new id
      * each time: what another app was given of the account before it was signed
-     * out names the old one, and opens nothing again.
+     * out names the old one, and opens nothing again. Only an account that left
+     * something behind ([isLeft]) has its id again: what waits is under it.
      */
     fun know(account: String, server: String) {
-        if (accountId(account) == null) {
+        val known = accountId(account)
+        if (known != null) {
+            registry.put(mapOf(leftName(known) to null))
+        } else {
             val id = UUID.randomUUID().toString().lowercase(Locale.ROOT)
             registry.put(mapOf("id." + digest(account) to id, "a.$id" to account, "s.$id" to server))
         }
         files.resume(again = true)
+    }
+
+    /**
+     * The person signed in, which can be after the server ended every key this phone had (signed out here, or
+     * the phone disconnected there): the kept folders get new ones once the account is open ([renewFolders]).
+     */
+    fun signedIn(account: String) {
+        accountId(account)?.let { registry.put(mapOf(againName(it) to "1")) }
+    }
+
+    /** Signed out with something that is not on the server: it waits here for the same account, without a key. */
+    fun isLeft(id: AccountId): Boolean = registry.get(leftName(id)) != null
+
+    fun isLeft(account: String): Boolean = accountId(account)?.let { isLeft(it) } == true
+
+    /** The signed-out accounts something of waits here, as the page names them. */
+    fun leftBehind(): JSObject {
+        val accounts = JSArray()
+        for (id in knownAccounts()) if (isLeft(id)) accountKey(id)?.let { accounts.put(it) }
+        return JSObject().put("accounts", accounts)
     }
 
     fun knownAccounts(): List<AccountId> =
@@ -238,6 +262,7 @@ class FolderSync private constructor(context: Context) {
     /** Whether the Files app may show the account now (LockState). */
     fun shows(id: AccountId): Boolean {
         val key = accountKey(id) ?: return false
+        if (isLeft(id)) return false
         return lock.shows(key, isLocked(id))
     }
 
@@ -447,6 +472,24 @@ class FolderSync private constructor(context: Context) {
         FolderSchedule.enqueue(context, id, pinId, RunMode.MANUAL, replaceWhenIdle = true)
     }
 
+    /** New keys for the kept folders of an account the person has [signedIn] to: what waited there goes on. */
+    internal suspend fun renewFolders(account: String, token: String, device: String) {
+        val id = accountId(account) ?: return
+        val server = server(id) ?: return
+        if (registry.get(againName(id)) == null) return
+        var again = false
+        for (pin in folderPins(id)) {
+            try {
+                resume(account, server, token, pin.id, device)
+            } catch (error: FolderSyncException) {
+                // Out of reach: the next time. Turned down for this folder: it says so, and offers the same.
+                if (error.code == "unreachable") again = true
+                Log.i(TAG, "no new key for a kept folder: ${error.code}")
+            }
+        }
+        if (!again) registry.put(mapOf(againName(id) to null))
+    }
+
     /**
      * The person's answer to a held pass: `upload` the files that are only
      * here (the engine's first-pass hold), `delete` on the server what was
@@ -477,16 +520,40 @@ class FolderSync private constructor(context: Context) {
         FolderSchedule.enqueue(context, id, pinId, RunMode.MANUAL, replaceWhenIdle = true)
     }
 
-    /** Sign-out: every folder key revoked where the server can, the copies and the account's rows gone. */
-    fun forget(account: String, token: String?): JSObject = runBlocking {
+    /**
+     * Sign-out: every folder key revoked where the server can, the copies and the account's rows gone.
+     * [keep]: ⚠ not what only this phone has. Uploads and saves that wait and folders with changes stay,
+     * without a key and out of the Files app, until the same account signs in ([know], [signedIn]) or the
+     * person deletes them (this again, without [keep]).
+     */
+    @JvmOverloads
+    fun forget(account: String, token: String?, keep: Boolean = false): JSObject = runBlocking {
         // From here on nothing that is still being made for the account is written down (whileSignedIn).
-        signOuts.signOut(account) { takeAway(account, token) }
+        signOuts.signOut(account) { takeAway(account, token, keep) }
     }
 
-    private suspend fun takeAway(account: String, token: String?): JSObject {
+    /** Lets go of the account's folders that are the same on the server; true when others stay. */
+    private suspend fun keepUnsent(id: AccountId): Boolean {
+        var stays = false
+        for (pin in database.pinDao().observeForAccount(id).first()) {
+            FolderSchedule.cancel(context, id, pin.id)
+            when (pins.unpin(id, pin.id, discardLocalChanges = false)) {
+                UnpinResult.Removed, UnpinResult.Missing -> Unit
+                // Not looked at is not "nothing there".
+                is UnpinResult.NeedsDecision, is UnpinResult.Error -> {
+                    stays = true
+                    database.pinDao().updateStatus(id, pin.id, PinStatus.AUTH_REQUIRED, null)
+                }
+            }
+        }
+        return stays
+    }
+
+    private suspend fun takeAway(account: String, token: String?, keep: Boolean): JSObject {
         // The camera backup and the uploads stop first: their keys are among the account's below.
         BackupCenter.get(context).forget(account)
-        UploadCenter.get(context).forget(account)
+        val uploads = UploadCenter.get(context)
+        if (!keep) uploads.forget(account)
         PushCenter.get(context).forget(account, token)
         var revoked = 0
         var left = 0
@@ -497,15 +564,25 @@ class FolderSync private constructor(context: Context) {
         }
         val server = server(id)
         val all = database.pinDao().observeForAccount(id).first().map { it.id }.toSet() + keys.pins(id.value)
+        // First, so that nothing is tried without a key meanwhile.
+        if (keep) registry.put(mapOf(leftName(id) to "1"))
+        val stays = keep && (keepUnsent(id) || uploads.waiting(account) > 0 || files.waiting(id).isNotEmpty())
         for (pinId in all) {
             if (letGoKey(id, pinId, server, token) == Revocation.REVOKED) revoked++ else left++
         }
         rows.withLock {
-            files.forget(id)
+            if (stays) files.locked(id) else files.forget(id)
             FolderDocumentsProvider.takeBack(context, id, all, everything = knownAccounts().all { it == id })
-            database.accountDao().delete(id)
-            File(File(syncDir, "pins"), id.value).deleteRecursively()
-            registry.put(mapOf("id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null))
+            if (!stays) {
+                database.accountDao().delete(id)
+                File(File(syncDir, "pins"), id.value).deleteRecursively()
+                registry.put(
+                    mapOf(
+                        "id." + digest(account) to null, "a.${id.value}" to null, "s.${id.value}" to null, "noserver.${id.value}" to null,
+                        leftName(id) to null, againName(id) to null,
+                    ),
+                )
+            }
         }
         lock.closed(account)
         LocalNetwork.forget(context, account)
@@ -539,6 +616,8 @@ class FolderSync private constructor(context: Context) {
         context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(FolderDocumentsProvider.authority(context)), null)
     }
 
+    private fun leftName(id: AccountId) = "left.${id.value}"
+    private fun againName(id: AccountId) = "again.${id.value}"
     private fun holdName(pinId: Long) = "hold.$pinId"
     private fun approvedName(pinId: Long) = "approved.$pinId"
 

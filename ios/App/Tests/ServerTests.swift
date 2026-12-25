@@ -619,6 +619,43 @@ final class SignOutRaceTests: XCTestCase {
         _ = await plugin.signOut(session.account, token: Self.token)
     }
 
+    /// Signed out with changes that are only here: the place stays without its key, and gets a new one for the same account only.
+    func testAFolderThatIsLeftWaitsForItsAccount() async throws {
+        let session = here(), path = try await self.folder(), since = SignOuts.shared.count(session.account)
+        _ = try await plugin.keep(path, session, since: since)
+        func now() throws -> KeptFolder { try XCTUnwrap(KeptFolders.shelf().read().folders.first { $0.account == session.account }) }
+        func key(_ folder: KeptFolder) -> String? { SharedKeychain.load(folder.keyName).map { String(decoding: $0, as: UTF8.self) } }
+        let folder = try now(), first = try XCTUnwrap(key(folder)), domain = FolderDomains.domain(folder, among: [])
+        let outcome = try await FolderDomains.leave(folder, accountToken: Self.token)
+        XCTAssertEqual(outcome, .revoked)
+        let ended = try await status(first)
+        XCTAssertEqual(ended, 401)
+        XCTAssertNil(key(folder))
+        XCTAssertEqual(try now().status, "auth_required")
+        let place = try await listed(domain)
+        XCTAssertNotNil(place, "its place, with what is not sent, is still there")
+
+        let other = Session(account: Self.server + "|" + UUID().uuidString, server: Self.server, token: Self.token)
+        await plugin.renewKeptFolders(other, since: SignOuts.shared.count(other.account))
+        let away = Session(account: session.account, server: "http://127.0.0.1:9", token: Self.token)
+        await plugin.renewKeptFolders(away, since: since)
+        XCTAssertNil(key(folder))
+        XCTAssertEqual(try now().again, true, "tried again")
+
+        await plugin.renewKeptFolders(session, since: since)
+        let second = try XCTUnwrap(key(folder)), works = try await status(second)
+        XCTAssertEqual(works, 200)
+        XCTAssertNil(try now().again)
+        // Signed in again with a key that still works: it is replaced, and ends.
+        try KeptFolders.shelf().change { $0.signedIn(session.account) }
+        await plugin.renewKeptFolders(session, since: since)
+        let third = try XCTUnwrap(key(folder)), old = try await status(second), new = try await status(third)
+        XCTAssertEqual(old, 401)
+        XCTAssertEqual(new, 200)
+        _ = await plugin.signOut(session.account, token: Self.token)
+        XCTAssertFalse(try KeptFolders.shelf().read().folders.contains { $0.account == session.account })
+    }
+
     /// The Files extension lives on while the app gives a place a new key.
     func testAClientUsesTheKeyAsItIsNow() throws {
         var key: String? = "one"
@@ -821,7 +858,7 @@ final class UploadListTests: XCTestCase {
         XCTAssertFalse(first)
         let account = try XCTUnwrap(Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows.first).account
         let mine = await runner.waiting(account), others = await runner.waiting("nobody")
-        XCTAssertEqual(mine, 1, "a sign-out asks before it goes")
+        XCTAssertEqual(mine, 1, "it is counted")
         XCTAssertEqual(others, 0)
         try lock(true)
         notes.away = false
@@ -925,7 +962,7 @@ final class UploadListTests: XCTestCase {
         let kept = home.appendingPathComponent("outbox/" + row.id)
         XCTAssertEqual(try Data(contentsOf: kept), Data("one".utf8))
         let waiting = await runner.waiting(session.account)
-        XCTAssertEqual(waiting, 1, "a sign-out asks before it goes")
+        XCTAssertEqual(waiting, 1, "it is counted")
 
         // Another account's key opens nothing of this one.
         let other = FilexNativePlugin.Session(account: between.address + "|other", server: between.address, token: Self.token)
@@ -943,6 +980,46 @@ final class UploadListTests: XCTestCase {
         XCTAssertEqual(left, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
         XCTAssertNil(SharedKeychain.load(row.key))
+    }
+
+    /// Signed out while a file waits: it stays without a key, survives another account's Cancel, and goes only for the same account.
+    func testASignOutKeepsWhatWaits() async throws {
+        let notes = Notes(), between = try await self.between(notes), session = self.session(between)
+        defer { between.stop() }
+        notes.away = true
+        let runner = UploadRunner(in: home)
+        _ = try await runner.take([file()], session, to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home), row = try XCTUnwrap(shelf.written().rows.first)
+        let key = String(decoding: try XCTUnwrap(SharedKeychain.load(row.key)), as: UTF8.self)
+        let ended = await runner.leave(session.account, token: Self.token)
+        XCTAssertEqual(ended, [.revoked])
+        XCTAssertNil(SharedKeychain.load(row.key))
+        let isOver = await ServerClient(server: Self.server, token: key).isRefused()
+        XCTAssertTrue(isOver)
+        notes.away = false
+
+        let told = expectation(forNotification: UploadRunner.changed, object: nil) {
+            $0.userInfo?["active"] as? Bool == false && $0.userInfo?["total"] as? Int == 0
+        }
+        told.assertForOverFulfill = false
+        _ = await runner.drainOnce(nil).value
+        await fulfillment(of: [told], timeout: 10)
+        await runner.cancel()
+        let other = FilexNativePlugin.Session(account: between.address + "|other", server: between.address, token: Self.token)
+        await runner.renew(other, since: SignOuts.shared.count(other.account))
+        _ = await runner.drainOnce(nil).value
+        XCTAssertEqual(try shelf.written().rows, [row])
+        XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("outbox/" + row.id)), Data("one".utf8))
+        let accounts = await runner.accounts(), before = try await names()
+        XCTAssertEqual(accounts, [session.account])
+        XCTAssertEqual(before, [])
+
+        await runner.renew(session, since: SignOuts.shared.count(session.account))
+        _ = await runner.drainOnce(nil).value
+        let there = try await names()
+        XCTAssertEqual(there, ["one.txt"])
+        XCTAssertEqual(try shelf.written().rows, [])
     }
 
     /// The next file for the same folder does not get the key that ended, and takes the one that waits along.

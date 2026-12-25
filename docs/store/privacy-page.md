@@ -62,7 +62,9 @@ advertising, no advertising ID, no tracking and no crash reporting service.
   account is locked; the app does not encrypt that copy itself.
 
 They stay until you remove them. Removing an account deletes them from the
-phone and revokes its keys on servers that support this. Uninstalling the app
+phone and revokes its keys on servers that support this. Files that did not
+reach your server yet are kept for the same account; the Connect screen names
+them and lets you delete them. Uninstalling the app
 deletes them all.
 
 ## Photos
@@ -168,7 +170,9 @@ reklam kimliği, izleme ve çökme raporu servisi yoktur.
   sunucuya ulaşana kadar; uygulama bu kopyayı ayrıca şifrelemez.
 
 Siz kaldırana kadar dururlar. Hesabı kaldırınca telefondan silinir, anahtarları
-da bunu destekleyen sunucularda iptal edilir. Uygulamayı silmek hepsini siler.
+da bunu destekleyen sunucularda iptal edilir. Sunucunuza henüz ulaşmamış
+dosyalar aynı hesap için saklanır; bağlanma ekranı onları gösterir ve oradan
+silebilirsiniz. Uygulamayı silmek hepsini siler.
 
 ## Fotoğraflar
 

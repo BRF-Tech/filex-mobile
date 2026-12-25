@@ -83,7 +83,8 @@ dark theme.</sub>
 - **Open in…**, **Share…** and **Download** (the system's save dialog) for a
   selected file.
 - **Sign out** removes the account from the phone and revokes its key on the
-  server, on servers that offer it.
+  server, on servers that offer it. What is only on this phone stays for the
+  same account, and the Connect screen names it and can delete it.
 - The file view is filex's own explorer, the same one as on the web and in the
   desktop app, light and dark.
 - **Your language**: the app speaks your account's language, else the phone's,
@@ -334,7 +335,7 @@ accepts only commits that passed both:
 | Two-way sync with the server: new, renamed and deleted files in the Files app reach the server, the server's changes reach the phone | `TwoWaySyncTest` |
 | Two notification channels; a long sync shows its progress, without the folder's name on the lock screen | `NotificationsTest` |
 | 25 deletions, or half a folder from 5 files, wait for the person; "bring back" restores, "delete there too" deletes; fewer go through | `DeleteGuardTest` |
-| Each folder's own server key; removing the folder, or signing out, revokes it on the server | `FolderKeyTest` |
+| Each folder's own server key; removing the folder, or signing out, revokes it on the server; signed out with a changed file that is only here, it waits, and goes to the server only when the same person signs in | `FolderKeyTest`, `UploadTest` |
 | Photos in the camera roll, and each new one, reach the server unchanged, also while the account is locked; a file of the same name stays; the backup's key cannot delete; saving the same folder again replaces a key the server ended; waiting for the charger and for a network that is not metered | `BackupTest` |
 | Background uploads: a key of their own that goes when they are through, nothing overwritten, one lost file does not hold up the others, a place that holds no files is refused; a file whose key the server ended stays, is told of, and goes up with a new key once the account is open | `UploadTest` |
 | Signing out while the server is still answering: a key made meanwhile for a folder, the camera backup or an upload is not kept and is ended on the server, also after signing in again; one account's slow sign-out holds up no other | `KeyRaceTest` |

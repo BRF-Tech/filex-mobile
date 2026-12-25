@@ -167,9 +167,56 @@ class UploadTest {
         eventually("the next one too", 240, step = 1000) { if ("next.txt" in person.names(folder)) true else null }
     }
 
-    /** Signing out cancels what waits, so the page is told of it and asks first. */
+    /** Signed out while a file waits: it stays without a key, survives another account's Cancel, and goes only once the same person is back. */
     @Test
-    fun whatWaitsIsCountedBeforeSigningOut() {
+    fun aSignOutKeepsWhatWaits() {
+        val person = Person.create("leaves")
+        val other = Person.create("comes")
+        val away = AtomicBoolean(true)
+        val server = between { request, pass ->
+            if (away.get() && request.path.orEmpty().contains("action=upload")) MockResponse().setResponseCode(503) else pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        val sync = DeviceEnv.sync
+        fun signIn(name: String, token: String) {
+            sync.know(name, address)
+            sync.signedIn(name)
+            center.opened(name, token)
+        }
+        try {
+            val folder = person.folder(unique("dt-leaves"), emptyMap())
+            center.take(account, address, person.token, folder.toString(), listOf(shared("only.txt", text("the only copy"))))
+            val row = store.uploadsOf(account).single()
+            val copy = File(requireNotNull(Uri.parse(row.source).path))
+            val id = requireNotNull(sync.accountId(account))
+            val key = requireNotNull(sync.keys.read(id.value, row.slot, address)).token
+
+            sync.forget(account, person.token, keep = true)
+            assertTrue("its key ended", sync.credentials.isRefused(address, key))
+            assertEquals(emptyList<Long>(), sync.keys.pins(id.value).toList())
+            away.set(false)
+            signIn("$address|${other.email}", other.token)
+            center.networkChanged()
+            center.cancelAll()
+            Thread.sleep(5_000)
+            assertEquals("its row stays", listOf(row.id), store.uploadsOf(account).map { it.id })
+            assertEquals("and the file", "the only copy", copy.readText())
+            assertEquals(emptySet<String>(), person.names(folder))
+
+            signIn(account, person.token)
+            eventually("it goes on for the same person", 240, step = 1000) { if (store.uploadsOf(account).isEmpty()) true else null }
+            assertArrayEquals(text("the only copy"), person.read(folder.child("only.txt")))
+        } finally {
+            runCatching { sync.forget("$address|${other.email}", other.token) }
+            runCatching { sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** What waits is counted: the Connect screen says how much a signed-out account has here. */
+    @Test
+    fun whatWaitsIsCounted() {
         val person = Person.create("queued")
         try {
             fun queued(account: String) = DeviceEnv.sync.unsentChanges(account).optInt("queued", 0)
@@ -180,7 +227,7 @@ class UploadTest {
                     3, 0, UploadCenter.FIRST_SLOT - 500,
                 )
             }
-            assertEquals("the page asks before they go", 2, queued(person.account))
+            assertEquals(2, queued(person.account))
             assertEquals("another account's are not this one's", 0, queued(person.account + "x"))
             center.forget(person.account)
             assertEquals(0, queued(person.account))

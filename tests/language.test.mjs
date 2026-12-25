@@ -204,7 +204,7 @@ test('a question is in the language of the account, else in the phone\'s, whatev
   assert.equal(words.ownNow()['android.unlock'], 'Déverrouiller filex');
   words.speak({ code: 'de-at', rtl: false, strings: {} });
   assert.equal(words.s.signOut, 'Abmelden');
-  assert.equal(words.s.savesLost(1), '1 von Ihnen gespeicherte Datei ist nur auf diesem Telefon und noch nicht auf dem Server. Beim Abmelden wird sie gelöscht.');
+  assert.equal(words.s.filesLeft(1), '1 Datei ist nur auf diesem Telefon und noch nicht auf dem Server. Sie wird übertragen, wenn Sie sich bei diesem Konto wieder anmelden, und an kein anderes Konto.');
   words.speak({ code: 'ar', rtl: true, strings: {} });
   assert.equal(words.s.signOut, 'Sign out');
   words.speak({ code: 'tr', rtl: false, strings: {} });
