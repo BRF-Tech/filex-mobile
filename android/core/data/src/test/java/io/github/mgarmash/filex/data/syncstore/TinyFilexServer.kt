@@ -65,6 +65,15 @@ class TinyFilexServer {
         }
     }
 
+    fun deleteFile(path: String) {
+        synchronized(lock) {
+            files.remove(normalize(path))
+            markChangedLocked()
+        }
+    }
+
+    fun filePaths(): Set<String> = synchronized(lock) { files.keys.toSet() }
+
     fun fileBytes(path: String): ByteArray? = synchronized(lock) { files[normalize(path)]?.bytes }
 
     fun setListFailure(path: String, status: Int) {

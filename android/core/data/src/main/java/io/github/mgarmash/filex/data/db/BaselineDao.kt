@@ -51,6 +51,9 @@ abstract class BaselineDao {
     abstract suspend fun deleteForPin(accountId: AccountId, pinId: Long)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun add(rows: List<BaselineRow>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     protected abstract suspend fun insertBatch(rows: List<BaselineRow>)
 
 

@@ -1,6 +1,7 @@
 package io.github.mgarmash.filex.data.repo
 
 import androidx.room.withTransaction
+import io.github.mgarmash.filex.data.db.BaselineRow
 import io.github.mgarmash.filex.data.db.FilexDatabase
 import io.github.mgarmash.filex.data.db.PinKind
 import io.github.mgarmash.filex.data.db.PinRow
@@ -133,16 +134,35 @@ class PinRepository(
                     ),
                 )
                 if (exact != null) {
+                    // A pass that was stopped can write its record after the copy was let go. With
+                    // that record the empty new copy would read as "everything deleted here".
+                    pinDao.resetOfflineState(accountId, newPinId)
+                    baselineDao.deleteForPin(accountId, newPinId)
                     pinDao.setOfflineEnabled(accountId, newPinId, offlineEnabled = true)
                     pinDao.updateStatus(accountId, newPinId, PinStatus.QUEUED, null)
                 }
+                var knows = false
                 for (child in children) {
                     val childPath = RemotePath.parse(child.remotePath)
-                    val prefix = absorptionPrefix(path, childPath, child.kind)
-                    baselineDao.rekey(accountId, child.id, newPinId, prefix)
+                    if (recordHolds(accountId, child, childPath)) {
+                        val prefix = absorptionPrefix(path, childPath, child.kind)
+                        baselineDao.rekey(accountId, child.id, newPinId, prefix)
+                        baselineDao.add(foldersOf(prefix).map { rel ->
+                            BaselineRow(accountId = accountId, pinId = newPinId, rel = rel, localSig = "dir", remoteSig = "dir", isDir = true)
+                        })
+                        knows = true
+                    } else {
+                        baselineDao.deleteForPin(accountId, child.id)
+                    }
                     syncIssueDao.deleteForPin(accountId, child.id)
                     pinDao.resetOfflineState(accountId, child.id)
                 }
+                // The first pass goes on from the children's record: what changed or was deleted
+                // on one side since is still known as that.
+                if (knows) pinDao.setHasBaseline(accountId, newPinId, true)
+                // What waits for the person's answer waits on.
+                val holding = children.filter { it.holding }
+                if (holding.isNotEmpty()) pinDao.updateHold(accountId, newPinId, holding = true, heldCount = holding.sumOf { it.heldCount })
                 newPinId
             }
             PinResult.Pinned(pinId = pinId, absorbedPins = children.size, absorbedPinIds = children.map { it.id })
@@ -433,6 +453,20 @@ class PinRepository(
         val modified = signature.substring(separator + 1).toLongOrNull() ?: return null
         return Node(rel = rel, isDir = false, size = size, modMillis = modified)
     }
+
+    /**
+     * Whether what [child] last agreed with the server can decide about its files inside a new parent.
+     * ⚠ Not when its copy here, or its folder on the server, is gone as a whole: on its own it stops
+     * then and touches nothing, but the parent would read it as a deletion.
+     */
+    private fun recordHolds(accountId: AccountId, child: PinRow, childPath: RemotePath): Boolean =
+        child.hasBaseline && child.status != PinStatus.REMOTE_MISSING &&
+            PinRoots.localRoot(filesDir, accountId, childPath, child.kind == PinKind.FILE).isDirectory
+
+    /** `a/b/c` is in `a`, `a/b` and `a/b/c`. */
+    private fun foldersOf(prefix: String): List<String> =
+        if (prefix.isEmpty()) emptyList()
+        else prefix.split('/').runningReduce { path, name -> "$path/$name" }
 
     private fun absorptionPrefix(parent: RemotePath, child: RemotePath, childKind: PinKind): String {
         require(parent.storage == child.storage) { "cannot absorb a pin from another storage" }

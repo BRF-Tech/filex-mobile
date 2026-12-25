@@ -83,8 +83,72 @@ class PinRepositoryTest {
         val absorbedChild = db.pinDao().get(LEGACY_ACCOUNT_ID, child.pinId)
         assertNotNull(absorbedChild)
         assertFalse(absorbedChild!!.offlineEnabled)
-        assertEquals(listOf("child/one.txt"), db.baselineDao().load(LEGACY_ACCOUNT_ID, parent.pinId).map { it.rel })
+        assertEquals(listOf("child", "child/one.txt"), db.baselineDao().load(LEGACY_ACCOUNT_ID, parent.pinId).map { it.rel })
+        assertTrue("the first pass uses it", db.pinDao().get(LEGACY_ACCOUNT_ID, parent.pinId)!!.hasBaseline)
+        assertFalse(absorbedChild.hasBaseline)
         assertEquals("one", file.readText())
+    }
+
+    @Test
+    fun aParentWithoutAChildThatWasSyncedStartsFromNothing() = runTest {
+        repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs/child", EntryType.DIR)) as PinResult.Pinned
+
+        val parent = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs", EntryType.DIR)) as PinResult.Pinned
+
+        assertEquals(1, parent.absorbedPins)
+        assertFalse(db.pinDao().get(LEGACY_ACCOUNT_ID, parent.pinId)!!.hasBaseline)
+        assertEquals(0L, db.baselineDao().count(LEGACY_ACCOUNT_ID, parent.pinId))
+    }
+
+    /** Files that wait for the person's answer are not sent because their folder was taken into another. */
+    @Test
+    fun uploadsThatWaitForAnAnswerWaitInTheParentToo() = runTest {
+        val child = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs/child", EntryType.DIR)) as PinResult.Pinned
+        RoomSyncStateStore(db, LEGACY_ACCOUNT_ID).saveBaseline(child.pinId, emptyMap())
+        db.pinDao().updateHold(LEGACY_ACCOUNT_ID, child.pinId, holding = true, heldCount = 120)
+
+        val parent = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs", EntryType.DIR)) as PinResult.Pinned
+
+        val row = db.pinDao().get(LEGACY_ACCOUNT_ID, parent.pinId)!!
+        assertTrue(row.holding)
+        assertEquals(120, row.heldCount)
+    }
+
+    @Test
+    fun aChildWhoseFolderIsGoneOnTheServerBringsNoRecord() = runTest {
+        val child = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs/child", EntryType.DIR)) as PinResult.Pinned
+        RoomSyncStateStore(db, LEGACY_ACCOUNT_ID).saveBaseline(
+            child.pinId,
+            mapOf("one.txt" to BaselineEntry(local = "3:1", remote = "3:1", isDir = false)),
+        )
+        db.pinDao().updateStatus(LEGACY_ACCOUNT_ID, child.pinId, PinStatus.REMOTE_MISSING, null)
+
+        val parent = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs", EntryType.DIR)) as PinResult.Pinned
+
+        assertFalse(db.pinDao().get(LEGACY_ACCOUNT_ID, parent.pinId)!!.hasBaseline)
+        assertEquals(0L, db.baselineDao().count(LEGACY_ACCOUNT_ID, parent.pinId))
+        assertEquals(0L, db.baselineDao().count(LEGACY_ACCOUNT_ID, child.pinId))
+    }
+
+    /** ⚠ With an old record over an empty copy the next pass would delete on the server. */
+    @Test
+    fun aRecordWrittenAfterTheCopyWasLetGoIsNotUsedAgain() = runTest {
+        val pinned = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs", EntryType.DIR)) as PinResult.Pinned
+        assertEquals(UnpinResult.Removed, repository.disableOffline(LEGACY_ACCOUNT_ID, pinned.pinId, discardLocalChanges = true))
+        // A pass that was stopped writes down how far it came.
+        RoomSyncStateStore(db, LEGACY_ACCOUNT_ID).saveBaseline(
+            pinned.pinId,
+            mapOf("a.txt" to BaselineEntry("5:1", "5:1", isDir = false)),
+        )
+
+        val again = repository.pin(LEGACY_ACCOUNT_ID, entry("Files://docs", EntryType.DIR)) as PinResult.Pinned
+
+        assertEquals(pinned.pinId, again.pinId)
+        val row = db.pinDao().get(LEGACY_ACCOUNT_ID, again.pinId)!!
+        assertTrue(row.offlineEnabled)
+        assertEquals(PinStatus.QUEUED, row.status)
+        assertFalse(row.hasBaseline)
+        assertEquals(0L, db.baselineDao().count(LEGACY_ACCOUNT_ID, again.pinId))
     }
 
     @Test

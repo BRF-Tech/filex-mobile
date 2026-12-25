@@ -13,11 +13,16 @@ import io.github.mgarmash.filex.data.db.PinStatus
 import io.github.mgarmash.filex.data.db.newTestDatabase
 import io.github.mgarmash.filex.data.db.testAccountRow
 import io.github.mgarmash.filex.data.db.testPin
+import io.github.mgarmash.filex.data.repo.PinRepository
+import io.github.mgarmash.filex.data.repo.PinResult
 import io.github.mgarmash.filex.data.settings.SettingsStore
 import io.github.mgarmash.filex.sync.RunMode
 import io.github.mgarmash.filex.sync.RunStatus
 import io.github.mgarmash.filex.model.AccountId
+import io.github.mgarmash.filex.model.EntryType
 import io.github.mgarmash.filex.model.LEGACY_ACCOUNT_ID
+import io.github.mgarmash.filex.model.RemoteEntry
+import io.github.mgarmash.filex.model.RemotePath
 import java.io.File
 import java.time.Clock
 import java.time.Instant
@@ -168,6 +173,85 @@ class SyncRunnerTest {
         assertEquals(otherBaselineBefore, db.baselineDao().load(otherAccount, otherPinId))
         assertNotEquals(otherBaselineBefore, db.baselineDao().load(LEGACY_ACCOUNT_ID, legacyPinId))
     }
+
+    /** A folder kept on its own is taken into the one around it: the first pass goes on from what it knew. */
+    @Test
+    fun aFolderTakenIntoItsParentGoesOnFromItsOwnRecord() = runBlocking {
+        val inner = "Files://outer/deep/inner"
+        for (name in listOf("same", "phone-edit", "phone-gone", "server-edit", "server-gone", "both")) {
+            tiny.putFile("$inner/$name.txt", "first", 1_000)
+        }
+        tiny.putFile("Files://outer/beside.txt", "beside", 1_000)
+        val filesDir = temp.newFolder("files")
+        val pins = PinRepository(filesDir, db)
+        val runner = newRunner(filesDir, this)
+        val child = pins.pin(LEGACY_ACCOUNT_ID, folder(inner)) as PinResult.Pinned
+        assertEquals(RunStatus.SUCCESS, runner.run(LEGACY_ACCOUNT_ID, child.pinId, RunMode.MANUAL).status)
+        val mirror = File(filesDir, "pins/${LEGACY_ACCOUNT_ID.value}/Files/outer/deep/inner")
+        assertEquals(6, mirror.list()!!.size)
+
+        File(mirror, "phone-edit.txt").writeText("edited on the phone")
+        assertTrue(File(mirror, "phone-gone.txt").delete())
+        tiny.putFile("$inner/server-edit.txt", "edited on the server", 5_000)
+        tiny.deleteFile("$inner/server-gone.txt")
+        File(mirror, "both.txt").writeText("both, on the phone")
+        tiny.putFile("$inner/both.txt", "both, on the server side", 5_000)
+
+        val parent = pins.pin(LEGACY_ACCOUNT_ID, folder("Files://outer")) as PinResult.Pinned
+        assertEquals(listOf(child.pinId), parent.absorbedPinIds)
+        val result = runner.run(LEGACY_ACCOUNT_ID, parent.pinId, RunMode.MANUAL)
+
+        assertEquals("issues=${result.issues}", RunStatus.SUCCESS, result.status)
+        fun server(name: String) = tiny.fileBytes("$inner/$name.txt")?.toString(Charsets.UTF_8)
+        assertEquals("edited on the phone", server("phone-edit"))
+        assertNull("what was deleted on the phone does not come back", server("phone-gone"))
+        assertFalse(File(mirror, "phone-gone.txt").exists())
+        assertEquals("the server's newer contents keep the name", "edited on the server", server("server-edit"))
+        assertEquals("edited on the server", File(mirror, "server-edit.txt").readText())
+        assertFalse("what was deleted on the server goes here", File(mirror, "server-gone.txt").exists())
+        assertNull(server("server-gone"))
+        assertEquals("both, on the phone", server("both"))
+        val copies = tiny.filePaths().filter { "(server copy" in it }
+        assertEquals("one copy, of the file changed on both sides: $copies", 1, copies.size)
+        assertEquals("both, on the server side", tiny.fileBytes(copies.single())?.toString(Charsets.UTF_8))
+        assertEquals(1, result.conflicts)
+        assertEquals("beside", File(filesDir, "pins/${LEGACY_ACCOUNT_ID.value}/Files/outer/beside.txt").readText())
+
+        val again = runner.run(LEGACY_ACCOUNT_ID, parent.pinId, RunMode.MANUAL)
+        assertEquals("nothing is left to do: $again", 0, again.planned)
+    }
+
+    /** ⚠ Its copy here is gone as a whole: that is no deletion by the person, and the server keeps its files. */
+    @Test
+    fun aFolderWhoseCopyIsGoneIsFetchedAgainByItsParent() = runBlocking {
+        val inner = "Files://outer/inner"
+        tiny.putFile("$inner/a.txt", "alpha", 1_000)
+        val filesDir = temp.newFolder("files")
+        val pins = PinRepository(filesDir, db)
+        val runner = newRunner(filesDir, this)
+        val child = pins.pin(LEGACY_ACCOUNT_ID, folder(inner)) as PinResult.Pinned
+        runner.run(LEGACY_ACCOUNT_ID, child.pinId, RunMode.MANUAL)
+        val mirror = File(filesDir, "pins/${LEGACY_ACCOUNT_ID.value}/Files/outer/inner")
+        assertTrue(mirror.deleteRecursively())
+
+        val parent = pins.pin(LEGACY_ACCOUNT_ID, folder("Files://outer")) as PinResult.Pinned
+        val result = runner.run(LEGACY_ACCOUNT_ID, parent.pinId, RunMode.MANUAL)
+
+        assertEquals("issues=${result.issues}", RunStatus.SUCCESS, result.status)
+        assertEquals(0, result.removedServer)
+        assertEquals("alpha", tiny.fileBytes("$inner/a.txt")?.toString(Charsets.UTF_8))
+        assertEquals("alpha", File(mirror, "a.txt").readText())
+    }
+
+    private fun folder(path: String) = RemoteEntry(
+        path = RemotePath.parse(path),
+        type = EntryType.DIR,
+        size = 0L,
+        lastModified = 0L,
+        nodeId = 0L,
+        mimeType = null,
+        thumbUrl = null,
+    )
 
     private fun newRunner(filesDir: File, scope: CoroutineScope): SyncRunner {
         val client = FilexClient(
