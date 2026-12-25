@@ -17,6 +17,8 @@ const backup = (over = {}) => ({
 test('the backup says what it is at', () => {
   const words = over => backupWords(backup(over), ms => `t${ms}`);
   assert.equal(words({ enabled: false }), '');
+  assert.equal(words({ enabled: false, keyLeft: true }), s.backupKeyLeft, 'off, and its key is still valid on the server');
+  assert.equal(words({ keyLeft: true }), `${s.backupDone('t5')} ${s.backupKeyLeft}`);
   assert.equal(words({}), s.backupDone('t5'));
   assert.equal(words({ lastRun: null }), s.backupNever);
   assert.equal(words({ state: 'running', pending: 2 }), s.backupRunning(2));
@@ -34,6 +36,7 @@ test('notifications that cannot come say why', () => {
   assert.equal(words({ reason: 'no-distributor' }), s.pushNoDistributor);
   assert.equal(words({ reason: 'permission' }), s.pushPermission);
   assert.equal(words({ enabled: true, distributor: 'ntfy', reason: 'failed' }), s.pushFailed);
+  assert.equal(words({ reason: 'left' }), s.pushLeft);
   assert.match(s.pushNoDistributor, /UnifiedPush/);
   assert.equal(refusalWords('encrypted'), s.backupEncrypted);
   assert.equal(refusalWords(undefined), s.setFailed);

@@ -20,13 +20,14 @@ interface Host {
 
 /** What the backup is at, in one or two sentences. */
 export function backupWords(state: BackupState, when: (ms: number) => string): string {
-  if (!state.enabled) return '';
-  if (state.access === 'none') return s.backupNoAccess;
+  const left = state.keyLeft ? s.backupKeyLeft : '';
+  if (!state.enabled) return left;
+  if (state.access === 'none') return [s.backupNoAccess, left].filter(Boolean).join(' ');
   const now = state.state === 'running' ? s.backupRunning(state.pending)
     : state.state === 'error' ? (state.localNetwork ? s.backupLocalNetwork : s.backupError)
       : state.pending > 0 ? s.backupWaiting(state.pending)
         : state.lastRun ? s.backupDone(when(state.lastRun)) : s.backupNever;
-  return [now, state.failed > 0 ? s.backupFailed(state.failed) : '', state.access === 'some' ? s.backupSome : ''].filter(Boolean).join(' ');
+  return [now, state.failed > 0 ? s.backupFailed(state.failed) : '', state.access === 'some' ? s.backupSome : '', left].filter(Boolean).join(' ');
 }
 
 /** Why notifications are not coming, or the app that brings them. */
@@ -36,6 +37,7 @@ export function pushWords(state: PushState): string {
     case 'no-distributor': return s.pushNoDistributor;
     case 'permission': return s.pushPermission;
     case 'failed': return s.pushFailed;
+    case 'left': return s.pushLeft;
     default: return state.enabled && state.distributor ? s.pushThrough(state.distributor) : '';
   }
 }
@@ -98,6 +100,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
       const words = backupWords(backup, when);
       $('set-backup-state').textContent = words;
       $('set-backup-line').hidden = !words;
+      $('set-backup-now').hidden = !backup.enabled;
     }
     if (push) {
       box('set-push-on').checked = push.enabled;
@@ -170,6 +173,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
         now = await FilexNative.setFilesApp({ account, enabled, discard: true });
       }
       files = now;
+      if (now.keysLeft) $('settings-error').textContent = s.keysLeft;
     }));
     on('set-wifi', (wifiOnly) => void change(async (accountId) => {
       sync = await FilexNative.setSyncOptions({ wifiOnly });

@@ -154,14 +154,42 @@ actor BackupRunner {
         do { try library.setUploadJobExtensionEnabled(want) } catch { NSLog("filex: photo upload extension: %@", String(describing: error)) }
     }
 
+    /// A key the server has not ended, as it was away: kept to be tried again (`endLeft`), and the settings say so until then.
+    static func keepLeft(_ account: String, token: String?, id: Int64?) {
+        let key = BackupAccount.LeftKey(name: "left." + UUID().uuidString, id: id)
+        do {
+            if let token { try SharedKeychain.save(Data(token.utf8), as: key.name) }
+            try BackupBook.shelf().change { $0.edit(account) { $0.left = ($0.left ?? []) + [key] } }
+        } catch { SharedKeychain.delete(key.name) }
+    }
+
+    /// The account's key is at hand: what is left is tried again.
+    func endLeft(_ session: FilexNativePlugin.Session) async {
+        guard let shelf = try? BackupBook.shelf(), let entry = try? shelf.current()[session.account] else { return }
+        for key in entry.left ?? [] {
+            let token: String?
+            // Out of reach is not gone.
+            do { token = try SharedKeychain.find(key.name).map { String(decoding: $0, as: UTF8.self) } } catch { continue }
+            if token != nil || key.id != nil {
+                guard await FolderDomains.end(server: entry.server, token: token, keyId: key.id, accountToken: session.token) == .revoked else { continue }
+            }
+            SharedKeychain.delete(key.name)
+            _ = try? shelf.change { $0.edit(session.account) { $0.left?.removeAll { $0 == key } } }
+        }
+    }
+
     /// Its key ends on the server; what was backed up is remembered, for turning it on again.
     /// Throws when its entry could not be read or written: it is not off then.
-    func turnOff(_ account: String, token: String?) async throws -> ServerClient.Revocation? {
+    /// `leaving`: signing out, when nothing is kept to try again.
+    @discardableResult
+    func turnOff(_ account: String, token: String?, leaving: Bool = false) async throws -> ServerClient.Revocation? {
         await stop(account)
         let shelf = try BackupBook.shelf()
         guard let entry = try shelf.current()[account], entry.enabled else { return nil }
+        let key = SharedKeychain.load(entry.keyName).map { String(decoding: $0, as: UTF8.self) }
         let outcome = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: token)
         try shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
+        if !leaving, outcome != .revoked, key != nil || entry.keyId != nil { Self.keepLeft(account, token: key, id: entry.keyId) }
         await Self.switchExtension()
         Self.tell(account)
         return outcome
@@ -169,11 +197,17 @@ actor BackupRunner {
 
     func forget(_ account: String, token: String?) async -> ServerClient.Revocation? {
         var outcome: ServerClient.Revocation?
-        do { outcome = try await turnOff(account, token: token) } catch {
+        do { outcome = try await turnOff(account, token: token, leaving: true) } catch {
             // The key's name and the server follow from the account: it ends without the book.
             let entry = BackupAccount(account: account, server: BackupAccount.server(of: account), folder: "")
             _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: nil, accountToken: token)
             outcome = .failed
+        }
+        if let entry = try? BackupBook.shelf().current()[account] {
+            for key in entry.left ?? [] {
+                let ended = await FolderDomains.revoke(server: entry.server, key: key.name, keyId: key.id, accountToken: token)
+                if ended != .revoked { outcome = .failed }
+            }
         }
         try? BackupLedger().forget(account)
         do { try BackupBook.shelf().change { $0.drop(account) } } catch { return .failed }
@@ -204,6 +238,7 @@ extension FilexNativePlugin {
                 "chargingOnly": entry.chargingOnly, "includeVideos": entry.includeVideos, "lastRun": entry.lastRun ?? NSNull(),
                 "pending": entry.enabled && access != "none" ? try BackupPhotos.missing(entry, ledger).count : 0,
                 "uploaded": counts.uploaded, "failed": counts.failed, "access": access,
+                "keyLeft": entry.left?.isEmpty == false,
                 "state": !entry.enabled ? "off" : running ? "running" : access == "none" ? "waiting" : entry.state]
     }
 
@@ -215,7 +250,11 @@ extension FilexNativePlugin {
     }
 
     @objc func getBackup(_ call: CAPPluginCall) {
-        answer(call) { [self] in try await backupState(call.getString("accountId") ?? "") }
+        answer(call) { [self] in
+            let account = call.getString("accountId") ?? ""
+            if let session, session.account == account { await BackupRunner.shared.endLeft(session) }
+            return try await backupState(account)
+        }
     }
 
     @objc func backupNow(_ call: CAPPluginCall) {
@@ -296,7 +335,9 @@ extension FilexNativePlugin {
             throw error
         }
         if made != nil, old != nil || before.keyId != nil {
-            await FolderDomains.end(server: before.server, token: old, keyId: before.keyId, accountToken: session.token)
+            let ended = await FolderDomains.end(server: before.server, token: old, keyId: before.keyId, accountToken: session.token)
+            // Not once the person signed out meanwhile: the entry is gone then.
+            if ended != .revoked { BackupRunner.keepLeft(account, token: old, id: before.keyId) }
         }
         BackupRunner.shared.startAutomatic()
     }

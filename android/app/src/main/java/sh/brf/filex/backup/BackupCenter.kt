@@ -4,12 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import com.getcapacitor.JSObject
 import io.github.mgarmash.filex.api.FilexApiException
 import io.github.mgarmash.filex.api.FilexClient
 import io.github.mgarmash.filex.model.AccountId
 import io.github.mgarmash.filex.model.RemotePath
 import java.io.IOException
+import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import sh.brf.filex.BuildConfig
@@ -18,6 +20,7 @@ import sh.brf.filex.sync.FolderCredentials
 import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.sync.FolderSyncException
 import sh.brf.filex.sync.PrefsStore
+import sh.brf.filex.sync.Revocation
 import sh.brf.filex.transfer.BackgroundNotifier
 import sh.brf.filex.transfer.BackgroundStore
 import sh.brf.filex.transfer.ServerCalls
@@ -104,6 +107,7 @@ class BackupCenter private constructor(private val context: Context) {
             .put("failed", if (settings.folder.isEmpty()) 0 else store.givenUp(account, settings.folder).size)
             .put("access", access.name.lowercase())
             .put("state", state)
+            .put("keyLeft", keyLeft(account))
             .put("localNetwork", state == "error" && prefs.get("error|$account") == LocalNetwork.REASON)
     }
 
@@ -139,7 +143,7 @@ class BackupCenter private constructor(private val context: Context) {
         if (!wanted.enabled) {
             sync.ifSignedIn(account, since) { save(account, wanted.copy(folder = wanted.folder.ifEmpty { before.folder })) }
             BackupSchedule.cancel(context, account)
-            sync.accountId(account)?.let { dropKey(it, server, token) }
+            sync.accountId(account)?.let { dropKey(it, account, since, server, token) }
             prefs.put(mapOf("error|$account" to null))
             notifier.outcomeGone(tag(account))
             return@runBlocking
@@ -152,7 +156,7 @@ class BackupCenter private constructor(private val context: Context) {
         // The same folder saved again: a key the server ended gets a new one.
         if (!before.enabled || before.folder != folder.toString() || key == null || sync.credentials.isRefused(server, key.token)) {
             prepare(server, token, folder)
-            dropKey(id, server, token)
+            dropKey(id, account, since, server, token)
             val label = FolderCredentials.label(Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "camera backup")
             minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder))
         }
@@ -252,10 +256,46 @@ class BackupCenter private constructor(private val context: Context) {
         ),
     )
 
-    private fun dropKey(id: AccountId, server: String, token: String) {
+    /**
+     * Ends the backup's key on the server. One the server has not ended (it was
+     * away) goes to a slot of the keys no folder has: [endLeft] tries it again,
+     * and the settings say so until then.
+     */
+    private fun dropKey(id: AccountId, account: String, since: Int, server: String, token: String) {
         val key = sync.keys.read(id.value, KEY_SLOT, server)
-        if (key != null) sync.credentials.revoke(server, key.token, key.serverId, token)
-        sync.keys.remove(id.value, KEY_SLOT)
+        val ended = key == null || sync.credentials.revoke(server, key.token, key.serverId, token) == Revocation.REVOKED
+        sync.ifSignedIn(account, since) {
+            if (ended || key == null) {
+                sync.keys.remove(id.value, KEY_SLOT)
+            } else {
+                val taken = sync.keys.pins(id.value).toSet()
+                sync.keys.put(id.value, FolderSync.NEW_KEYS.first { it !in taken }, server, key.token, key.serverId, from = KEY_SLOT)
+                prefs.put(mapOf("left|$account" to "1"))
+            }
+        }
+    }
+
+    /** A key of the backup is still valid on the server, and no longer used here. */
+    private fun keyLeft(account: String): Boolean {
+        if (prefs.get("left|$account") == null) return false
+        val id = sync.accountId(account) ?: return false
+        return sync.keys.pins(id.value).any { it in FolderSync.NEW_KEYS }
+    }
+
+    /** The account was opened in the app. */
+    fun opened(account: String, token: String) {
+        if (prefs.get("left|$account") == null) return
+        thread(name = "filex-backup-key") {
+            runCatching { endLeft(account, token) }.onFailure { Log.i("filex-backup", "a key is still left: ${it.javaClass.simpleName}") }
+        }
+    }
+
+    /** The account's key is at hand: what [dropKey] could not end is tried again. */
+    fun endLeft(account: String, token: String) {
+        if (prefs.get("left|$account") == null) return
+        val since = sync.signOuts(account)
+        runBlocking { sync.sweepKeys(account, token) }
+        if (!keyLeft(account)) sync.ifSignedIn(account, since) { prefs.put(mapOf("left|$account" to null)) }
     }
 
     private fun client(server: String, token: String) = FilexClient(

@@ -122,6 +122,45 @@ class KeyRaceTest {
         error.status
     }
 
+    /** Turned off while the server is away: the key it could not end is said, and ended once it is back. */
+    @Test
+    fun theBackupTurnedOffWhileTheServerIsAway() {
+        val person = Person.create("backupaway")
+        val away = AtomicBoolean()
+        val server = between { _, pass ->
+            if (away.get()) MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST) else pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        val center = BackupCenter.get(DeviceEnv.context)
+        try {
+            val on = BackupSettings(enabled = true, folder = "${person.storage}://${unique("dt-away")}")
+            center.set(account, address, person.token, on)
+            val id = requireNotNull(sync.accountId(account))
+            val key = requireNotNull(sync.keys.read(id.value, BackupCenter.KEY_SLOT, address)).token
+            assertFalse(center.state(account).getBoolean("keyLeft"))
+
+            away.set(true)
+            center.set(account, address, person.token, on.copy(enabled = false))
+            assertEquals("off", center.state(account).getString("state"))
+            assertTrue("it says that the key is left", center.state(account).getBoolean("keyLeft"))
+            assertNull("the backup's own place is free", sync.keys.read(id.value, BackupCenter.KEY_SLOT, address))
+            assertNull("the server still takes it", refusal(key))
+            center.endLeft(account, person.token)
+            assertTrue("still away", center.state(account).getBoolean("keyLeft"))
+
+            away.set(false)
+            center.endLeft(account, person.token)
+            assertFalse(center.state(account).getBoolean("keyLeft"))
+            assertEquals(401, refusal(key))
+            assertEquals(emptyList<Long>(), sync.keys.pins(id.value))
+        } finally {
+            away.set(false)
+            runCatching { sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
     private fun keep(account: String, server: String, person: Person, folder: RemotePath) {
         sync.keep(account, server, person.token, folder.toString(), "Device test")
     }

@@ -116,7 +116,8 @@ extension FilexNativePlugin {
         }
         let allowed = await Self.allowed()
         let why = reason ?? (!supported ? "server" : on && !allowed ? "permission" : nil)
-        return ["supported": supported, "enabled": on, "reason": why ?? NSNull(), "distributor": NSNull()]
+        // Without an answer from the server it is not known, and there is something to say.
+        return ["supported": supported || why == "left", "enabled": on, "reason": why ?? NSNull(), "distributor": NSNull()]
     }
 
     @objc func getPush(_ call: CAPPluginCall) {
@@ -129,8 +130,8 @@ extension FilexNativePlugin {
             let session = try session(call, "accountId")
             let since = SignOuts.shared.count(account)
             guard call.getBool("enabled") == true else {
-                await forgetPush(account, token: session.token)
-                return await pushState(account)
+                let ended = await forgetPush(account, token: session.token)
+                return await pushState(account, reason: ended ? nil : "left")
             }
             let now = await pushState(account)
             guard now["supported"] as? Bool == true else { return now }
@@ -201,10 +202,13 @@ extension FilexNativePlugin {
     }
 
     /// The server ends a subscription with the key that made it, too: one it does not know is gone.
-    private func end(_ subscription: Int64, _ client: ServerClient) async {
+    @discardableResult
+    private func end(_ subscription: Int64, _ client: ServerClient) async -> Bool {
         do { try await client.json("DELETE", "/api/notifications/push/subscriptions/\(subscription)") } catch ServerError.refused {} catch ServerError.missing {} catch {
             AppGroup.log.error("push: a subscription could not be ended: \((error as? ServerError)?.code ?? "failed", privacy: .public)")
+            return false
         }
+        return true
     }
 
     private func drop(_ account: String) {
@@ -212,7 +216,9 @@ extension FilexNativePlugin {
         try? PushAccounts.shelf().change { $0.accounts.removeAll { $0 == account } }
     }
 
-    func forgetPush(_ account: String, token: String?) async {
+    /// False when the server could not be told, and may still send some here.
+    @discardableResult
+    func forgetPush(_ account: String, token: String?) async -> Bool {
         // Without the server's agreement the key still goes: what comes then shows as a plain "filex" line.
         // It goes first: an answer that is still on its way finds it gone, and gives its subscription back.
         let was = SignOuts.shared.alone {
@@ -220,10 +226,9 @@ extension FilexNativePlugin {
             if was != nil { drop(account) }
             return was
         }
-        guard let keys = was else { return }
-        if let id = keys.subscription, let token, let server = account.range(of: "|", options: .backwards).map({ String(account[..<$0.lowerBound]) }) {
-            await end(id, ServerClient(server: server, token: token))
-        }
+        guard let id = was?.subscription else { return true }
+        guard let token, let server = account.range(of: "|", options: .backwards).map({ String(account[..<$0.lowerBound]) }) else { return false }
+        return await end(id, ServerClient(server: server, token: token))
     }
 
     /// A token Apple changed, for the account that is open now; the others when they open.

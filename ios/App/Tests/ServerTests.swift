@@ -1147,6 +1147,33 @@ final class UploadListTests: XCTestCase {
         try BackupBook.shelf().change { $0.drop(account) }
     }
 
+    /// Turned off while the server is away: the key is kept to be ended later, and it is said until then.
+    func testABackupTurnedOffWhileTheServerIsAway() async throws {
+        let away = "http://127.0.0.1:1", account = away + "|" + UUID().uuidString
+        let key = try await client.mint(label: "ios tests backup", verbs: "read,write", folder: folder)
+        let entry = BackupAccount(account: account, server: away, folder: folder, keyId: key.id)
+        try SharedKeychain.save(Data(key.token.utf8), as: entry.keyName)
+        try BackupBook.shelf().change { $0.put(entry) }
+        defer { _ = try? BackupBook.shelf().change { $0.drop(account) } }
+        let session = FilexNativePlugin.Session(account: account, server: away, token: Self.token)
+        let outcome = try await BackupRunner.shared.turnOff(account, token: Self.token)
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertNil(SharedKeychain.load(entry.keyName))
+        await BackupRunner.shared.endLeft(session)
+        let left = try XCTUnwrap(try BackupBook.shelf().read()[account]?.left?.first)
+        XCTAssertEqual(left.id, key.id)
+        XCTAssertEqual(SharedKeychain.load(left.name), Data(key.token.utf8))
+
+        // It answers again.
+        try BackupBook.shelf().change { $0.edit(account) { $0.server = Self.server } }
+        await BackupRunner.shared.endLeft(session)
+        XCTAssertEqual(try BackupBook.shelf().read()[account]?.left, [])
+        XCTAssertNil(SharedKeychain.load(left.name))
+        let old = ServerClient(server: Self.server, token: key.token)
+        let status = try await old.status(old.request("GET", "/api/auth/me"))
+        XCTAssertEqual(status, 401)
+    }
+
     func testAFileIsNotTakenWhileTheListIsOutOfReach() async throws {
         try Data("{\"rows\":[]}".utf8).write(to: list)
         try lock(true)
