@@ -67,7 +67,7 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
         BackupRunner.shared.startAutomatic()
         if let session {
             UploadRunner.shared.opened(session)
-            Task { await BackupRunner.shared.endLeft(session) }
+            BackupRunner.shared.tryLeft(session)
         }
     }
 

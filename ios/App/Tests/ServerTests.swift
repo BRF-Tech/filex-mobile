@@ -1174,6 +1174,69 @@ final class UploadListTests: XCTestCase {
         XCTAssertEqual(status, 401)
     }
 
+    /// The names of the keys kept to be ended later, as the Keychain has them.
+    private func leftKeys() throws -> Set<String> {
+        let all: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "sh.brf.filex.shared",
+                                  kSecAttrAccessGroup as String: AppGroup.id, kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
+        var found: CFTypeRef?
+        let status = SecItemCopyMatching(all as CFDictionary, &found)
+        if status == errSecItemNotFound { return [] }
+        XCTAssertEqual(status, errSecSuccess)
+        let rows = try XCTUnwrap(found as? [[String: Any]])
+        return Set(rows.compactMap { $0[kSecAttrAccount as String] as? String }.filter { $0.hasPrefix("left.") })
+    }
+
+    /// Signed out while the server was being asked: no entry names the key, so it does not stay in the Keychain either.
+    func testALeftKeyIsNotKeptForAnAccountThatIsGone() async throws {
+        let account = "http://127.0.0.1:1|" + UUID().uuidString, token = "left-" + UUID().uuidString
+        let before = try leftKeys()
+        XCTAssertFalse(BackupRunner.keepLeft(account, token: token, id: 7))
+        XCTAssertEqual(try leftKeys(), before)
+        XCTAssertNil(try BackupBook.shelf().current()[account])
+
+        try BackupBook.shelf().change { $0.put(BackupAccount(account: account, server: "http://127.0.0.1:1", folder: folder)) }
+        XCTAssertTrue(BackupRunner.keepLeft(account, token: token, id: 7))
+        let left = try XCTUnwrap(try BackupBook.shelf().current()[account]?.left?.first)
+        XCTAssertEqual(SharedKeychain.load(left.name), Data(token.utf8))
+        // Signing out leaves nothing of it.
+        _ = await BackupRunner.shared.forget(account, token: nil)
+        XCTAssertNil(SharedKeychain.load(left.name))
+        XCTAssertNil(try BackupBook.shelf().current()[account])
+    }
+
+    /// The settings are looked at while the server takes its time over the key that is left: nobody waits, and the page hears how it ended.
+    func testALeftKeyIsTriedBehindTheSettings() async throws {
+        let gate = Notes()
+        gate.away = true
+        let between = try await Between(Self.server) { ask, pass in
+            gate.count(ask.path, ask.method)
+            if ask.method == "DELETE" { for _ in 0..<200 where gate.away { try await Task.sleep(nanoseconds: 100_000_000) } }
+            return try await pass()
+        }
+        defer { between.stop() }
+        let session = self.session(between), account = session.account
+        let key = try await client.mint(label: "ios tests backup", verbs: "read,write", folder: folder)
+        try BackupBook.shelf().change { $0.put(BackupAccount(account: account, server: between.address, folder: folder, enabled: false)) }
+        defer { _ = try? BackupBook.shelf().change { $0.drop(account) } }
+        XCTAssertTrue(BackupRunner.keepLeft(account, token: key.token, id: key.id))
+        let left = try XCTUnwrap(try BackupBook.shelf().current()[account]?.left?.first)
+
+        let told = expectation(forNotification: BackupRunner.changed, object: nil) { $0.object as? String == account }
+        let plugin = await MainActor.run { FilexNativePlugin() }
+        let from = Date(), state = try await plugin.lookAtBackup(account, session)
+        XCTAssertLessThan(Date().timeIntervalSince(from), 10, "the server is not waited for")
+        XCTAssertEqual(state["keyLeft"] as? Bool, true)
+        XCTAssertEqual(try BackupBook.shelf().current()[account]?.left, [left], "it has not answered yet")
+        gate.away = false
+        await fulfillment(of: [told], timeout: 60)
+        let after = try await plugin.lookAtBackup(account, session)
+        XCTAssertEqual(after["keyLeft"] as? Bool, false)
+        XCTAssertNil(SharedKeychain.load(left.name))
+        let old = ServerClient(server: Self.server, token: key.token)
+        let status = try await old.status(old.request("GET", "/api/auth/me"))
+        XCTAssertEqual(status, 401)
+    }
+
     func testAFileIsNotTakenWhileTheListIsOutOfReach() async throws {
         try Data("{\"rows\":[]}".utf8).write(to: list)
         try lock(true)

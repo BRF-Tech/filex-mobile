@@ -70,7 +70,7 @@ export interface BackupState extends BackupSettings {
   pending: number;
   uploaded: number;
   failed: number;
-  /** A key it no longer uses is still valid on the server, which was away; tried again whenever the state is asked for. */
+  /** A key it no longer uses is still valid on the server, which was away; tried again whenever the state is asked for, and `backupState` says how that ended. */
   keyLeft?: boolean;
   /** Whose state it is (the event says it too). */
   accountId?: string;

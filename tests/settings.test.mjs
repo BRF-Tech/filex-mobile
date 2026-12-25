@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false }, appType: 'custom' });
 after(() => vite.close());
-const { backupWords, pushWords, refusalWords } = await vite.ssrLoadModule('/src/settings.ts');
+const { backupWords, pushWords, refusalWords, withHeard } = await vite.ssrLoadModule('/src/settings.ts');
 const { s } = await vite.ssrLoadModule('/src/strings.ts');
 
 const backup = (over = {}) => ({
@@ -26,6 +26,14 @@ test('the backup says what it is at', () => {
   assert.equal(words({ state: 'error', pending: 2 }), s.backupError);
   assert.equal(words({ access: 'none', state: 'waiting' }), s.backupNoAccess);
   assert.equal(words({ access: 'some', failed: 1 }), `${s.backupDone('t5')} ${s.backupFailed(1)} ${s.backupSome}`);
+});
+
+test('a key that ended before the settings were on the screen is not said to be left', () => {
+  const asked = backup({ keyLeft: true, pending: 2 });
+  assert.deepEqual(withHeard(asked, backup({ keyLeft: false, pending: 9 })), { ...asked, keyLeft: false });
+  assert.deepEqual(withHeard(asked, backup({ keyLeft: true })), asked);
+  assert.equal(withHeard(asked, null), asked, 'nothing was heard');
+  assert.equal(withHeard(null, asked), null, 'a build without the backup');
 });
 
 test('notifications that cannot come say why', () => {

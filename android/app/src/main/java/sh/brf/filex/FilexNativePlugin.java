@@ -695,7 +695,7 @@ public class FilexNativePlugin extends Plugin {
                 folders().know(account, base);
                 folders().signedIn(account);
                 uploads().opened(account, token);
-                backups().opened(account, token);
+                backups().tryLeft(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -749,7 +749,7 @@ public class FilexNativePlugin extends Plugin {
                 push().opened(account, base, token);
                 folders().know(account, base);
                 uploads().opened(account, token);
-                backups().opened(account, token);
+                backups().tryLeft(account, token);
                 offline.activate(account);
                 folders().getLock().opened(account);
                 folders().rootsChanged();
@@ -1312,8 +1312,10 @@ public class FilexNativePlugin extends Plugin {
         Open now = openFor(call);
         String base = server;
         folderCall(call, "backup unavailable", () -> {
-            if (now != null) backups().endLeft(account, now.token());
-            return backups().state(account, base, now == null ? null : now.token());
+            JSObject state = backups().state(account, base, now == null ? null : now.token());
+            // Not waited for: a server that is away takes its time. The event says how it ended.
+            if (now != null) backups().tryLeft(account, now.token());
+            return state;
         });
     }
 

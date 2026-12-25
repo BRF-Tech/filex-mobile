@@ -7,6 +7,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -156,6 +157,60 @@ class KeyRaceTest {
             assertEquals(emptyList<Long>(), sync.keys.pins(id.value))
         } finally {
             away.set(false)
+            runCatching { sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    /** The settings are looked at while the server takes its time over the key that is left: nobody waits, and the page hears how it ended. */
+    @Test
+    fun aLeftKeyIsTriedBehindTheSettings() {
+        val person = Person.create("backupslow")
+        val away = AtomicBoolean()
+        val hold = AtomicBoolean()
+        val asked = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        val asks = AtomicInteger()
+        val server = between { request, pass ->
+            if (away.get()) return@between MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+            if (hold.get() && request.method == "DELETE") {
+                asks.incrementAndGet()
+                asked.countDown()
+                answer.await(60, TimeUnit.SECONDS)
+            }
+            pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        val center = BackupCenter.get(DeviceEnv.context)
+        val before = center.listener
+        try {
+            val on = BackupSettings(enabled = true, folder = "${person.storage}://${unique("dt-slow")}")
+            center.set(account, address, person.token, on)
+            val id = requireNotNull(sync.accountId(account))
+            val key = requireNotNull(sync.keys.read(id.value, BackupCenter.KEY_SLOT, address)).token
+            away.set(true)
+            center.set(account, address, person.token, on.copy(enabled = false))
+            hold.set(true)
+            away.set(false)
+
+            val ended = CountDownLatch(1)
+            center.listener = { if (it.getString("accountId") == account && !it.getBoolean("keyLeft")) ended.countDown() }
+            center.tryLeft(account, person.token)
+            assertTrue("it is tried", asked.await(30, TimeUnit.SECONDS))
+            assertTrue("the server has not answered", center.state(account).getBoolean("keyLeft"))
+            center.tryLeft(account, person.token)
+            assertFalse("it is not said to have ended", ended.await(2, TimeUnit.SECONDS))
+            assertEquals("a second look asks no second time", 1, asks.get())
+
+            answer.countDown()
+            assertTrue("the page hears that it ended", ended.await(30, TimeUnit.SECONDS))
+            assertFalse(center.state(account).getBoolean("keyLeft"))
+            assertEquals(401, refusal(key))
+        } finally {
+            answer.countDown()
+            away.set(false)
+            center.listener = before
             runCatching { sync.forget(account, person.token) }
             server.shutdown()
         }

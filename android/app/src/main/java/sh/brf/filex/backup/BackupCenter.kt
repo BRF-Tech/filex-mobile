@@ -48,6 +48,7 @@ class BackupCenter private constructor(private val context: Context) {
     private val store get() = BackgroundStore.get(context)
     private val prefs = PrefsStore(context, "filex.backup")
     private val running = HashSet<String>()
+    private val ending = HashSet<String>()
     private var lastTold = 0L
 
     /** The page's listener (the plugin), while there is a page. */
@@ -282,11 +283,16 @@ class BackupCenter private constructor(private val context: Context) {
         return sync.keys.pins(id.value).any { it in FolderSync.NEW_KEYS }
     }
 
-    /** The account was opened in the app. */
-    fun opened(account: String, token: String) {
-        if (prefs.get("left|$account") == null) return
+    /** The account was opened in the app, or its settings are looked at: [endLeft] on a thread of its own, one at a time; the page hears how it ended. */
+    fun tryLeft(account: String, token: String) {
+        if (prefs.get("left|$account") == null || !synchronized(ending) { ending.add(account) }) return
         thread(name = "filex-backup-key") {
-            runCatching { endLeft(account, token) }.onFailure { Log.i("filex-backup", "a key is still left: ${it.javaClass.simpleName}") }
+            try {
+                runCatching { endLeft(account, token) }.onFailure { Log.i("filex-backup", "a key is still left: ${it.javaClass.simpleName}") }
+            } finally {
+                synchronized(ending) { ending.remove(account) }
+            }
+            runCatching { tell(account, always = true) }
         }
     }
 

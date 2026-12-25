@@ -30,6 +30,10 @@ export function backupWords(state: BackupState, when: (ms: number) => string): s
   return [now, state.failed > 0 ? s.backupFailed(state.failed) : '', state.access === 'some' ? s.backupSome : '', left].filter(Boolean).join(' ');
 }
 
+/** `asked`, unless the event said meanwhile how it went with the key that was left: that ends behind the answer. */
+export const withHeard = (asked: BackupState | null, heard: BackupState | null): BackupState | null =>
+  (asked && heard ? { ...asked, keyLeft: heard.keyLeft } : asked);
+
 /** Why notifications are not coming, or the app that brings them. */
 export function pushWords(state: PushState): string {
   switch (state.reason) {
@@ -62,6 +66,8 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
   let push: PushState | null = null;
   let sync: SyncOptions | null = null;
   let files: FilesAppState | null = null;
+  /** The last event of the open account since `look` or `open` asked. */
+  let heard: BackupState | null = null;
   let busy = false;
   let wired = false;
 
@@ -142,6 +148,12 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     backup = await FilexNative.setBackup({ accountId, enabled, folder, wifiOnly, chargingOnly, includeVideos });
   });
 
+  async function look(accountId: string): Promise<BackupState | null> {
+    heard = null;
+    const asked = await FilexNative.getBackup({ accountId });
+    return withHeard(asked, heard);
+  }
+
   function wire(): void {
     wired = true;
     const on = (id: string, fn: (checked: boolean) => void) => box(id).addEventListener('change', () => fn(box(id).checked));
@@ -159,7 +171,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     });
     $('set-backup-now').addEventListener('click', () => void change(async (accountId) => {
       await FilexNative.backupNow({ accountId });
-      backup = await FilexNative.getBackup({ accountId });
+      backup = await look(accountId);
     }));
     on('set-push-on', (enabled) => void change(async (accountId) => {
       push = await FilexNative.setPush({ accountId, enabled });
@@ -177,13 +189,15 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     }));
     on('set-wifi', (wifiOnly) => void change(async (accountId) => {
       sync = await FilexNative.setSyncOptions({ wifiOnly });
-      backup = await FilexNative.getBackup({ accountId }).catch(() => backup);
+      backup = await look(accountId).catch(() => backup);
     }));
     void FilexNative.addListener('backupState', (state) => {
-      if (busy || !backup || $('settings-sheet').hidden) return;
       if (state.accountId && state.accountId !== host.account()) return;
+      heard = state;
+      if (!backup || $('settings-sheet').hidden) return;
       backup = { ...backup, ...state };
-      paint();
+      // A change under way paints when it is through.
+      if (!busy) paint();
     });
   }
 
@@ -194,6 +208,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
     if (!accountId || !hasNative()) return;
     if (!wired) wire();
     $('settings-error').textContent = '';
+    heard = null;
     // A build without one of them refuses the call: that part stays hidden.
     [backup, push, sync, files] = await Promise.all([
       FilexNative.getBackup({ accountId }).catch(() => null),
@@ -202,6 +217,7 @@ export function mountSettings(host: Host): { open: () => Promise<void>; close: (
       FilexNative.getFilesApp({ account: accountId }).catch(() => null),
     ]);
     if (host.account() !== accountId) return;
+    backup = withHeard(backup, heard);
     paint();
     $('settings-sheet').hidden = false;
     $('settings-body').scrollTop = 0;

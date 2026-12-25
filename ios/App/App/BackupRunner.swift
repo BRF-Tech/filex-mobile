@@ -10,6 +10,8 @@ actor BackupRunner {
     static let changed = Notification.Name("filex.backup")
 
     private var running: [String: Task<Bool, Never>] = [:]
+    /// Accounts whose left keys are being tried just now.
+    private var ending = Set<String>()
 
     nonisolated func startAutomatic() {
         Task {
@@ -155,18 +157,36 @@ actor BackupRunner {
     }
 
     /// A key the server has not ended, as it was away: kept to be tried again (`endLeft`), and the settings say so until then.
-    static func keepLeft(_ account: String, token: String?, id: Int64?) {
+    /// False when it could not be: also when the account was signed out meanwhile, and nothing would name the key any more.
+    @discardableResult
+    static func keepLeft(_ account: String, token: String?, id: Int64?) -> Bool {
         let key = BackupAccount.LeftKey(name: "left." + UUID().uuidString, id: id)
         do {
             if let token { try SharedKeychain.save(Data(token.utf8), as: key.name) }
-            try BackupBook.shelf().change { $0.edit(account) { $0.left = ($0.left ?? []) + [key] } }
-        } catch { SharedKeychain.delete(key.name) }
+            try BackupBook.shelf().change {
+                guard $0[account] != nil else { throw CocoaError(.fileNoSuchFile) }
+                $0.edit(account) { $0.left = ($0.left ?? []) + [key] }
+            }
+            return true
+        } catch {
+            SharedKeychain.delete(key.name)
+            AppGroup.log.error("a backup key the server did not end could not be kept: \(String(describing: error), privacy: .public)")
+            return false
+        }
     }
 
-    /// The account's key is at hand: what is left is tried again.
+    /// The same as `endLeft`, and nobody waits for it: a server that is away takes its time.
+    nonisolated func tryLeft(_ session: FilexNativePlugin.Session) { Task { await endLeft(session) } }
+
+    /// The account's key is at hand: what is left is tried again, and the page hears how it ended.
     func endLeft(_ session: FilexNativePlugin.Session) async {
-        guard let shelf = try? BackupBook.shelf(), let entry = try? shelf.current()[session.account] else { return }
-        for key in entry.left ?? [] {
+        guard let shelf = try? BackupBook.shelf(), let entry = try? shelf.current()[session.account],
+              let left = entry.left, !left.isEmpty, ending.insert(session.account).inserted else { return }
+        defer {
+            ending.remove(session.account)
+            Self.tell(session.account)
+        }
+        for key in left {
             let token: String?
             // Out of reach is not gone.
             do { token = try SharedKeychain.find(key.name).map { String(decoding: $0, as: UTF8.self) } } catch { continue }
@@ -189,10 +209,11 @@ actor BackupRunner {
         let key = SharedKeychain.load(entry.keyName).map { String(decoding: $0, as: UTF8.self) }
         let outcome = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: entry.keyId, accountToken: token)
         try shelf.change { $0.edit(account) { $0.enabled = false; $0.keyId = nil; $0.state = "idle" } }
-        if !leaving, outcome != .revoked, key != nil || entry.keyId != nil { Self.keepLeft(account, token: key, id: entry.keyId) }
+        var kept = true
+        if !leaving, outcome != .revoked, key != nil || entry.keyId != nil { kept = Self.keepLeft(account, token: key, id: entry.keyId) }
         await Self.switchExtension()
         Self.tell(account)
-        return outcome
+        return kept ? outcome : .failed
     }
 
     func forget(_ account: String, token: String?) async -> ServerClient.Revocation? {
@@ -203,14 +224,25 @@ actor BackupRunner {
             _ = await FolderDomains.revoke(server: entry.server, key: entry.keyName, keyId: nil, accountToken: token)
             outcome = .failed
         }
-        if let entry = try? BackupBook.shelf().current()[account] {
-            for key in entry.left ?? [] {
-                let ended = await FolderDomains.revoke(server: entry.server, key: key.name, keyId: key.id, accountToken: token)
-                if ended != .revoked { outcome = .failed }
-            }
+        let known = try? BackupBook.shelf().current()[account]
+        let server = known?.server ?? BackupAccount.server(of: account), left = known?.left ?? []
+        for key in left {
+            let ended = await FolderDomains.revoke(server: server, key: key.name, keyId: key.id, accountToken: token)
+            if ended != .revoked { outcome = .failed }
         }
         try? BackupLedger().forget(account)
-        do { try BackupBook.shelf().change { $0.drop(account) } } catch { return .failed }
+        // One that was kept while the others were being ended goes too: nothing names it once the entry is gone.
+        var late: [BackupAccount.LeftKey] = []
+        do {
+            late = try BackupBook.shelf().change { book in
+                defer { book.drop(account) }
+                return (book[account]?.left ?? []).filter { !left.contains($0) }
+            }
+        } catch { return .failed }
+        for key in late {
+            let ended = await FolderDomains.revoke(server: server, key: key.name, keyId: key.id, accountToken: token)
+            if ended != .revoked { outcome = .failed }
+        }
         return outcome
     }
 }
@@ -252,9 +284,15 @@ extension FilexNativePlugin {
     @objc func getBackup(_ call: CAPPluginCall) {
         answer(call) { [self] in
             let account = call.getString("accountId") ?? ""
-            if let session, session.account == account { await BackupRunner.shared.endLeft(session) }
-            return try await backupState(account)
+            return try await lookAtBackup(account, session.flatMap { $0.account == account ? $0 : nil })
         }
+    }
+
+    /// The state as it is now. A key the server has not ended is tried again behind it: `backupState` says how that ended.
+    func lookAtBackup(_ account: String, _ session: Session?) async throws -> [String: Any] {
+        let state = try await backupState(account)
+        if let session { BackupRunner.shared.tryLeft(session) }
+        return state
     }
 
     @objc func backupNow(_ call: CAPPluginCall) {
