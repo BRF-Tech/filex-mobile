@@ -1037,9 +1037,19 @@ final class UpdateTests: XCTestCase {
         _ = try await URLSession(configuration: .ephemeral).data(from: url)
     }
 
+    /// Seconds after the app was installed again iOS may drop a call to its file service (4097): asked again.
+    private func root(_ folder: KeptFolder) async throws -> URL {
+        let manager = try XCTUnwrap(FolderDomains.manager(folder)), end = Date().addingTimeInterval(30)
+        while true {
+            do { return try await manager.getUserVisibleURL(for: .rootContainer) } catch let error as CocoaError where error.code == .xpcConnectionInterrupted && Date() < end {
+                print("iOS dropped the call, asking again")
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
     private func inPlace<T>(_ folder: KeptFolder, _ work: (URL) throws -> T) async throws -> T {
-        let manager = try XCTUnwrap(FolderDomains.manager(folder))
-        let root = try await manager.getUserVisibleURL(for: .rootContainer)
+        let root = try await self.root(folder)
         let scoped = root.startAccessingSecurityScopedResource()
         defer { if scoped { root.stopAccessingSecurityScopedResource() } }
         return try work(root)
