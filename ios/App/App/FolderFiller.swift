@@ -62,33 +62,66 @@ actor FolderFiller {
     }
 
     /// How many files of a place are only on this phone; nil when there may be more than could be looked at.
-    /// ⚠ Folders iOS has not listed here yet are left out: nothing in them is only here, and looking into them would list a whole server.
-    static func unsent(_ domain: NSFileProviderDomain, within seconds: UInt64 = 10) async -> Int? {
-        let look = Task { () -> Int? in
+    static func unsent(_ domain: NSFileProviderDomain, within seconds: UInt64 = 15) async -> Int? {
+        let work = Task { () -> Int? in
             guard let root = try? await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else { return nil }
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }
-            var folders = [root], count = 0, complete = true
-            while let next = folders.popLast() {
-                guard !Task.isCancelled, let entries = await read(next, { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.isDirectoryKey]) }) else {
-                    complete = false
-                    continue
-                }
-                for var entry in entries where entry.lastPathComponent != ".Trash" {
-                    entry.removeAllCachedResourceValues()
-                    let state = try? entry.resourceValues(forKeys: [.isDirectoryKey, .ubiquitousItemIsUploadedKey])
-                    if state?.isDirectory == true {
-                        if isListed(entry) { folders.append(entry) }
-                    } else if let sent = state?.ubiquitousItemIsUploaded {
-                        if !sent { count += 1 }
-                    } else { complete = false }
-                }
-            }
-            return count > 0 || complete ? count : nil
+            return await settled { await look(root) }
         }
-        let limit = Task { try await Task.sleep(nanoseconds: seconds * 1_000_000_000); look.cancel() }
+        let limit = Task { try await Task.sleep(nanoseconds: seconds * 1_000_000_000); work.cancel() }
         defer { limit.cancel() }
-        return await look.value
+        return await work.value
+    }
+
+    /// What one look at a place found. `isFresh`: something in it changed moments ago.
+    struct Seen: Equatable { var count = 0, isComplete = true, isFresh = false }
+
+    /// ⚠ iOS calls a file that was just written "uploaded" until it has taken note of it: where
+    /// something changed moments ago, none is only an answer once it still is a little later.
+    static func settled(within seconds: TimeInterval = freshFor, every pause: TimeInterval = 0.3, _ look: () async -> Seen) async -> Int? {
+        let end = Date().addingTimeInterval(seconds)
+        var isFirst = true
+        while true {
+            let seen = await look()
+            if seen.count > 0 { return seen.count }
+            guard seen.isComplete else { return nil }
+            guard seen.isFresh, isFirst || Date() < end else { return 0 }
+            isFirst = false
+            do { try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) } catch { return nil }
+        }
+    }
+
+    static let freshFor: TimeInterval = 5
+
+    /// Whether the file was written, put here or renamed moments ago. Its own date does not say: a copy keeps the old one.
+    static func isFresh(_ file: URL, now: Date = Date()) -> Bool {
+        var found = stat()
+        guard lstat(file.path, &found) == 0 else { return false }
+        let age = now.timeIntervalSince1970 - Double(found.st_ctimespec.tv_sec) - Double(found.st_ctimespec.tv_nsec) / 1_000_000_000
+        return abs(age) < freshFor
+    }
+
+    /// ⚠ Folders iOS has not listed here yet are left out: nothing in them is only here, and looking into them would list a whole server.
+    static func look(_ root: URL) async -> Seen {
+        var folders = [root], seen = Seen()
+        while let next = folders.popLast() {
+            guard !Task.isCancelled, let entries = await read(next, { try FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.isDirectoryKey]) }) else {
+                seen.isComplete = false
+                continue
+            }
+            for var entry in entries where entry.lastPathComponent != ".Trash" {
+                entry.removeAllCachedResourceValues()
+                if isFresh(entry) { seen.isFresh = true }
+                let state = try? entry.resourceValues(forKeys: [.isDirectoryKey, .ubiquitousItemIsUploadedKey])
+                if state?.isDirectory == true {
+                    if isListed(entry) { folders.append(entry) }
+                } else if let sent = state?.ubiquitousItemIsUploaded {
+                    if !sent { seen.count += 1 }
+                } else { seen.isComplete = false }
+            }
+        }
+        return seen
     }
 
     /// False for a folder of which only the name is here. ⚠ Not its download status: that one may

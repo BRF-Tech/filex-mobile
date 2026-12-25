@@ -1051,6 +1051,44 @@ final class PlaceTests: XCTestCase {
         XCTAssertNil(FolderDomains.together([0, nil]))
     }
 
+    /// A file written a moment ago still counts as sent: "none" is asked again before it is believed.
+    func testNoneIsAskedAgainWhileSomethingIsFresh() async {
+        func answer(_ looks: [FolderFiller.Seen], within seconds: TimeInterval = 5) async -> (Int?, Int) {
+            var asked = 0
+            let said = await FolderFiller.settled(within: seconds, every: 0.01) {
+                asked += 1
+                return looks[min(asked, looks.count) - 1]
+            }
+            return (said, asked)
+        }
+        let quiet = FolderFiller.Seen(), fresh = FolderFiller.Seen(isFresh: true)
+        var got = await answer([quiet])
+        XCTAssertEqual(got.0, 0)
+        XCTAssertEqual(got.1, 1, "nothing changed: no wait")
+        got = await answer([fresh, fresh, FolderFiller.Seen(count: 2, isFresh: true)])
+        XCTAssertEqual(got.0, 2)
+        got = await answer([fresh, fresh, quiet])
+        XCTAssertEqual(got.0, 0)
+        XCTAssertEqual(got.1, 3)
+        got = await answer([fresh], within: 0.1)
+        XCTAssertEqual(got.0, 0, "it ends")
+        got = await answer([fresh, quiet], within: 0)
+        XCTAssertEqual(got.1, 2, "also a slow first look is followed by another")
+        got = await answer([fresh, FolderFiller.Seen(isComplete: false)])
+        XCTAssertNil(got.0)
+    }
+
+    /// A copy keeps its old date, and is new here all the same.
+    func testACopyWithAnOldDateIsFresh() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("x".utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: file.path)
+        XCTAssertTrue(FolderFiller.isFresh(file))
+        XCTAssertFalse(FolderFiller.isFresh(file, now: Date().addingTimeInterval(60)))
+        XCTAssertFalse(FolderFiller.isFresh(file.appendingPathExtension("none")))
+    }
+
     /// iOS that drops it every time is not asked for ever.
     func testAPlaceLostAgainAndAgainIsLeft() async throws {
         let (folder, domain) = try await self.folder()
@@ -1125,12 +1163,30 @@ final class UpdateTests: XCTestCase {
         try await server(away: true)
         // Beside a file that is not here: the folder itself may then count as not downloaded.
         try await write(Self.deep, folder)
-        let below = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 0 }
-        XCTAssertTrue(below, "a change in a folder of the folder")
+        let below = await FolderDomains.pending(folder)
+        XCTAssertGreaterThan(below ?? 0, 0, "a change in a folder of the folder, asked for right after it was made")
         try await tell("changed", folder)
         try await write(Self.name, folder)
         let both = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 1 }
         XCTAssertTrue(both, "the changes wait for the server")
+        try await measure(folder)
+    }
+
+    /// How long iOS calls a new file sent without a connection, for the log: `FolderFiller.freshFor` has to cover it.
+    private func measure(_ folder: KeptFolder) async throws {
+        for turn in 1...3 {
+            let root = try await self.root(folder)
+            let scoped = root.startAccessingSecurityScopedResource()
+            defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+            let before = await FolderFiller.look(root).count
+            try await write("measured-\(turn).txt", folder)
+            let start = Date()
+            let seen = try await within(60) { await FolderFiller.look(root).count > before }
+            let lag = Date().timeIntervalSince(start)
+            print("UNSENT \(turn): seen=\(seen) after \(lag) s, of \(before) before")
+            XCTAssertTrue(seen)
+            XCTAssertLessThan(lag, FolderFiller.freshFor, "longer than a new file counts as fresh")
+        }
     }
 
     private static let deep = "Deep/unsent.txt"
