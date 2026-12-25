@@ -76,6 +76,10 @@
         <item quantity="one"><xliff:g id="n">%1$d</xliff:g> file could not be uploaded. Open filex and upload it again.</item>
         <item quantity="other"><xliff:g id="n">%1$d</xliff:g> files could not be uploaded. Open filex and upload them again.</item>
     </plurals>
+    <plurals name="upload_key_text">
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> file is still on this phone: the server no longer accepts its key. Open its account in filex, or sign in again, and it goes on.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> files are still on this phone: the server no longer accepts their key. Open their account in filex, or sign in again, and they go on.</item>
+    </plurals>
     <string name="upload_public_problem">An upload needs you</string>
     <!-- Android 17's local network permission, missing for work in the background (LocalNetwork). -->
     <string name="local_network_title">filex cannot reach your server</string>

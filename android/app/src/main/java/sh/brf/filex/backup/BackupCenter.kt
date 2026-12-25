@@ -148,7 +148,9 @@ class BackupCenter private constructor(private val context: Context) {
             ?: throw FolderSyncException("failed", "not a folder path")
         val id = sync.ensureAccount(account, server, token, since = since)
         var minted: FolderCredentials.Minted? = null
-        if (!before.enabled || before.folder != folder.toString() || sync.keys.read(id.value, KEY_SLOT, server) == null) {
+        val key = sync.keys.read(id.value, KEY_SLOT, server)
+        // The same folder saved again: a key the server ended gets a new one.
+        if (!before.enabled || before.folder != folder.toString() || key == null || sync.credentials.isRefused(server, key.token)) {
             prepare(server, token, folder)
             dropKey(id, server, token)
             val label = FolderCredentials.label(Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "camera backup")

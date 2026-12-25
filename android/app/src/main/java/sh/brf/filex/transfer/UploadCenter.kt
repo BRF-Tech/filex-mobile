@@ -11,10 +11,12 @@ import android.util.Log
 import com.getcapacitor.JSObject
 import io.github.mgarmash.filex.api.FilexApiException
 import io.github.mgarmash.filex.api.FilexClient
+import io.github.mgarmash.filex.model.AccountId
 import io.github.mgarmash.filex.model.RemotePath
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -48,6 +50,9 @@ class UploadCenter private constructor(private val context: Context) {
 
     /** Held while a batch gets its key and its rows, so no sweep takes the key in between. */
     private val keys = Mutex()
+
+    /** Account and slot of the keys the server turned down: tried again once they are renewed, not each time the app comes to the front. */
+    private val turnedDown = ConcurrentHashMap.newKeySet<Pair<String, Long>>()
     private val background = Executors.newSingleThreadExecutor()
 
     /** The page's listener (the plugin), while there is a page. */
@@ -130,12 +135,13 @@ class UploadCenter private constructor(private val context: Context) {
         val id = sync.ensureAccount(account, server, token, since = since)
         sweepKeys(account, token)
         val taken = keys.withLock {
-            val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() && sync.keys.read(id.value, it.slot, server) != null }?.slot
+            val slot = store.uploadsOf(account).firstOrNull { it.folder == folder.toString() }?.slot
+                ?.also { renewKey(account, it, folder, server, token, since) }
                 ?: run {
-                    val free = (sync.keys.pins(id.value).minOrNull() ?: 0L).coerceAtMost(FIRST_SLOT + 1) - 1
-                    val label = FolderCredentials.label(android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "upload")
-                    val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder), KEY_DAYS)
-                    sync.whileSignedIn(account, since, server, token, minted) { sync.keys.put(id.value, free, server, minted.token, minted.id) }
+                    // ⚠ Also below what waits without a key: under another folder's it would be refused for good.
+                    val used = sync.keys.pins(id.value) + store.uploadsOf(account).map { it.slot }
+                    val free = (used.minOrNull() ?: 0L).coerceAtMost(FIRST_SLOT + 1) - 1
+                    mintKey(account, id, free, folder, server, token, since)
                     free
                 }
             // Taking them can last (a cloud document is copied): sign-out does not wait for that.
@@ -154,6 +160,42 @@ class UploadCenter private constructor(private val context: Context) {
         JSObject().put("started", taken.size)
     }
 
+    private suspend fun mintKey(account: String, id: AccountId, slot: Long, folder: RemotePath, server: String, token: String, since: Int) {
+        val label = FolderCredentials.label(android.os.Build.MODEL.orEmpty().ifEmpty { "Android" }, folder, "upload")
+        val minted = sync.credentials.mint(server, token, folder, label, FolderCredentials.uploadScopes(folder), KEY_DAYS)
+        sync.whileSignedIn(account, since, server, token, minted) { sync.keys.put(id.value, slot, server, minted.token, minted.id) }
+    }
+
+    /**
+     * A new key where the server no longer takes the one files wait under (a password change that signs the
+     * phones out ends it), or where there is none. With [keys] held. True when what waited there can go on.
+     */
+    private suspend fun renewKey(account: String, slot: Long, folder: RemotePath, server: String, token: String, since: Int): Boolean {
+        val id = sync.accountId(account) ?: return false
+        val key = sync.keys.read(id.value, slot, server)
+        val isOver = key == null || sync.credentials.isRefused(server, key.token)
+        if (isOver) mintKey(account, id, slot, folder, server, token, since)
+        return turnedDown.remove(account to slot) || isOver
+    }
+
+    private suspend fun renewKeys(account: String, token: String, since: Int) {
+        val server = serverOf(account) ?: return
+        var goesOn = false
+        keys.withLock {
+            for (row in store.uploadsOf(account).distinctBy { it.slot }) {
+                try {
+                    if (renewKey(account, row.slot, RemotePath.parse(row.folder), server, token, since)) goesOn = true
+                } catch (error: FolderSyncException) {
+                    Log.i(TAG, "no new key for what waits: ${error.code}")
+                }
+            }
+        }
+        if (!goesOn) return
+        notifier.outcomeGone(OUTCOME)
+        // Also when a run is going on: it does not try again what was turned down.
+        UploadSchedule.start(context, store.uploads().sumOf { it.size })
+    }
+
     private fun refused(status: Int, error: Exception) = FolderSyncException(
         when (status) {
             401 -> "refused"
@@ -164,10 +206,17 @@ class UploadCenter private constructor(private val context: Context) {
         error.message ?: "HTTP $status",
     )
 
-    /** An older server lets only the account's own key revoke another: what a batch left behind goes when it is at hand. */
-    fun opened(account: String, token: String) = background.execute {
-        runCatching { runBlocking { sweepKeys(account, token) } }
-        runCatching { runBlocking { sync.sweepKeys(account, token) } }
+    /**
+     * The account is open. What waits under a key the server ended goes on with a new one. An older server lets
+     * only the account's own key revoke another: what a batch left behind goes now that it is at hand.
+     */
+    fun opened(account: String, token: String) {
+        val since = sync.signOuts(account)
+        background.execute {
+            runCatching { runBlocking { renewKeys(account, token, since) } }
+            runCatching { runBlocking { sweepKeys(account, token) } }
+            runCatching { runBlocking { sync.sweepKeys(account, token) } }
+        }
     }
 
     /** Whether a run is going on in this process. */
@@ -182,6 +231,8 @@ class UploadCenter private constructor(private val context: Context) {
         val left = store.uploads()
         if (left.isEmpty()) return false
         if (left.map { it.account }.distinct().all { account -> serverOf(account)?.let { LocalNetwork.blocked(context, it) } == true }) return true
+        // Without a key it would only be turned down again: [opened] gets a new one.
+        if (left.all { it.account to it.slot in turnedDown }) return false
         if (!running.isLocked) UploadSchedule.start(context, left.sumOf { it.size })
         return false
     }
@@ -200,18 +251,21 @@ class UploadCenter private constructor(private val context: Context) {
      * again). Files for a server on a local network the app may not reach
      * (LocalNetwork) stay where they are and are not tried: [resume] takes
      * them up once the person has allowed it, or once the server is reached
-     * from another network (UploadSchedule.lookAgain). [show] gets the progress notification.
+     * from another network (UploadSchedule.lookAgain). ⚠ Nor are those whose
+     * key the server no longer takes, and they are not given up: the outbox
+     * may hold the only copy there is. [opened] gets them a new key. [show] gets the progress notification.
      */
     suspend fun drain(show: (Notification) -> Unit): Boolean = running.withLock {
         val later = HashSet<Long>()
         val held = HashMap<String, Boolean>()
+        val keyless = HashSet<Pair<String, Long>>()
         val senders = HashMap<Pair<String, Long>, Sender?>()
         var done = 0
         var failed = 0
         var lastShown = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
-            val left = store.uploads().filter { it.id !in later && held[it.account] != true }
+            val left = store.uploads().filter { it.id !in later && held[it.account] != true && it.account to it.slot !in keyless }
             val row = left.firstOrNull() ?: break
             if (held.getOrPut(row.account) { serverOf(row.account)?.let { LocalNetwork.stops(context, row.account, it) } ?: false }) continue
             val total = done + failed + left.size
@@ -228,17 +282,19 @@ class UploadCenter private constructor(private val context: Context) {
             val sender = senders.getOrPut(row.account to row.slot) { senderFor(row, folder) }
             var over = true
             try {
-                if (sender == null) throw SourceGoneException("no key for ${row.folder}")
                 val uri = Uri.parse(row.source)
                 val size = ContentSource.sizeOf(context.contentResolver, uri) ?: row.size
+                if (sender == null) throw ServerException(401, "no key for ${row.folder}")
                 sender.send(row.name, ContentSource(context.contentResolver, uri, size), row.source, row.modified) { progress(it) }
                 done++
             } catch (gone: SourceGoneException) {
                 failed++
             } catch (refused: ServerException) {
-                if (refused.status == 429 || refused.status >= 500) over = false else failed++
+                if (refused.status == 401) keyless.add(row.account to row.slot)
+                if (refused.status == 401 || refused.status == 429 || refused.status >= 500) over = false else failed++
             } catch (refused: FilexApiException) {
-                if (refused.status == 429 || (refused.status >= 500 && refused.status != 507)) over = false else failed++
+                if (refused.status == 401) keyless.add(row.account to row.slot)
+                if (refused.status == 401 || refused.status == 429 || (refused.status >= 500 && refused.status != 507)) over = false else failed++
             } catch (broken: IOException) {
                 // The network, or this one file? The server answering says which.
                 val reached = runCatching { sender?.look() }.isSuccess
@@ -251,16 +307,21 @@ class UploadCenter private constructor(private val context: Context) {
                 }
                 Log.i(TAG, "an upload stopped: ${broken.javaClass.simpleName}, server reached: $reached")
             }
-            if (over) drop(row) else later.add(row.id)
+            if (over) drop(row) else if (row.account to row.slot !in keyless) later.add(row.id)
         }
         if (done + failed > 0) sweepKeys(null, null)
         if (held.containsValue(true)) UploadSchedule.lookAgain(context)
         val waiting = later.isNotEmpty()
-        tell(done, done + failed + later.size, failed, active = waiting)
-        if (failed > 0) {
+        turnedDown.addAll(keyless)
+        val stopped = store.uploads().count { it.account to it.slot in keyless }
+        tell(done, done + failed + later.size + stopped, failed, active = waiting, refused = stopped)
+        if (failed > 0 || stopped > 0) {
+            val said = listOfNotNull(
+                if (stopped > 0) Words.count(context, R.plurals.upload_key_text, stopped) else null,
+                if (failed > 0) Words.count(context, R.plurals.upload_failed_text, failed) else null,
+            )
             notifier.outcome(
-                OUTCOME, Words.text(context, R.string.upload_failed_title),
-                Words.count(context, R.plurals.upload_failed_text, failed), R.string.upload_public_problem, needsPerson = true,
+                OUTCOME, Words.text(context, R.string.upload_failed_title), said.joinToString(" "), R.string.upload_public_problem, needsPerson = true,
             )
         } else if (done > 0 && !waiting && !visible) {
             notifier.outcome(
@@ -359,8 +420,8 @@ class UploadCenter private constructor(private val context: Context) {
         }
     }
 
-    private fun tell(done: Int, total: Int, failed: Int, active: Boolean) {
-        listener?.invoke(JSObject().put("active", active).put("done", done).put("total", total).put("failed", failed))
+    private fun tell(done: Int, total: Int, failed: Int, active: Boolean, refused: Int = 0) {
+        listener?.invoke(JSObject().put("active", active).put("done", done).put("total", total).put("failed", failed).put("refused", refused))
     }
 
     companion object {

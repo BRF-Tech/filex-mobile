@@ -120,6 +120,8 @@ export interface UploadState {
   done: number;
   total: number;
   failed: number;
+  /** Still on the phone: the server no longer accepts their key. They go on once the account is open again. */
+  refused?: number;
 }
 
 /** Notifications of one account while the app is closed. */

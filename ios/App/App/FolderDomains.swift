@@ -284,13 +284,67 @@ enum FolderDomains {
         }
     }
 
-    /// A key for each storage the server has now; those of storages that are gone end.
+    /// Whether the server turns the key under that name down, or this phone has none.
+    /// ⚠ A Keychain or a server out of reach says nothing about the key.
+    static func isRefused(_ name: String, server: String) async -> Bool {
+        let found: Data?
+        do { found = try SharedKeychain.find(name) } catch { return false }
+        guard let key = found else { return true }
+        return await ServerClient(server: server, token: String(decoding: key, as: UTF8.self)).isRefused()
+    }
+
+    /// A new key in the place of one the server no longer accepts, under its name: a password
+    /// change that signs the phones out ends every one. `write` notes its number, and says false
+    /// when nothing needs the key any more. True when there is a new one.
+    static func renewKey(_ name: String, _ use: String, verbs: String, folder: String, days: Int? = nil, device: String,
+                         _ session: FilexNativePlugin.Session, since: Int, _ write: (Int64?) throws -> Bool) async throws -> Bool {
+        let was = SharedKeychain.load(name)
+        guard await isRefused(name, server: session.server) else { return false }
+        let key = try await ServerClient(server: session.server, token: session.token)
+            .mint(label: KeyLabel.make(use, device: device, folder: folder), verbs: verbs, folder: folder, days: days)
+        let isKept = try await keep(key, session, since: since) { () -> Bool in
+            // Renewed by another call meanwhile: that one stands.
+            guard SharedKeychain.load(name) == was, try write(key.id) else { return false }
+            try SharedKeychain.save(Data(key.token.utf8), as: name)
+            return true
+        }
+        if !isKept { await giveBack(key, session) }
+        return isKept
+    }
+
+    /// New keys for the storages whose key the server no longer accepts. The place stays as it
+    /// is: taking it out would delete what was changed there and is not sent yet.
+    private static func renewKeys(_ place: ServerPlace, of names: [String], device: String, _ session: FilexNativePlugin.Session, since: Int) async throws -> ServerPlace {
+        let number = place.number
+        var isRenewed = false
+        for storage in place.storages where names.contains(storage.name) {
+            do {
+                let isNew = try await renewKey(storage.keyName, "files", verbs: "read,write,delete", folder: storage.name + "://", device: device, session, since: since) { id in
+                    try KeptFolders.shelf().change { (book: inout KeptFolders) -> Bool in
+                        guard var now = book.places.first(where: { $0.number == number }),
+                              let at = now.storages.firstIndex(where: { $0.keyName == storage.keyName }) else { return false }
+                        now.storages[at].keyId = id
+                        book.put(now)
+                        return true
+                    }
+                }
+                if isNew { isRenewed = true }
+            } catch ServerError.forbidden { /* Not this one; the others go on. */ }
+        }
+        guard isRenewed else { return place }
+        try? await NSFileProviderManager(for: domain(place, among: []))?.signalErrorResolved(NSFileProviderError(.notAuthenticated))
+        await wake(place)
+        return try KeptFolders.shelf().current().places.first { $0.number == number } ?? place
+    }
+
+    /// A key that works for each storage the server has now; those of storages that are gone end.
     static func fit(_ place: ServerPlace, _ session: FilexNativePlugin.Session, since: Int) async throws -> ServerPlace {
         let client = ServerClient(server: session.server, token: session.token)
         let names = try await client.storages()
-        if names == place.storages.map(\.name) { return place }
-        var place = place
         let device = await MainActor.run { FilexNativePlugin.deviceName }
+        var place = place
+        place = try await renewKeys(place, of: names, device: device, session, since: since)
+        if names == place.storages.map(\.name) { return place }
         for gone in place.storages where !names.contains(gone.name) {
             _ = await revoke(server: place.server, key: gone.keyName, keyId: gone.keyId, accountToken: session.token)
         }
@@ -485,6 +539,7 @@ extension FilexNativePlugin {
 
     func showServer(_ session: Session, since: Int) async throws -> [String: Any] {
         let shelf = try KeptFolders.shelf()
+        let isThere = try shelf.current().places.contains { $0.account == session.account }
         let place = try shelf.change { $0.place(account: session.account, server: session.server) }
         let domain = FolderDomains.domain(place, among: shelf.read().places)
         do {
@@ -492,6 +547,8 @@ extension FilexNativePlugin {
             try await FolderDomains.add(domain)
             try SignOuts.shared.keep(session.account, since: since) {}
         } catch {
+            // ⚠ One that was there stays: taking it out deletes what is not sent yet.
+            if isThere, !(error is SignOuts.Gone) { throw error }
             let made = shelf.read().places.first { $0.number == place.number } ?? place
             _ = try? await FolderDomains.remove(made, accountToken: session.token)
             throw error

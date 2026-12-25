@@ -14,6 +14,8 @@ import java.security.SecureRandom
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -22,6 +24,7 @@ import org.junit.runner.RunWith
 import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.backup.BackupSettings
 import sh.brf.filex.sync.FolderSyncException
+import sh.brf.filex.sync.Revocation
 import sh.brf.filex.transfer.BackgroundStore
 
 /**
@@ -130,6 +133,28 @@ class BackupTest {
         }
         // Signed out: no longer on, and the key is gone.
         assertEquals("off", state(person).getString("state"))
+    }
+
+    /** The server ended the backup's key: saving the same folder again gets a new one. */
+    @Test
+    fun savingTheSameFolderAgainGetsANewKey() {
+        val person = Person.create("backupkey")
+        try {
+            val folder = RemotePath(person.storage, unique("Camera"))
+            turnOn(person, folder)
+            val sync = DeviceEnv.sync
+            val id = requireNotNull(sync.accountId(person.account))
+            fun key() = requireNotNull(sync.keys.read(id.value, BackupCenter.KEY_SLOT, DeviceEnv.server))
+            val first = key()
+            turnOn(person, folder)
+            assertEquals("one that works stays", first, key())
+            assertEquals(Revocation.REVOKED, sync.credentials.revoke(DeviceEnv.server, first.token, first.serverId, person.token))
+            turnOn(person, folder)
+            assertNotEquals(first.token, key().token)
+            assertFalse(sync.credentials.isRefused(DeviceEnv.server, key().token))
+        } finally {
+            person.forgetHere()
+        }
     }
 
     @Test

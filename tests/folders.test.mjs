@@ -104,6 +104,15 @@ test('a save that waits says what for', async () => {
   assert.equal(offline.lostWords(0, 1, true), `${s.savesUnknown} ${s.uploadsLost(1)}`);
 });
 
+test('files whose key the server ended are said to be here still, not to have failed or gone up', () => {
+  const state = (over) => ({ active: false, done: 0, total: 3, failed: 0, ...over });
+  assert.equal(offline.uploadWords(state({ done: 3 }), 0), s.uploaded(3));
+  assert.equal(offline.uploadWords(state({ done: 1, refused: 2 }), 0), s.uploadsWaitForKey(2));
+  assert.equal(offline.uploadWords(state({ refused: 1 }), 2), `${s.uploadsWaitForKey(1)} ${s.uploadsFailed(2)}`);
+  // An app part from before says nothing of it.
+  assert.equal(offline.uploadWords(state({ done: 1, failed: 2 }), 2), s.uploadsFailed(2));
+});
+
 test('changes that may be only on this phone are asked about, also when the phone cannot say', () => {
   assert.equal(offline.pendingWords({ uploads: 2, deletes: 1 }), s.folderPending(3));
   assert.equal(offline.pendingWords({ uploads: 0, unknown: true }), s.folderPendingUnknown);

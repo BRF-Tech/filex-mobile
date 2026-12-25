@@ -143,12 +143,16 @@ final class ServerClient {
     let server: String
     private let token: String
     private let session: URLSession
+    /// The key as it is now, for a client that outlives one: a key the server ended gets a new one under its name.
+    private let renewed: (() -> String?)?
     /// Asked for every request, as "Wi-Fi only" may be turned on and off meanwhile.
     private let wifiOnly: () -> Bool
 
-    init(server: String, token: String, wifiOnly: @autoclosure @escaping () -> Bool = false, configuration: URLSessionConfiguration = .ephemeral) {
+    init(server: String, token: String, wifiOnly: @autoclosure @escaping () -> Bool = false, configuration: URLSessionConfiguration = .ephemeral,
+         renewed: (() -> String?)? = nil) {
         self.server = server.hasSuffix("/") ? String(server.dropLast()) : server
         self.token = token
+        self.renewed = renewed
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
@@ -175,7 +179,7 @@ final class ServerClient {
         guard let url = URL(string: server + path + tail) else { throw ServerError.failed(0) }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer " + (renewed?() ?? token), forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         Self.hold(&request, wifiOnly: wifiOnly())
         return request
@@ -392,6 +396,12 @@ final class ServerClient {
         let body = try await json("POST", "/api/tokens", body: wanted)
         guard let token = body["token"] as? String, !token.isEmpty else { throw ServerError.failed(200) }
         return (token, ((body["row"] as? [String: Any])?["id"] as? NSNumber)?.int64Value)
+    }
+
+    /// Whether the server turns this client's key down. ⚠ No answer, or another one, says nothing about the key.
+    func isRefused() async -> Bool {
+        guard let request = try? request("GET", "/api/auth/me"), let code = try? await status(request) else { return false }
+        return code == 401
     }
 
     /// Ends this client's own key (filex 0.70 and later).

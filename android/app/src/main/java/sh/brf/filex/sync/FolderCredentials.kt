@@ -75,6 +75,9 @@ class FolderCredentials(
         return if (unreachable) Revocation.FAILED else Revocation.UNSUPPORTED
     }
 
+    /** Whether the server turns [token] down. ⚠ No answer, or another one, says nothing about the key. */
+    fun isRefused(server: String, token: String): Boolean = status(request(server, "api/auth/me", token).build()) == 401
+
     private fun status(request: Request): Int? = try {
         http.newCall(request).execute().use { it.code }
     } catch (error: IOException) {

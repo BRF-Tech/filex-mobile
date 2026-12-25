@@ -76,8 +76,13 @@ actor UploadRunner {
         guard !files.isEmpty else { return 0 }
         let shelf = try self.shelf(), rows = try shelf.current().rows
         var made: (token: String, id: Int64?)?
-        var key = rows.first { $0.account == session.account && $0.folder == folder }.map { ($0.key, $0.keyId) }
-        if key == nil || SharedKeychain.load(key?.0 ?? "") == nil {
+        var key: (String, Int64?)?, isRenewed = false
+        if let same = rows.first(where: { $0.account == session.account && $0.folder == folder })?.key {
+            isRenewed = try await renew(same, session, since: since, device: device)
+            // None of its files may be left by now: then it ended with them.
+            key = try shelf.current().rows.first { $0.key == same }.map { ($0.key, $0.keyId) }
+        }
+        if key == nil {
             let minted = try await client.mint(label: KeyLabel.make("upload", device: device, folder: folder), verbs: "read,write", folder: folder, days: 30)
             key = ("upload." + UUID().uuidString, minted.id)
             made = minted
@@ -96,6 +101,13 @@ actor UploadRunner {
             throw error
         }
         go(asked: true)
+        // A run that was turned down before leaves the earlier ones for the next.
+        if isRenewed {
+            Task {
+                _ = await self.running?.value
+                self.go(asked: false)
+            }
+        }
         return files.count
     }
 
@@ -114,6 +126,41 @@ actor UploadRunner {
         } catch {
             for (row, file) in zip(rows, files) { try? FileManager.default.moveItem(at: box.appendingPathComponent(row.id), to: file) }
             throw error
+        }
+    }
+
+    /// A new key for the files that wait under one the server no longer accepts.
+    private func renew(_ name: String, _ session: FilexNativePlugin.Session, since: Int, device: String) async throws -> Bool {
+        let shelf = try self.shelf()
+        guard let folder = try shelf.current().rows.first(where: { $0.key == name })?.folder else { return false }
+        return try await FolderDomains.renewKey(name, "upload", verbs: "read,write", folder: folder, days: 30, device: device, session, since: since) { id in
+            try shelf.change { (queue: inout UploadQueue) -> Bool in
+                let mine = queue.rows.indices.filter { queue.rows[$0].key == name }
+                for at in mine { queue.rows[at].keyId = id }
+                return !mine.isEmpty
+            }
+        }
+    }
+
+    func renew(_ session: FilexNativePlugin.Session, since: Int) async {
+        let names = Set(((try? shelf().current().rows) ?? []).filter { $0.account == session.account }.map(\.key))
+        let device = await MainActor.run { FilexNativePlugin.deviceName }
+        var isRenewed = false
+        for name in names {
+            do { if try await renew(name, session, since: since, device: device) { isRenewed = true } } catch {
+                AppGroup.log.error("upload: no new key: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
+            }
+        }
+        // A run that was turned down does not try those again.
+        if isRenewed { _ = await running?.value }
+    }
+
+    /// The account is open: what waited for a key goes on with a new one.
+    nonisolated func opened(_ session: FilexNativePlugin.Session) {
+        let since = SignOuts.shared.count(session.account)
+        Task {
+            await self.renew(session, since: since)
+            await self.go(asked: false)
         }
     }
 
@@ -152,8 +199,8 @@ actor UploadRunner {
         _ = await running?.value
     }
 
-    private static func tell(_ done: Int, _ total: Int, _ failed: Int, active: Bool) {
-        let state: [String: Any] = ["active": active, "done": done, "total": total, "failed": failed]
+    private static func tell(_ done: Int, _ total: Int, _ failed: Int, refused: Int = 0, active: Bool) {
+        let state: [String: Any] = ["active": active, "done": done, "total": total, "failed": failed, "refused": refused]
         NotificationCenter.default.post(name: changed, object: nil, userInfo: state as [AnyHashable: Any])
     }
 
@@ -165,7 +212,7 @@ actor UploadRunner {
         guard let shelf = try? self.shelf(), let box = try? outbox() else { return false }
         /// What was on the list when it could last be read. Out of reach, the rest waits for the next time.
         var known: [UploadQueue.Row] = []
-        var done = 0, failed = 0, later = Set<String>(), listings: [String: [ServerFile]] = [:]
+        var done = 0, failed = 0, later = Set<String>(), refused = Set<String>(), listings: [String: [ServerFile]] = [:]
         while !Task.isCancelled {
             guard let rows = try? shelf.current().rows else { break }
             known = rows
@@ -192,6 +239,10 @@ actor UploadRunner {
                 listings[row.key] = there
                 done += 1
                 if !drop(row, shelf, file) { later.insert(row.id) }
+            } catch ServerError.refused {
+                // ⚠ The file may be the only copy there is: it and its row wait for a new key (`renew`).
+                refused.insert(row.key)
+                later.formUnion(rows.filter { $0.key == row.key }.map(\.id))
             } catch {
                 var waits = Task.isCancelled || error is CancellationError || error as? ServerError == .unreachable
                 if case .failed(let status)? = error as? ServerError, status == 429 || status >= 500 { waits = true }
@@ -202,11 +253,12 @@ actor UploadRunner {
         }
         await endKeys(token: nil)
         let rest = try? shelf.current().rows
-        var left = (rest ?? known).filter { FileManager.default.fileExists(atPath: box.appendingPathComponent($0.id).path) }.count
+        let here = (rest ?? known).filter { FileManager.default.fileExists(atPath: box.appendingPathComponent($0.id).path) }
+        var left = here.count
         // Not known is not "all sent".
         if rest == nil { left = max(left, 1) }
         progress?.completedUnitCount = progress?.totalUnitCount ?? 0
-        Self.tell(done, done + failed + left, failed, active: false)
+        Self.tell(done, done + failed + left, failed, refused: here.filter { refused.contains($0.key) }.count, active: false)
         return failed == 0 && left == 0
     }
 
@@ -215,11 +267,13 @@ actor UploadRunner {
     private func drop(_ row: UploadQueue.Row, _ shelf: Shelf<UploadQueue>, _ file: URL) -> Bool {
         try? FileManager.default.removeItem(at: file)
         do {
-            let isLast = try shelf.change { (queue: inout UploadQueue) -> Bool in
+            let last = try shelf.change { (queue: inout UploadQueue) -> UploadQueue.Row? in
+                // As it is on the list: its key may have a new number.
+                let now = queue.rows.first { $0.id == row.id } ?? row
                 queue.rows.removeAll { $0.id == row.id }
-                return !queue.rows.contains { $0.key == row.key }
+                return queue.rows.contains { $0.key == row.key } ? nil : now
             }
-            if isLast { spent.append(row) }
+            if let last { spent.append(last) }
             return true
         } catch { return false }
     }

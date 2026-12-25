@@ -558,6 +558,79 @@ final class SignOutRaceTests: XCTestCase {
         })
     }
 
+    private func here() -> Session { Session(account: Self.server + "|" + UUID().uuidString, server: Self.server, token: Self.token) }
+
+    private func end(_ key: String?) async throws {
+        let outcome = await ServerClient(server: Self.server, token: try XCTUnwrap(key)).revokeSelf()
+        XCTAssertEqual(outcome, .revoked)
+    }
+
+    /// The server ended the backup's key: saving the same folder again gets a new one, and keeps what is known to be there.
+    func testSavingTheBackupAgainGetsANewKey() async throws {
+        let session = here(), folder = try await self.folder(), save = backUp(folder)
+        try await save(session)
+        let first = backupKey(session)
+        try await save(session)
+        XCTAssertEqual(backupKey(session), first, "one that works stays")
+        try BackupLedger().set(session.account, asset: "a", part: "original", modified: 1, remote: folder + "/a.jpg", state: .done)
+        try await end(first)
+        try await save(session)
+        let second = try XCTUnwrap(backupKey(session))
+        XCTAssertNotEqual(second, first)
+        let now = try await status(second)
+        XCTAssertEqual(now, 200)
+        XCTAssertEqual(try BackupLedger().parts(session.account, asset: "a", modified: 1).count, 1)
+        _ = await plugin.signOut(session.account, token: Self.token)
+    }
+
+    /// The server ended the place's keys: it gets new ones and stays where it is, also when the server cannot be reached.
+    func testTheWholeServerGetsNewKeysInItsPlace() async throws {
+        let session = here(), since = SignOuts.shared.count(session.account)
+        _ = try await plugin.showServer(session, since: since)
+        let place = try XCTUnwrap(KeptFolders.shelf().read().places.first { $0.account == session.account })
+        let domain = FolderDomains.domain(place, among: [])
+        func keys(_ place: ServerPlace) -> [String?] { place.storages.map { SharedKeychain.load($0.keyName).map { String(decoding: $0, as: UTF8.self) } } }
+        let first = keys(place)
+        XCTAssertFalse(first.isEmpty)
+        let same = try await FolderDomains.fit(place, session, since: since)
+        XCTAssertEqual(same, place)
+        XCTAssertEqual(keys(same), first, "those that work stay")
+
+        for key in first { try await end(key) }
+        let away = Session(account: session.account, server: "http://127.0.0.1:9", token: Self.token)
+        do {
+            _ = try await plugin.showServer(away, since: since)
+            XCTFail("shown")
+        } catch { XCTAssertEqual(error as? ServerError, .unreachable) }
+        let still = try await listed(domain)
+        XCTAssertNotNil(still, "what is not sent yet is still there")
+
+        let now = try await FolderDomains.fit(place, session, since: since)
+        XCTAssertEqual(now.number, place.number)
+        XCTAssertEqual(now.storages.map(\.keyName), place.storages.map(\.keyName))
+        for (key, old) in zip(keys(now), first) {
+            XCTAssertNotEqual(key, old)
+            let answer = try await status(XCTUnwrap(key))
+            XCTAssertEqual(answer, 200)
+        }
+        XCTAssertEqual(try KeptFolders.shelf().read().places.first { $0.number == place.number }, now)
+        let there = try await listed(domain)
+        XCTAssertNotNil(there)
+        _ = await plugin.signOut(session.account, token: Self.token)
+    }
+
+    /// The Files extension lives on while the app gives a place a new key.
+    func testAClientUsesTheKeyAsItIsNow() throws {
+        var key: String? = "one"
+        let client = ServerClient(server: Self.server, token: "first", renewed: { key })
+        func sent() throws -> String? { try client.request("GET", "/api/auth/me").value(forHTTPHeaderField: "Authorization") }
+        XCTAssertEqual(try sent(), "Bearer one")
+        key = "two"
+        XCTAssertEqual(try sent(), "Bearer two")
+        key = nil
+        XCTAssertEqual(try sent(), "Bearer first")
+    }
+
     func testSendingFiles() async throws {
         let path = try await self.folder()
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
@@ -819,6 +892,72 @@ final class UploadListTests: XCTestCase {
         await MainActor.run { NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil) }
         let sent = try await within(60) { try await self.names() == ["one.txt"] }
         XCTAssertTrue(sent)
+    }
+
+    /// One file waits, and the server has ended its key, as a password change that signs the phones out does.
+    private func ended(_ notes: Notes, _ session: FilexNativePlugin.Session, _ runner: UploadRunner) async throws -> UploadQueue.Row {
+        notes.away = true
+        _ = try await runner.take([file()], session, to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        let row = try XCTUnwrap(Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows.first)
+        let key = String(decoding: try XCTUnwrap(SharedKeychain.load(row.key)), as: UTF8.self)
+        let outcome = await ServerClient(server: Self.server, token: key).revokeSelf()
+        XCTAssertEqual(outcome, .revoked)
+        let isRefused = await FolderDomains.isRefused(row.key, server: Self.server)
+        XCTAssertTrue(isRefused)
+        notes.away = false
+        return row
+    }
+
+    /// The file may be the only copy there is: it stays, the person is told, and it goes once the account is open again.
+    func testAFileWhoseKeyEndedWaitsForANewOne() async throws {
+        let notes = Notes(), between = try await self.between(notes), session = self.session(between)
+        defer { between.stop() }
+        let runner = UploadRunner(in: home), row = try await ended(notes, session, runner)
+        let told = expectation(forNotification: UploadRunner.changed, object: nil) {
+            $0.userInfo?["active"] as? Bool == false && $0.userInfo?["refused"] as? Int == 1 && $0.userInfo?["failed"] as? Int == 0
+        }
+        let refused = await runner.drainOnce(nil).value
+        XCTAssertFalse(refused)
+        await fulfillment(of: [told], timeout: 10)
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home)
+        XCTAssertEqual(try shelf.written().rows, [row])
+        let kept = home.appendingPathComponent("outbox/" + row.id)
+        XCTAssertEqual(try Data(contentsOf: kept), Data("one".utf8))
+        let waiting = await runner.waiting(session.account)
+        XCTAssertEqual(waiting, 1, "a sign-out asks before it goes")
+
+        // Another account's key opens nothing of this one.
+        let other = FilexNativePlugin.Session(account: between.address + "|other", server: between.address, token: Self.token)
+        await runner.renew(other, since: SignOuts.shared.count(other.account))
+        XCTAssertEqual(try shelf.written().rows, [row])
+
+        await runner.renew(session, since: SignOuts.shared.count(session.account))
+        let keys = notes.counts.keys
+        await runner.renew(session, since: SignOuts.shared.count(session.account))
+        XCTAssertEqual(notes.counts.keys, keys, "one that works stays")
+        let sent = await runner.drainOnce(nil).value
+        XCTAssertTrue(sent)
+        let there = try await names(), left = try shelf.written().rows
+        XCTAssertEqual(there, ["one.txt"])
+        XCTAssertEqual(left, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.path))
+        XCTAssertNil(SharedKeychain.load(row.key))
+    }
+
+    /// The next file for the same folder does not get the key that ended, and takes the one that waits along.
+    func testAnotherFileForThatFolderGetsANewKey() async throws {
+        let notes = Notes(), between = try await self.between(notes), session = self.session(between)
+        defer { between.stop() }
+        let runner = UploadRunner(in: home)
+        _ = try await ended(notes, session, runner)
+        let second = home.appendingPathComponent("two.txt")
+        try Data("two".utf8).write(to: second)
+        let taken = try await runner.take([second], session, to: folder, device: "Test")
+        XCTAssertEqual(taken, 1)
+        let sent = try await within(60) { try await Set(self.names()) == ["one.txt", "two.txt"] }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(notes.counts.keys, 2)
     }
 
     /// Notifications that could not be turned on stay off: their new key goes again.

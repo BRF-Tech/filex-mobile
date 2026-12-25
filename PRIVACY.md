@@ -30,6 +30,9 @@ sends goes to the filex server you connect to, and nowhere else.
 - Files you upload in the background: a copy until the server has it, and a
   key for that folder, which is revoked when they are through (on an older
   server, the next time you open the account) and ends by itself after 30 days.
+  When the server ends that key first (you changed your password and signed
+  your devices out, say), the copy stays until you open the account again and
+  the upload goes on, or until you cancel it or sign out.
 - A file another app saves to your server through the Files app: a copy until
   the server has it, also while the account is locked. The app does not encrypt
   it itself. Offline files lists the ones that wait, and signing out asks

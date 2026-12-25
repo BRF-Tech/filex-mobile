@@ -20,7 +20,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             var clients: [String: ServerClient] = [:]
             for storage in place.storages {
                 guard let key = SharedKeychain.load(storage.keyName) else { continue }
-                clients[storage.name] = ServerClient(server: place.server, token: String(decoding: key, as: UTF8.self))
+                clients[storage.name] = ServerClient(server: place.server, token: String(decoding: key, as: UTF8.self), renewed: Self.key(storage.keyName))
             }
             if clients.isEmpty { AppGroup.log.error("server: its keys are gone"); return nil }
             return try? FolderSession(place: place, clients: clients)
@@ -29,8 +29,14 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             AppGroup.log.error("folder: not among the kept ones"); return nil
         }
         guard let key = SharedKeychain.load(folder.keyName) else { AppGroup.log.error("folder: its key is gone"); return nil }
-        let client = ServerClient(server: folder.server, token: String(decoding: key, as: UTF8.self), wifiOnly: shelf.read().waitsForWifi(folder.pinId))
+        let client = ServerClient(server: folder.server, token: String(decoding: key, as: UTF8.self), wifiOnly: shelf.read().waitsForWifi(folder.pinId),
+                                  renewed: Self.key(folder.keyName))
         return try? FolderSession(folder: folder, client: client)
+    }
+
+    /// iOS keeps this process while the app gives the place a new key.
+    private static func key(_ name: String) -> () -> String? {
+        { SharedKeychain.load(name).map { String(decoding: $0, as: UTF8.self) } }
     }
 
     func invalidate() {}

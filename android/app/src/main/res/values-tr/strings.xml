@@ -69,6 +69,10 @@
         <item quantity="one"><xliff:g id="n">%1$d</xliff:g> dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
         <item quantity="other"><xliff:g id="n">%1$d</xliff:g> dosya yüklenemedi. filex\'i açıp yeniden yükle.</item>
     </plurals>
+    <plurals name="upload_key_text">
+        <item quantity="one"><xliff:g id="n">%1$d</xliff:g> dosya hâlâ bu telefonda: sunucu anahtarını artık kabul etmiyor. Hesabını filex\'te aç ya da yeniden giriş yap, yükleme sürer.</item>
+        <item quantity="other"><xliff:g id="n">%1$d</xliff:g> dosya hâlâ bu telefonda: sunucu anahtarını artık kabul etmiyor. Hesabını filex\'te aç ya da yeniden giriş yap, yükleme sürer.</item>
+    </plurals>
     <string name="upload_public_problem">Bir yükleme seni bekliyor</string>
     <!-- Android 17 yerel ağ izni, arka plan işinde yokken (LocalNetwork). -->
     <string name="local_network_title">filex sunucuna ulaşamıyor</string>

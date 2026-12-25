@@ -1,12 +1,16 @@
 package sh.brf.filex.device
 
 import android.net.ConnectivityManager
+import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.getcapacitor.JSObject
 import io.github.mgarmash.filex.model.RemotePath
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import sh.brf.filex.sync.FolderSyncException
+import sh.brf.filex.sync.Revocation
 import sh.brf.filex.transfer.BackgroundStore
 import sh.brf.filex.transfer.ServerCalls
 import sh.brf.filex.transfer.UploadCenter
@@ -112,6 +117,54 @@ class UploadTest {
             shell("svc data enable")
             person.forgetHere()
         }
+    }
+
+    /**
+     * One file waits, and the server has ended its key, as a password change that signs the phones out does.
+     * [then] gets the account behind another address, and what the page was told last.
+     */
+    private fun withAnEndedKey(tag: String, then: (account: String, address: String, person: Person, folder: RemotePath) -> Unit) {
+        val person = Person.create(tag)
+        val away = AtomicBoolean(true)
+        val server = between { request, pass ->
+            if (away.get() && request.path.orEmpty().contains("action=upload")) MockResponse().setResponseCode(503) else pass()
+        }
+        val address = "http://127.0.0.1:${server.port}"
+        val account = "$address|${person.email}"
+        try {
+            val folder = person.folder(unique("dt-$tag"), emptyMap())
+            center.take(account, address, person.token, folder.toString(), listOf(shared("only.txt", text("the only copy"))))
+            val id = requireNotNull(DeviceEnv.sync.accountId(account))
+            val row = store.uploadsOf(account).single()
+            val key = requireNotNull(DeviceEnv.sync.keys.read(id.value, row.slot, address))
+            assertEquals(Revocation.REVOKED, DeviceEnv.sync.credentials.revoke(DeviceEnv.server, key.token, key.serverId, person.token))
+            assertTrue(DeviceEnv.sync.credentials.isRefused(address, key.token))
+            val told = AtomicInteger()
+            center.listener = { if (!it.optBoolean("active", true)) told.set(it.optInt("refused")) }
+            away.set(false)
+            center.networkChanged()
+            eventually("the person is told", 120) { if (told.get() == 1) true else null }
+            assertEquals("its row stays", listOf(row.id), store.uploadsOf(account).map { it.id })
+            assertEquals("and the file", "the only copy", File(requireNotNull(Uri.parse(row.source).path)).readText())
+            then(account, address, person, folder)
+            eventually("the uploads over", 240, step = 1000) { if (store.uploadsOf(account).isEmpty()) true else null }
+            assertArrayEquals(text("the only copy"), person.read(folder.child("only.txt")))
+        } finally {
+            center.listener = null
+            runCatching { DeviceEnv.sync.forget(account, person.token) }
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun aFileWhoseKeyEndedGoesOnOnceTheAccountIsOpen() = withAnEndedKey("ended") { account, _, person, _ ->
+        center.opened(account, person.token)
+    }
+
+    @Test
+    fun anotherFileForThatFolderGetsANewKey() = withAnEndedKey("endedtoo") { account, address, person, folder ->
+        center.take(account, address, person.token, folder.toString(), listOf(shared("next.txt", text("next"))))
+        eventually("the next one too", 240, step = 1000) { if ("next.txt" in person.names(folder)) true else null }
     }
 
     /** Signing out cancels what waits, so the page is told of it and asks first. */

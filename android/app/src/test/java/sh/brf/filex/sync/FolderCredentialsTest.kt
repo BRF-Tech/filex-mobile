@@ -126,6 +126,21 @@ class FolderCredentialsTest {
         assertEquals(Revocation.REVOKED, credentials.revoke(base(), "fx_folder", 42, "account-key"))
     }
 
+    /** Only the server's own 401 says that a key is over: a new one is made for that and nothing else. */
+    @Test
+    fun onlyTheServersNoIsARefusedKey() {
+        for ((code, over) in listOf(200 to false, 401 to true, 403 to false, 404 to false, 429 to false, 503 to false)) {
+            server.enqueue(MockResponse().setResponseCode(code))
+            assertEquals("HTTP $code", over, credentials.isRefused(base("/team"), "fx_folder"))
+            val request = server.takeRequest()
+            assertEquals("/team/api/auth/me", request.path)
+            assertEquals("Bearer fx_folder", request.getHeader("Authorization"))
+        }
+        val address = base()
+        server.shutdown()
+        assertEquals("no answer", false, credentials.isRefused(address, "fx_folder"))
+    }
+
     @Test
     fun parsingAndNaming() {
         assertEquals(FolderCredentials.Minted("t", null), FolderCredentials.parseMinted("""{"token":"t"}"""))

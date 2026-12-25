@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { keyOf, type Account } from './account';
 import { icon, iconButton, type IconName } from './icons';
-import { FilexNative, hasNative, type FolderPin, type Unsent, type WaitingSave } from './native';
+import { FilexNative, hasNative, type FolderPin, type Unsent, type UploadState, type WaitingSave } from './native';
 import { s, spokenCode } from './strings';
 
 export const supportsPins = () => hasNative() && Capacitor.isNativePlatform();
@@ -73,6 +73,12 @@ export async function leavingWords(account: string): Promise<string | null> {
 export function lostWords(files: number, queued: number, unknown: boolean): string | null {
   const parts = [files > 0 ? s.savesLost(files) : unknown ? s.savesUnknown : '', queued > 0 ? s.uploadsLost(queued) : ''];
   return parts.filter(Boolean).join(' ') || null;
+}
+
+/** How the background uploads ended. What waits for a key is not lost, and not said to be. */
+export function uploadWords({ done, refused = 0 }: UploadState, failed: number): string {
+  const parts = [refused > 0 ? s.uploadsWaitForKey(refused) : '', failed > 0 ? s.uploadsFailed(failed) : ''];
+  return parts.filter(Boolean).join(' ') || s.uploaded(done);
 }
 
 /** The question before changes that are not on the server go. */

@@ -116,7 +116,9 @@ actor BackupRunner {
                 let landed = try await client.send(file, as: part.name, into: entry.folder, there: &there, trustSize: true)
                 try ledger.set(entry.account, asset: id, part: part.kind, modified: modified, remote: ServerPath.join(entry.folder, landed), state: .done)
             } catch {
-                if !(error is CancellationError), error as? ServerError != .unreachable {
+                // A key the server ended is not the photo's fault: it is sent with the next one.
+                let said = error as? ServerError
+                if !(error is CancellationError), said != .unreachable, said != .refused {
                     try? ledger.set(entry.account, asset: id, part: part.kind, modified: modified, remote: "", state: .failed)
                 }
                 throw error
@@ -249,7 +251,10 @@ extension FilexNativePlugin {
         await BackupRunner.shared.stop(account)
         let before = entry
         var made: (token: String, id: Int64?)?
-        if entry.folder != folder || SharedKeychain.load(entry.keyName) == nil {
+        // The same folder saved again: a key the server ended gets a new one.
+        var needsKey = entry.folder != folder
+        if !needsKey { needsKey = await FolderDomains.isRefused(entry.keyName, server: session.server) }
+        if needsKey {
             try await client.makeFolders(folder)
             let place = try await client.look(folder)
             if place.encrypted { throw ServerError.because("encrypted") }
@@ -273,7 +278,7 @@ extension FilexNativePlugin {
                 var was: Data?
                 if let key {
                     // Another folder has none of the photos yet.
-                    if !before.folder.isEmpty { try BackupLedger().forget(account) }
+                    if !before.folder.isEmpty, before.folder != folder { try BackupLedger().forget(account) }
                     was = SharedKeychain.load(now.keyName)
                     try SharedKeychain.save(Data(key.token.utf8), as: now.keyName)
                 }

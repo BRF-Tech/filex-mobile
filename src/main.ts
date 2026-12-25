@@ -6,7 +6,7 @@ import { FilexNative, hasNative, type OpenedNotification, type UploadState } fro
 import { mountSettings } from './settings';
 import { destinationOf, findNotification } from './notification';
 import { icon, iconButton, placeIcons } from './icons';
-import { mountOfflineTools, supportsFolders, supportsPins, leavingWords, type OfflineTools } from './offline';
+import { mountOfflineTools, supportsFolders, supportsPins, leavingWords, uploadWords, type OfflineTools } from './offline';
 import { forgetAccount, keyOf, listAccounts, loadAccount, readToken, saveAccount, selectAccount, type Account } from './account';
 import { askedAgain, keepLanguage, keptLanguage, readLanguage } from './locale';
 import { revokeToken } from './revoke';
@@ -1289,7 +1289,7 @@ function uploadNews(state: UploadState): void {
   const failed = state.failed + unreadable;
   unreadable = 0;
   if (!state.total) return transfer('');
-  transfer(failed ? s.uploadsFailed(failed) : s.uploaded(state.done), true);
+  transfer(uploadWords(state, failed), true);
   void explorerElement()?.reload?.();
 }
 
