@@ -1,6 +1,7 @@
 package sh.brf.filex.device
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -66,6 +67,37 @@ class TwoWaySyncTest {
                     Docs.read(changed.documentId).contentEquals(text("new contents from the server"))
                 if (ok) true else null
             }
+        } finally {
+            person.forgetHere()
+        }
+    }
+
+    /** The folder around a kept one is kept too: what changed on one side since the last sync is not a conflict. */
+    @Test
+    fun aFolderTakenIntoAnotherKeepsWhatItKnew() {
+        val person = Person.create("into")
+        try {
+            val outer = person.folder(unique("dt-into"), emptyMap())
+            val kept = person.keep(
+                "${outer.name}/inner",
+                mapOf("here.txt" to text("old"), "gone.txt" to text("old"), "there.txt" to text("old")),
+            )
+            kept.awaitIdle()
+            val copy = kept.local("here.txt").parentFile!!
+            File(copy, "here.txt").writeText("edited on the phone")
+            assertTrue(File(copy, "gone.txt").delete())
+            person.delete(kept.child("there.txt"))
+            person.upload(kept.folder, "there.txt", text("edited on the server"))
+
+            val result = DeviceEnv.sync.keep(person.account, DeviceEnv.server, person.token, outer.toString(), "Device test")
+            assertEquals("kept", result.getString("outcome"))
+            val whole = Kept(person, outer, result.getLong("pinId"))
+            whole.awaitLocal("the first sync of $outer", mapOf("inner/there.txt" to text("edited on the server")), gone = setOf("inner/gone.txt"))
+            whole.awaitIdle()
+
+            assertEquals("no copies, and nothing came back", setOf("here.txt", "there.txt"), person.names(kept.folder))
+            assertArrayEquals(text("edited on the phone"), person.read(kept.child("here.txt")))
+            assertArrayEquals(text("edited on the server"), person.read(kept.child("there.txt")))
         } finally {
             person.forgetHere()
         }
