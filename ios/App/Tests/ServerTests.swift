@@ -702,6 +702,10 @@ final class UploadListTests: XCTestCase {
         XCTAssertEqual(taken, 1)
         let first = await runner.drainOnce(nil).value
         XCTAssertFalse(first)
+        let account = try XCTUnwrap(Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home).written().rows.first).account
+        let mine = await runner.waiting(account), others = await runner.waiting("nobody")
+        XCTAssertEqual(mine, 1, "a sign-out asks before it goes")
+        XCTAssertEqual(others, 0)
         try lock(true)
         notes.away = false
         let tries = notes.counts.uploads
@@ -851,6 +855,8 @@ final class UploadListTests: XCTestCase {
         XCTAssertEqual(notes.counts.keys, 0)
         let outcomes = await UploadRunner(in: home).forget("nobody", token: nil)
         XCTAssertEqual(outcomes, [.failed], "a sign-out says that something may be left")
+        let waiting = await UploadRunner(in: home).waiting("nobody")
+        XCTAssertNil(waiting, "nor is it told that nothing waits")
     }
 }
 
@@ -1057,17 +1063,68 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(photo, Data("not a photo\n".utf8))
         let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
         XCTAssertTrue(none, "nothing waits yet")
+        try await openDeep(folder)
         try await server(away: true)
+        // Beside a file that is not here: the folder itself may then count as not downloaded.
+        try await write(Self.deep, folder)
+        let below = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 0 }
+        XCTAssertTrue(below, "a change in a folder of the folder")
+        try await tell("changed", folder)
+        try await write(Self.name, folder)
+        let both = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 1 }
+        XCTAssertTrue(both, "the changes wait for the server")
+    }
+
+    private static let deep = "Deep/unsent.txt"
+
+    /// A folder of the server's, listed here with none of its files fetched.
+    private func openDeep(_ folder: KeptFolder) async throws {
+        await FolderFiller.shared.stop(folder.pinId)
+        let key = try XCTUnwrap(SharedKeychain.load(folder.keyName))
+        let client = ServerClient(server: folder.server, token: String(decoding: key, as: UTF8.self))
+        let deep = ServerPath.join(folder.path, "Deep"), file = FileManager.default.temporaryDirectory.appendingPathComponent("later.txt")
+        try Data("later".utf8).write(to: file)
+        try await client.makeFolders(deep)
+        var there: [ServerFile] = []
+        _ = try await client.send(file, as: "later.txt", into: deep, there: &there, trustSize: false)
+        await FolderDomains.wake(folder)
+        let came = try await within(60) { try await self.names("", folder).contains("Deep") }
+        XCTAssertTrue(came)
+        try await tell("before it is opened", folder)
+        let listed = try await within(60) { try await self.names("Deep", folder).contains("later.txt") }
+        XCTAssertTrue(listed)
+        try await tell("opened", folder)
+    }
+
+    /// What iOS says of the folder below, for the log.
+    private func tell(_ when: String, _ folder: KeptFolder) async throws {
+        try await inPlace(folder) { root in
+            let deep = root.appendingPathComponent("Deep")
+            let status = try? deep.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]).ubiquitousItemDownloadingStatus
+            print("DEEP \(when): listed=\(FolderFiller.isListed(deep)) status=\(status?.rawValue ?? "none") file here=\(FolderFiller.isHere(deep.appendingPathComponent("later.txt")))")
+        }
+    }
+
+    private func names(_ path: String, _ folder: KeptFolder) async throws -> [String] {
+        try await inPlace(folder) { root in
+            var failure: NSError?
+            var found: [String] = []
+            NSFileCoordinator().coordinate(readingItemAt: path.isEmpty ? root : root.appendingPathComponent(path), error: &failure) { url in
+                found = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
+            }
+            return found
+        }
+    }
+
+    private func write(_ name: String, _ folder: KeptFolder) async throws {
         try await inPlace(folder) { root in
             var failure: NSError?, done: Result<Void, Error> = .success(())
-            NSFileCoordinator().coordinate(writingItemAt: root.appendingPathComponent(Self.name), options: .forReplacing, error: &failure) { url in
+            NSFileCoordinator().coordinate(writingItemAt: root.appendingPathComponent(name), options: .forReplacing, error: &failure) { url in
                 done = Result { try Self.words.write(to: url) }
             }
             if let failure { throw failure }
             try done.get()
         }
-        let waits = try await within(60) { (await FolderDomains.pending(folder) ?? 0) > 0 }
-        XCTAssertTrue(waits, "the change waits for the server")
     }
 
     func testAfter() async throws {
@@ -1088,6 +1145,9 @@ final class UpdateTests: XCTestCase {
         try await server(away: false)
         let sent = try await within(240) { await FolderDomains.wake(folder); return (try? Data(contentsOf: there)) == Self.words }
         XCTAssertTrue(sent, "what waited arrives after the update")
+        let below = there.deletingLastPathComponent().appendingPathComponent(Self.deep)
+        let sentBelow = try await within(120) { await FolderDomains.wake(folder); return (try? Data(contentsOf: below)) == Self.words }
+        XCTAssertTrue(sentBelow)
         let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
         XCTAssertTrue(none, "and nothing waits any more")
     }

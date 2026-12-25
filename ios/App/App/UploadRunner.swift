@@ -235,6 +235,13 @@ actor UploadRunner {
         return outcomes
     }
 
+    /// How many uploads `forget` would cancel; nil when the list cannot be read.
+    func waiting(_ account: String?) -> Int? {
+        guard let box = try? outbox(), let rows = try? shelf().written().rows else { return nil }
+        // One without its file was sent, and only waits to be taken off the list.
+        return rows.filter { $0.account == account && FileManager.default.fileExists(atPath: box.appendingPathComponent($0.id).path) }.count
+    }
+
     /// The person's Cancel, or a sign-out: what has not gone up is forgotten.
     @discardableResult
     func forget(_ account: String?, token: String?) async -> [ServerClient.Revocation] {

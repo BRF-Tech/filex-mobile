@@ -59,15 +59,20 @@ export async function waitingSaves(account: string): Promise<WaitingSave[] | nul
   return FilexNative.waitingSaves({ account }).then(({ saves }) => saves, () => null);
 }
 
-/** The files that are only on this phone and go with a sign-out: those, and changes in the kept folders. null when that may be some. */
-export async function unsentFiles(account: string): Promise<number | null> {
-  if (!hasNative()) return 0;
+/** What a sign-out loses, to be asked about: files only this phone has (saves, changes in kept folders) and uploads that wait. null when nothing. */
+export async function leavingWords(account: string): Promise<string | null> {
+  if (!hasNative()) return null;
   const [saves, changes] = await Promise.all([
     waitingSaves(account),
     FilexNative.unsentChanges({ account }).catch((): Unsent => ({ unknown: true })),
   ]);
-  const count = (saves?.length ?? 0) + (changes.uploads ?? 0);
-  return count > 0 || (saves && !changes.unknown) ? count : null;
+  return lostWords((saves?.length ?? 0) + (changes.uploads ?? 0), changes.queued ?? 0, !saves || !!changes.unknown);
+}
+
+/** ⚠ `unknown` is not none: it is said as well, unless files that wait are named already. */
+export function lostWords(files: number, queued: number, unknown: boolean): string | null {
+  const parts = [files > 0 ? s.savesLost(files) : unknown ? s.savesUnknown : '', queued > 0 ? s.uploadsLost(queued) : ''];
+  return parts.filter(Boolean).join(' ') || null;
 }
 
 /** The question before changes that are not on the server go. */

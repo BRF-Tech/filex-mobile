@@ -309,6 +309,9 @@ class UploadCenter private constructor(private val context: Context) {
         tell(0, 0, 0, active = false)
     }
 
+    /** How many uploads [forget] would cancel. */
+    fun waiting(account: String): Int = store.uploadsOf(account).size
+
     /** Sign-out. The keys go with the account's others (FolderSync.forget). */
     fun forget(account: String) {
         for (row in store.uploadsOf(account)) drop(row)

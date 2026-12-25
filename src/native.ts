@@ -96,6 +96,8 @@ export interface FilesAppState {
 export interface Unsent {
   uploads?: number;
   deletes?: number;
+  /** Uploads the person started that are not through: signing out cancels them. */
+  queued?: number;
   unknown?: boolean;
 }
 
@@ -264,7 +266,7 @@ export interface FilexNativePlugin {
    * Rejects with code `locked`, `refused`, `forbidden` or `unreachable`.
    */
   setFilesApp(options: { account: string; enabled: boolean; discard?: boolean }): Promise<FilesAppState & Unsent>;
-  /** What was changed on this phone in the account's kept folders (on iOS in its server's place too) and is not on the server yet. */
+  /** What signing out would lose: changes in the account's kept folders (on iOS in its server's place too), and the uploads that wait. */
   unsentChanges(options: { account: string }): Promise<Unsent>;
   waitingSaves(options: { account: string }): Promise<{ saves: WaitingSave[] }>;
   /** Sends what waits now, the refused ones too. */

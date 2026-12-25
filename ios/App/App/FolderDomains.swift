@@ -594,7 +594,9 @@ extension FilexNativePlugin {
     @objc func unsentChanges(_ call: CAPPluginCall) {
         answer(call) {
             let account = call.getString("account"), book = try KeptFolders.shelf().written()
-            return Self.said(await FolderDomains.pending(folders: book.folders.filter { $0.account == account }, places: book.places.filter { $0.account == account }))
+            let waiting = await FolderDomains.pending(folders: book.folders.filter { $0.account == account }, places: book.places.filter { $0.account == account })
+            let queued = await UploadRunner.shared.waiting(account)
+            return ["uploads": waiting ?? 0, "queued": queued ?? 0, "unknown": waiting == nil || queued == nil]
         }
     }
 

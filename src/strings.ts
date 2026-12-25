@@ -147,6 +147,8 @@ export const en = {
   savesLost_one: '1 file you saved is only on this phone and not on the server yet. Signing out deletes it.',
   savesLost: '{n} files you saved are only on this phone and not on the server yet. Signing out deletes them.',
   savesUnknown: 'filex could not tell whether files you saved are still only on this phone. Signing out deletes them if there are any.',
+  uploadsLost_one: '1 upload is not finished. Signing out cancels it, and the file does not reach the server.',
+  uploadsLost: '{n} uploads are not finished. Signing out cancels them, and those files do not reach the server.',
   setWifiSaves: 'So do files other apps save through the Files app.',
   signOutAnyway: 'Sign out anyway',
   // i18n: Button: keeps a folder on the phone, synced both ways
@@ -359,6 +361,7 @@ export const tr: Record<Exclude<Key, `${string}_one`>, string> & Partial<Record<
   saveDropConfirm: '{name} bu telefondan silinsin mi? Sunucuda yok.',
   savesLost: 'Kaydettiğin {n} dosya yalnız bu telefonda, henüz sunucuda değil. Çıkış yaparsan silinir.',
   savesUnknown: 'Yalnız bu telefonda duran, sunucuya gitmemiş kayıt olup olmadığı bilinmiyor. Varsa çıkış yapınca silinir.',
+  uploadsLost: '{n} yükleme bitmedi. Çıkış yaparsan iptal edilir ve bu dosyalar sunucuya ulaşmaz.',
   setWifiSaves: 'Başka uygulamaların Dosyalar üzerinden kaydettiği dosyalar da bekler.',
   signOutAnyway: 'Yine de çık',
   keepFolder: 'Telefonda tut',

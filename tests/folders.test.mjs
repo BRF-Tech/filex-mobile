@@ -78,9 +78,8 @@ test('sign-out lets the folder keys go before the account key, and the lock hide
   const main = read('src/main.ts');
   const signOut = main.slice(main.indexOf('async function signOut('), main.indexOf('async function unlockToken('));
   // Before anything goes: what only this phone has, and a phone that cannot say counts as having some.
-  const first = signOut.split('\n').slice(1, 3).join('\n');
-  assert.match(first, /const unsent = await unsentFiles\(keyOf\(account\)\);/);
-  assert.match(first, /unsent !== 0 && !\(await ask\(unsent \? s\.savesLost\(unsent\) : s\.savesUnknown, s\.signOutAnyway, 'danger'\)\)\) return;/);
+  const first = signOut.slice(0, signOut.indexOf('FilexNative.'));
+  assert.match(first, /loading\([^\n]*\n\s*const lost = await leavingWords\(keyOf\(account\)\);\s*if \(lost\) \{\s*show\(back\);\s*if \(!\(await ask\(lost, s\.signOutAnyway, 'danger'\)\)\) return;/);
   assert.ok(signOut.indexOf('forgetFolders') > 0 && signOut.indexOf('forgetFolders') < signOut.indexOf('revokeToken('));
   const lock = main.slice(main.indexOf('function lock(account: Account)'), main.indexOf('async function unlock()'));
   assert.match(lock, /FilexNative\.lockAccount\(/);
@@ -97,7 +96,12 @@ test('a save that waits says what for', async () => {
   assert.match(s.savesLost(1), /^1 file you saved is /);
   assert.match(s.savesLost(3), /^3 files you saved are /);
   assert.deepEqual(await offline.waitingSaves('x'), [], 'none outside the Android app');
-  assert.equal(await offline.unsentFiles('x'), 0);
+  assert.equal(await offline.leavingWords('x'), null);
+  assert.equal(offline.lostWords(0, 0, false), null);
+  assert.equal(offline.lostWords(2, 0, true), s.savesLost(2));
+  assert.equal(offline.lostWords(0, 3, false), s.uploadsLost(3));
+  assert.equal(offline.lostWords(1, 1, false), `${s.savesLost(1)} ${s.uploadsLost(1)}`);
+  assert.equal(offline.lostWords(0, 1, true), `${s.savesUnknown} ${s.uploadsLost(1)}`);
 });
 
 test('changes that may be only on this phone are asked about, also when the phone cannot say', () => {

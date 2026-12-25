@@ -62,7 +62,7 @@ actor FolderFiller {
     }
 
     /// How many files of a place are only on this phone; nil when there may be more than could be looked at.
-    /// ⚠ Folders nobody opened are left out: looking into them would list a whole server.
+    /// ⚠ Folders iOS has not listed here yet are left out: nothing in them is only here, and looking into them would list a whole server.
     static func unsent(_ domain: NSFileProviderDomain, within seconds: UInt64 = 10) async -> Int? {
         let look = Task { () -> Int? in
             guard let root = try? await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else { return nil }
@@ -76,9 +76,9 @@ actor FolderFiller {
                 }
                 for var entry in entries where entry.lastPathComponent != ".Trash" {
                     entry.removeAllCachedResourceValues()
-                    let state = try? entry.resourceValues(forKeys: [.isDirectoryKey, .ubiquitousItemIsUploadedKey, .ubiquitousItemDownloadingStatusKey])
+                    let state = try? entry.resourceValues(forKeys: [.isDirectoryKey, .ubiquitousItemIsUploadedKey])
                     if state?.isDirectory == true {
-                        if state?.ubiquitousItemDownloadingStatus != .notDownloaded { folders.append(entry) }
+                        if isListed(entry) { folders.append(entry) }
                     } else if let sent = state?.ubiquitousItemIsUploaded {
                         if !sent { count += 1 }
                     } else { complete = false }
@@ -89,6 +89,14 @@ actor FolderFiller {
         let limit = Task { try await Task.sleep(nanoseconds: seconds * 1_000_000_000); look.cancel() }
         defer { limit.cancel() }
         return await look.value
+    }
+
+    /// False for a folder of which only the name is here. ⚠ Not its download status: that one may
+    /// also say "not downloaded" of a folder whose files are not all here.
+    static func isListed(_ folder: URL) -> Bool {
+        var found = stat()
+        guard lstat(folder.path, &found) == 0 else { return true }
+        return found.st_flags & 0x4000_0000 == 0 // SF_DATALESS
     }
 
     static func isHere(_ file: URL) -> Bool {

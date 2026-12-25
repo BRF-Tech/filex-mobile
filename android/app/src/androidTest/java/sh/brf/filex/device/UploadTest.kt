@@ -114,6 +114,28 @@ class UploadTest {
         }
     }
 
+    /** Signing out cancels what waits, so the page is told of it and asks first. */
+    @Test
+    fun whatWaitsIsCountedBeforeSigningOut() {
+        val person = Person.create("queued")
+        try {
+            fun queued(account: String) = DeviceEnv.sync.unsentChanges(account).optInt("queued", 0)
+            assertEquals(0, queued(person.account))
+            for (name in listOf("a.txt", "b.txt")) {
+                store.addUpload(
+                    person.account, "${person.storage}://", name, "file:///data/data/${DeviceEnv.context.packageName}/files/outbox/none/$name",
+                    3, 0, UploadCenter.FIRST_SLOT - 500,
+                )
+            }
+            assertEquals("the page asks before they go", 2, queued(person.account))
+            assertEquals("another account's are not this one's", 0, queued(person.account + "x"))
+            center.forget(person.account)
+            assertEquals(0, queued(person.account))
+        } finally {
+            person.forgetHere()
+        }
+    }
+
     @Test
     fun aPlaceThatHoldsNoFilesIsRefused() {
         val person = Person.create("place")
