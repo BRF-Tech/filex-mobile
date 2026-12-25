@@ -85,6 +85,16 @@ class ApiRemoteFsTest {
     }
 
     @Test
+    fun walkFindsFoldersAtAnyDepth() = runTest {
+        tiny.putFile("Files://root/a/b/c/deep.txt", "deep", 1_000)
+        tiny.putFile("Files://root/a/b/beside.txt", "beside", 1_000)
+
+        val snapshot = adapter.walk(RemotePath.parse("Files://root"), concurrency = 4) { _, _ -> }
+
+        assertEquals(setOf("a", "a/b", "a/b/beside.txt", "a/b/c", "a/b/c/deep.txt"), snapshot.keys)
+    }
+
+    @Test
     fun walkMissingRootFailsAsRemoteRootMissing() = runTest {
         try {
             adapter.walk(RemotePath.parse("Files://missing"), concurrency = 4) { _, _ -> }

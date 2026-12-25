@@ -54,7 +54,7 @@ class ApiRemoteFs(
                     val next = mutableListOf<QueuedDir>()
                     for ((dir, listing) in listings) {
                         dirs++
-                        next += mergeListing(dir.path, dir.rel, listing, out)
+                        next += mergeListing(root, dir.rel, listing, out)
                         progress(dirs, out.size)
                     }
                     level = next
