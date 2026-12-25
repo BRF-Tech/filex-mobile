@@ -251,16 +251,22 @@ actor FolderSession {
             var files = known()
             let prefix = inside.isEmpty ? "" : inside + "/"
             let names = Set(now.map(\.name))
-            // A folder that was renamed or moved takes what is known of it along.
-            for file in now where file.isFolder && ServerPath.validName(file.name) {
-                guard let node = file.node, let old = tree.items.values.first(where: { $0.node == node && $0.isFolder }),
-                      let from = tree.path(of: old.id), from != prefix + file.name else { continue }
-                for (path, one) in files where path.hasPrefix(from + "/") {
-                    files[path] = nil
-                    files[prefix + file.name + path.dropFirst(from.count)] = one
+            // What was renamed or moved (the server's number for it is the same) leaves
+            // its old place, also when that one is listed later: known twice, it could
+            // come out under another identifier. A folder takes what is known of it along.
+            let nodes = Dictionary(grouping: tree.items.values.filter { $0.node != nil }, by: \.node)
+            for file in now where file.node != nil && ServerPath.validName(file.name) {
+                for old in nodes[file.node] ?? [] where old.isFolder == file.isFolder {
+                    guard let from = tree.path(of: old.id), from != prefix + file.name else { continue }
+                    if file.isFolder {
+                        for (path, one) in files where path.hasPrefix(from + "/") {
+                            files[path] = nil
+                            files[prefix + file.name + path.dropFirst(from.count)] = one
+                        }
+                    }
+                    files[from] = nil
+                    files[prefix + file.name] = file
                 }
-                files[from] = nil
-                files[prefix + file.name] = file
             }
             for path in files.keys where path.hasPrefix(prefix) {
                 let first = path.dropFirst(prefix.count).split(separator: "/").first.map(String.init) ?? ""

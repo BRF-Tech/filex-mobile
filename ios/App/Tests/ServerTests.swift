@@ -189,6 +189,50 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(ended, .revoked)
     }
 
+    /// A file is seen where it went before the folder it left is listed again: one
+    /// item, the same one. Another file of the same name and contents is not it.
+    func testAMovedFileStaysTheSameItem() async throws {
+        let same = Data("same".utf8)
+        try await client.upload(file("a", Data("moves".utf8)), as: "moves.txt", into: folder + "/Inner", expect: "none")
+        for place in [folder, folder + "/Inner"] { try await client.upload(file("s", same), as: "same.txt", into: place, expect: "none") }
+        let place = ServerPlace(number: 3, account: "t", server: Self.server, storages: [.init(name: "Files", keyName: "-", keyId: 0)])
+        let session = try FolderSession(place: place, clients: ["Files": client], in: home)
+        try await session.open(FolderTree.root)
+        var tree = await session.snapshot
+        var at = try XCTUnwrap(tree.child(of: FolderTree.root, named: "Files"))
+        for name in String(folder.dropFirst("Files://".count)).split(separator: "/").map(String.init) {
+            try await session.open(at.id)
+            tree = await session.snapshot
+            at = try XCTUnwrap(tree.child(of: at.id, named: name), name)
+        }
+        try await session.open(at.id)
+        tree = await session.snapshot
+        let inner = try XCTUnwrap(tree.child(of: at.id, named: "Inner"))
+        try await session.open(inner.id)
+        tree = await session.snapshot
+        let moves = try XCTUnwrap(tree.child(of: inner.id, named: "moves.txt"))
+        let twins = Set(tree.items.values.filter { $0.name == "same.txt" }.map(\.id))
+        XCTAssertEqual(twins.count, 2)
+
+        try await client.move(folder + "/Inner/moves.txt", into: folder)
+        try await session.open(at.id)
+        tree = await session.snapshot
+        let found = tree.items.values.filter { $0.name == "moves.txt" }
+        XCTAssertEqual(found.map(\.id), [moves.id], "known once, as the same item")
+        XCTAssertEqual(found.map(\.parent), [at.id])
+        XCTAssertEqual(Set(tree.items.values.filter { $0.name == "same.txt" }.map(\.id)), twins)
+
+        // Changed on the phone right after, with the folder it left still not listed again.
+        _ = try await session.write(moves.id, contents: file("n", Data("after the move".utf8)), base: found.first?.signature, device: "phone")
+        let there = try await bytes(folder + "/moves.txt")
+        XCTAssertEqual(there, Data("after the move".utf8))
+        try await session.open(inner.id)
+        tree = await session.snapshot
+        XCTAssertEqual(tree.child(of: at.id, named: "moves.txt")?.id, moves.id)
+        XCTAssertEqual(tree.children(of: inner.id).map(\.name), ["same.txt"])
+        XCTAssertEqual(Set(tree.items.values.filter { $0.name == "same.txt" }.map(\.id)), twins)
+    }
+
     /// Storages that refuse the phone do not keep the others' changes from it.
     func testAStorageThatFailsHoldsUpNoOther() async throws {
         let minted = try await client.mint(label: "ios tests others", verbs: "read", folder: "Files://")
@@ -1130,11 +1174,11 @@ final class UpdateTests: XCTestCase {
         }
     }
 
-    private func write(_ name: String, _ folder: KeptFolder) async throws {
+    private func write(_ name: String, _ folder: KeptFolder, _ words: Data = UpdateTests.words) async throws {
         try await inPlace(folder) { root in
             var failure: NSError?, done: Result<Void, Error> = .success(())
             NSFileCoordinator().coordinate(writingItemAt: root.appendingPathComponent(name), options: .forReplacing, error: &failure) { url in
-                done = Result { try Self.words.write(to: url) }
+                done = Result { try words.write(to: url) }
             }
             if let failure { throw failure }
             try done.get()
@@ -1164,5 +1208,43 @@ final class UpdateTests: XCTestCase {
         XCTAssertTrue(sentBelow)
         let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
         XCTAssertTrue(none, "and nothing waits any more")
+        try await changeWhatMoved(folder, there.deletingLastPathComponent())
+    }
+
+    private func move(_ from: String, to: String, _ folder: KeptFolder) async throws {
+        try await inPlace(folder) { root in
+            var failure: NSError?, done: Result<Void, Error> = .success(())
+            NSFileCoordinator().coordinate(writingItemAt: root.appendingPathComponent(from), options: .forMoving,
+                                           writingItemAt: root.appendingPathComponent(to), options: .forReplacing, error: &failure) { old, new in
+                done = Result { try FileManager.default.moveItem(at: old, to: new) }
+            }
+            if let failure { throw failure }
+            try done.get()
+        }
+    }
+
+    /// Moved to another folder and changed at once, then changed the moment the server has the move.
+    private func changeWhatMoved(_ folder: KeptFolder, _ files: URL) async throws {
+        func arrives(_ name: String, _ words: Data) async throws {
+            let file = files.appendingPathComponent(name)
+            let first = await FolderDomains.pending(folder)
+            let sent = try await within(120) { await FolderDomains.wake(folder); return (try? Data(contentsOf: file)) == words }
+            let here = try? await read(name, folder), left = await FolderDomains.pending(folder)
+            print("MOVED \(name): sent=\(sent) here=\(here == words) not sent at first=\(String(describing: first)) now=\(String(describing: left))")
+            XCTAssertTrue(sent, "the change after the move reaches the server")
+            XCTAssertEqual(here, words)
+        }
+        let one = Data("changed with the move".utf8), two = Data("changed after the move".utf8)
+        try await move(Self.deep, to: "moved.txt", folder)
+        try await write("moved.txt", folder, one)
+        try await arrives("moved.txt", one)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.appendingPathComponent(Self.deep).path))
+        try await move("moved.txt", to: "Deep/moved.txt", folder)
+        let there = files.appendingPathComponent("Deep/moved.txt").path
+        let moved = try await within(120) { FileManager.default.fileExists(atPath: there) }
+        XCTAssertTrue(moved)
+        try await write("Deep/moved.txt", folder, two)
+        try await arrives("Deep/moved.txt", two)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.appendingPathComponent("moved.txt").path))
     }
 }
