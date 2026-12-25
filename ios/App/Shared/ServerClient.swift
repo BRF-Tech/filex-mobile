@@ -383,9 +383,11 @@ final class ServerClient {
 
     enum Revocation: String { case revoked, unsupported, failed }
 
-    /// A key of the same person, held to one folder.
+    /// A key of the same person, held to one folder. `for_device`: the app's own key, not one the
+    /// person made, so a password change that signs the phones out ends it too. A server that does
+    /// not know it ignores it.
     func mint(label: String, verbs: String, folder: String, days: Int? = nil) async throws -> (token: String, id: Int64?) {
-        var wanted: [String: Any] = ["label": label, "scopes": verbs + ",root:" + folder]
+        var wanted: [String: Any] = ["label": label, "scopes": verbs + ",root:" + folder, "for_device": true]
         if let days { wanted["expires_in_days"] = days }
         let body = try await json("POST", "/api/tokens", body: wanted)
         guard let token = body["token"] as? String, !token.isEmpty else { throw ServerError.failed(200) }

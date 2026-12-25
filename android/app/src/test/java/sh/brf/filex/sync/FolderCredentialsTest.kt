@@ -50,6 +50,7 @@ class FolderCredentialsTest {
         val body = Json.parseToJsonElement(request.body.readUtf8()) as JsonObject
         assertEquals("read,write,delete,root:Files://Team/Reports 2026", body["scopes"]!!.jsonPrimitive.content)
         assertTrue(body["label"]!!.jsonPrimitive.content.startsWith("filex Android sync - "))
+        assertEquals("true", body["for_device"]!!.jsonPrimitive.content)
     }
 
     @Test

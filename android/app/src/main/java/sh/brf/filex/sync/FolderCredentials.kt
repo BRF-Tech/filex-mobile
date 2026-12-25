@@ -99,10 +99,14 @@ class FolderCredentials(
 
         fun mintBody(label: String, folder: RemotePath): String = mintBody(label, scopes(folder))
 
-        /** [days] 0: it does not expire. */
+        /**
+         * [days] 0: it does not expire. `for_device`: the app's own key, not one the person made, so a
+         * password change that signs the phones out ends it too. A server that does not know it ignores it.
+         */
         fun mintBody(label: String, scopes: String, days: Int = 0): String = buildJsonObject {
             put("label", label)
             put("scopes", scopes)
+            put("for_device", true)
             if (days > 0) put("expires_in_days", days)
         }.toString()
 
