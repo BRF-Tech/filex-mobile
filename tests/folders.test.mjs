@@ -82,7 +82,8 @@ test('sign-out lets the folder keys go before the account key, and the lock hide
   const first = signOut.slice(0, signOut.indexOf('FilexNative.'));
   assert.match(first, /let keep = true;\s*const waits = await waitingWords\(keyOf\(account\)\);\s*if \(waits\) \{\s*show\(back\);\s*const said = await askOr\(waits, s\.signOut, s\.leftDelete\);\s*if \(!said\) return;\s*keep = said !== 'other';/);
   assert.match(signOut, /keep \}\)\.catch\(\(\) => null\)/);
-  assert.match(signOut, /folders \? '' : s\.filesLeftUnknown/, 'a phone that does not answer is told, not taken for empty');
+  assert.match(signOut, /unsure = keep \? s\.filesLeftUnknown : s\.filesNotDeleted;/, 'a delete that did not happen is said as such');
+  assert.match(signOut, /folders \? '' : unsure/, 'a phone that does not answer is told, not taken for empty');
   const left = main.slice(main.indexOf('async function renderLeft('), main.indexOf('async function renderLeft(') + 1600);
   assert.match(left, /leftBehind\(listAccounts\(\)\.map\(keyOf\)\)/);
   assert.match(left, /if \(!\(await ask\(s\.leftDeleteConfirm\(email\), s\.saveDrop, 'danger'\)\)\) return;[\s\S]*forgetFolders\(\{ account \}\)/);

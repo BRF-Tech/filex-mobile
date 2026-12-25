@@ -259,8 +259,9 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
   const said = {
     revoked: s.signedOutDone, unsupported: s.revokeUnsupported, failed: s.revokeFailed, skipped: s.revokeSkipped,
   }[outcome];
-  // Not told is not "nothing is left".
-  note([said, folders && folders.left > 0 ? s.keysLeft : '', folders ? '' : s.filesLeftUnknown].filter(Boolean).join(' '));
+  // Not told is not "nothing is left", and what the person wanted deleted may not be.
+  const unsure = keep ? s.filesLeftUnknown : s.filesNotDeleted;
+  note([said, folders && folders.left > 0 ? s.keysLeft : '', folders ? '' : unsure].filter(Boolean).join(' '));
 }
 
 /**
