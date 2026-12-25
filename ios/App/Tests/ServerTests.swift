@@ -1528,14 +1528,17 @@ final class UpdateTests: XCTestCase {
         _ = try await URLSession(configuration: .ephemeral).data(from: url)
     }
 
-    /// Seconds after the app was installed again iOS may drop a call to its file service (4097), or the
-    /// whole connection while it takes note of the new extension (4099): asked again, on a new connection.
+    /// After the app was installed again iOS may take more than a minute to know its new extension. Until then
+    /// it drops the call (4097) or the whole connection (4099), or knows no such place (-2001): asked again.
     private func root(_ folder: KeptFolder) async throws -> URL {
-        let end = Date().addingTimeInterval(30)
+        let end = Date().addingTimeInterval(180)
         while true {
             let manager = try XCTUnwrap(FolderDomains.manager(folder))
-            do { return try await manager.getUserVisibleURL(for: .rootContainer) } catch let error as CocoaError where [.xpcConnectionInterrupted, .xpcConnectionInvalid].contains(error.code) && Date() < end {
-                print("iOS dropped the call, asking again")
+            do { return try await manager.getUserVisibleURL(for: .rootContainer) } catch let error as NSError {
+                let isNotReady = error.domain == NSCocoaErrorDomain && [NSXPCConnectionInterrupted, NSXPCConnectionInvalid].contains(error.code)
+                    || error.domain == NSFileProviderErrorDomain && error.code == -2001
+                guard isNotReady, Date() < end else { throw error }
+                print("iOS does not know the extension yet (\(error.code)), asking again")
                 try await Task.sleep(for: .seconds(1))
             }
         }
