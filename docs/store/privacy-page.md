@@ -95,7 +95,9 @@ policy applies.
   other devices.
 - **Camera:** only when you tap Scan a code to connect the phone to your filex.
   The picture is looked at on the phone and is neither kept nor sent. You can
-  type the server's address instead.
+  type the server's address instead. Also when an app on your server, such as a
+  document scanner, asks for pictures and you take them: those you keep go to
+  your server.
 - **Photos and videos**, and the place stored in a photo: only for the camera
   backup, asked when you turn it on.
 - Granted at install: internet and network state, and what background work needs
@@ -199,7 +201,9 @@ kendi gizlilik politikası geçerlidir.
   sorulur. Uygulama sunucunuza bağlanır, başka cihaz aramaz.
 - **Kamera:** yalnız telefonu filex'inize bağlamak için Kod okut'a dokunduğunuzda.
   Görüntü telefonda incelenir; saklanmaz, gönderilmez. Kod okutmak yerine
-  sunucunun adresini yazabilirsiniz.
+  sunucunun adresini yazabilirsiniz. Bir de sunucunuzdaki bir uygulama, örneğin
+  bir belge tarayıcı, fotoğraf istediğinde ve siz çektiğinizde: sakladıklarınız
+  sunucunuza gider.
 - **Fotoğraflar ve videolar** ile fotoğrafın içindeki konum: yalnız kamera yedeği
   için, siz yedeği açarken sorulur.
 - Kurulumda verilenler: internet ve ağ durumu, bir de arka plan işlerinin
