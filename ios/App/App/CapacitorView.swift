@@ -16,25 +16,34 @@ class FilexBridgeViewController: CAPBridgeViewController {
 
     override func capacitorDidLoad() {
         bridge?.registerPluginInstance(FilexNativePlugin())
-        noMicrophone = NoMicrophone(webView?.uiDelegate)
+        noMicrophone = NoMicrophone(webView?.uiDelegate, page: bridge?.config.localURL)
         webView?.uiDelegate = noMicrophone
     }
 }
 
-/// ⚠ The microphone is for the video a person takes with the system's camera. The page has the camera only
-/// (a code to scan, pictures for an app of the server), also once the person allowed the microphone.
+/// ⚠ The microphone is for the video a person takes with the system's camera. The app's own page has the
+/// camera only (a code to scan, pictures for an app of the server), also once the person allowed the
+/// microphone. A frame in it, which may show an app of the server, and any other page have neither.
 /// Everything else goes to the delegate there was.
 final class NoMicrophone: NSObject, WKUIDelegate {
     private nonisolated(unsafe) let first: NSObjectProtocol?
 
-    init(_ first: WKUIDelegate?) { self.first = first }
+    private let page: URL?
 
-    static func decision(_ type: WKMediaCaptureType) -> WKPermissionDecision { type == .camera ? .grant : .deny }
+    init(_ first: WKUIDelegate?, page: URL?) {
+        self.first = first
+        self.page = page
+    }
+
+    func decision(_ type: WKMediaCaptureType, mainFrame: Bool, scheme: String, host: String) -> WKPermissionDecision {
+        guard type == .camera, mainFrame, let page, scheme == page.scheme, host == page.host else { return .deny }
+        return .grant
+    }
 
     @objc(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:)
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
                  type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        decisionHandler(Self.decision(type))
+        decisionHandler(decision(type, mainFrame: frame.isMainFrame, scheme: origin.protocol, host: origin.host))
     }
 
     override func responds(to selector: Selector!) -> Bool {

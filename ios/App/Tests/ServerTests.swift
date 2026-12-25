@@ -1047,20 +1047,24 @@ final class UploadListTests: XCTestCase {
         }
     }
 
-    /// The page never has the microphone, and what the web view asks besides is answered as before.
+    /// The app's own page has the camera and nothing else has it; nobody has the microphone. What the web
+    /// view asks besides is answered as before.
     @MainActor
     func testThePageHasNoMicrophone() {
         final class Before: NSObject, WKUIDelegate {
             func webViewDidClose(_ webView: WKWebView) {}
         }
-        XCTAssertEqual(NoMicrophone.decision(.camera), .grant)
-        XCTAssertEqual(NoMicrophone.decision(.microphone), .deny)
-        XCTAssertEqual(NoMicrophone.decision(.cameraAndMicrophone), .deny)
-        let before = Before(), guarded = NoMicrophone(before)
+        let before = Before(), guarded = NoMicrophone(before, page: URL(string: "capacitor://localhost"))
+        XCTAssertEqual(guarded.decision(.camera, mainFrame: true, scheme: "capacitor", host: "localhost"), .grant)
+        XCTAssertEqual(guarded.decision(.microphone, mainFrame: true, scheme: "capacitor", host: "localhost"), .deny)
+        XCTAssertEqual(guarded.decision(.cameraAndMicrophone, mainFrame: true, scheme: "capacitor", host: "localhost"), .deny)
+        XCTAssertEqual(guarded.decision(.camera, mainFrame: false, scheme: "capacitor", host: "localhost"), .deny)
+        XCTAssertEqual(guarded.decision(.camera, mainFrame: true, scheme: "https", host: "localhost"), .deny)
+        XCTAssertEqual(guarded.decision(.camera, mainFrame: true, scheme: "capacitor", host: "example.com"), .deny)
         XCTAssertTrue(guarded.responds(to: NSSelectorFromString("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:")))
         XCTAssertTrue(guarded.responds(to: #selector(WKUIDelegate.webViewDidClose(_:))))
         XCTAssertTrue(guarded.forwardingTarget(for: #selector(WKUIDelegate.webViewDidClose(_:))) as AnyObject === before)
-        XCTAssertFalse(NoMicrophone(nil).responds(to: #selector(WKUIDelegate.webViewDidClose(_:))))
+        XCTAssertFalse(NoMicrophone(nil, page: nil).responds(to: #selector(WKUIDelegate.webViewDidClose(_:))))
     }
 
     /// The next file for the same folder does not get the key that ended, and takes the one that waits along.
