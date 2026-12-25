@@ -132,6 +132,15 @@ actor FolderFiller {
         return found.st_flags & 0x4000_0000 == 0 // SF_DATALESS
     }
 
+    /// Whether iOS says that the server has the file; nil when it does not say.
+    static func isSent(_ file: URL) -> Bool? {
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+        var file = file
+        file.removeAllCachedResourceValues()
+        return (try? file.resourceValues(forKeys: [.ubiquitousItemIsUploadedKey]))?.ubiquitousItemIsUploaded
+    }
+
     static func isHere(_ file: URL) -> Bool {
         var file = file
         file.removeAllCachedResourceValues()

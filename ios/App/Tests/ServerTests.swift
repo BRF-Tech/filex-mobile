@@ -1397,6 +1397,11 @@ final class PlaceTests: XCTestCase {
         XCTAssertEqual(FolderDomains.waiting(listed: 3, seen: nil), 3)
         XCTAssertNil(FolderDomains.waiting(listed: 0, seen: nil))
         XCTAssertNil(FolderDomains.waiting(listed: nil, seen: nil))
+        XCTAssertFalse(FolderDomains.isOnlyHere(listed: true, file: nil), "it is to come from the server")
+        XCTAssertFalse(FolderDomains.isOnlyHere(listed: nil, file: true))
+        XCTAssertTrue(FolderDomains.isOnlyHere(listed: false, file: nil))
+        XCTAssertTrue(FolderDomains.isOnlyHere(listed: nil, file: false))
+        XCTAssertTrue(FolderDomains.isOnlyHere(listed: nil, file: nil), "not told is not sent")
         XCTAssertEqual(FolderDomains.together([]), 0)
         XCTAssertEqual(FolderDomains.together([0, 0]), 0)
         XCTAssertEqual(FolderDomains.together([nil, 2]), 2)
@@ -1535,6 +1540,12 @@ final class UpdateTests: XCTestCase {
         let none = try await within(60) { await FolderDomains.pending(folder) == 0 }
         XCTAssertTrue(none, "nothing waits yet")
         try await openDeep(folder)
+        // A file that came to the server is nothing that waits here, also while iOS still has to take note of it.
+        for _ in 0..<15 {
+            let waits = await FolderDomains.pending(folder)
+            XCTAssertEqual(waits, 0, "nothing was changed on this phone")
+            try await Task.sleep(for: .seconds(1))
+        }
         try await server(away: true)
         // Beside a file that is not here: the folder itself may then count as not downloaded.
         try await write(Self.deep, folder)

@@ -208,17 +208,33 @@ enum FolderDomains {
         set.enumerateItems(for: count, startingAt: NSFileProviderPage(NSFileProviderPage.initialPageSortedByName as Data))
         let answer = await count.value(within: 5)
         withExtendedLifetime(set) {}
-        return answer
+        guard let answer else { return nil }
+        var waits = 0, untold = 0
+        for item in answer {
+            var file: Bool?
+            // One by one through iOS: not for a whole library.
+            if item.isUploaded == nil, untold < 200 {
+                untold += 1
+                file = (try? await manager.getUserVisibleURL(for: item.itemIdentifier)).flatMap(FolderFiller.isSent)
+            }
+            if isOnlyHere(listed: item.isUploaded, file: file) { waits += 1 }
+        }
+        if !answer.isEmpty { AppGroup.log.notice("folder: iOS lists \(answer.count), \(waits) not on the server, \(untold) without saying") }
+        return waits
     }
 
+    /// ⚠ iOS's list also names what changed on the server and has not come to this phone yet: that is not
+    /// something only this phone has. What nobody says anything of counts as only here.
+    static func isOnlyHere(listed: Bool?, file: Bool?) -> Bool { !(listed ?? file ?? false) }
+
     private final class PendingCount: NSObject, NSFileProviderEnumerationObserver, @unchecked Sendable {
-        private enum Answer { case none, told(Int?) }
-        private var items = 0
+        private enum Answer { case none, told([NSFileProviderItem]?) }
+        private var items: [NSFileProviderItem] = []
         private let lock = NSLock()
-        private var waiting: CheckedContinuation<Int?, Never>?
+        private var waiting: CheckedContinuation<[NSFileProviderItem]?, Never>?
         private var answer = Answer.none
 
-        func didEnumerate(_ updatedItems: [NSFileProviderItemProtocol]) { lock.lock(); items += updatedItems.count; lock.unlock() }
+        func didEnumerate(_ updatedItems: [NSFileProviderItemProtocol]) { lock.lock(); items += updatedItems; lock.unlock() }
         func finishEnumerating(upTo nextPage: NSFileProviderPage?) { end(told: true) }
         func finishEnumeratingWithError(_ error: Error) {
             AppGroup.log.error("folder: iOS does not list what waits: \((error as NSError).domain, privacy: .public) \((error as NSError).code)")
@@ -228,7 +244,7 @@ enum FolderDomains {
         private func end(told: Bool) {
             lock.lock()
             if case .told = answer { lock.unlock(); return }
-            let said: Int? = told ? items : nil
+            let said = told ? items : nil
             answer = .told(said)
             let done = waiting
             waiting = nil
@@ -236,7 +252,7 @@ enum FolderDomains {
             done?.resume(returning: said)
         }
 
-        func value(within seconds: Double) async -> Int? {
+        func value(within seconds: Double) async -> [NSFileProviderItem]? {
             await withCheckedContinuation { continuation in
                 lock.lock()
                 if case .told(let said) = answer { lock.unlock(); continuation.resume(returning: said); return }
