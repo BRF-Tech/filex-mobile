@@ -246,7 +246,7 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
   }
   // The kept folders' own keys first: the account's key can still revoke them on an older server.
   const folders = hasNative()
-    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined, keep }).catch(() => ({ revoked: 0, left: 0 }))
+    ? await FilexNative.forgetFolders({ account: keyOf(account), token: token ?? undefined, keep }).catch(() => null)
     : { revoked: 0, left: 0 };
   const outcome = token ? await revokeToken(account.serverUrl, token) : why === 'refused' ? 'revoked' : 'skipped';
   await forgetAccount(account);
@@ -259,7 +259,8 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
   const said = {
     revoked: s.signedOutDone, unsupported: s.revokeUnsupported, failed: s.revokeFailed, skipped: s.revokeSkipped,
   }[outcome];
-  note(folders.left > 0 ? `${said} ${s.keysLeft}` : said);
+  // Not told is not "nothing is left".
+  note([said, folders && folders.left > 0 ? s.keysLeft : '', folders ? '' : s.filesLeftUnknown].filter(Boolean).join(' '));
 }
 
 /**

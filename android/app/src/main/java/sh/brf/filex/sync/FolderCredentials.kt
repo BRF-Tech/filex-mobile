@@ -50,6 +50,8 @@ class FolderCredentials(
             code in 200..299 -> return parseMinted(body) ?: throw FolderSyncException("failed", "unreadable answer")
             code == 401 -> throw FolderSyncException("refused", "the server did not accept the account's key")
             code == 403 -> throw FolderSyncException("forbidden", "the server refused a key for this folder")
+            // Not now, which is no answer about the folder.
+            code == 429 || code >= 500 -> throw FolderSyncException("busy", "HTTP $code")
             else -> throw FolderSyncException("failed", "HTTP $code")
         }
     }

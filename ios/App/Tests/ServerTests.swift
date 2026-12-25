@@ -2,6 +2,7 @@ import Network
 import Photos
 import FileProvider
 import UIKit
+import WebKit
 import XCTest
 @testable import App
 
@@ -1005,12 +1006,14 @@ final class UploadListTests: XCTestCase {
         told.assertForOverFulfill = false
         _ = await runner.drainOnce(nil).value
         await fulfillment(of: [told], timeout: 10)
-        await runner.cancel()
+        await runner.cancel { $0 != session.account }
         let other = FilexNativePlugin.Session(account: between.address + "|other", server: between.address, token: Self.token)
         await runner.renew(other, since: SignOuts.shared.count(other.account))
         _ = await runner.drainOnce(nil).value
         XCTAssertEqual(try shelf.written().rows, [row])
         XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("outbox/" + row.id)), Data("one".utf8))
+        let plugin = await MainActor.run { FilexNativePlugin() }
+        XCTAssertFalse(plugin.isSignedIn(session.account), "no key of the account is here")
         let accounts = await runner.accounts(), before = try await names()
         XCTAssertEqual(accounts, [session.account])
         XCTAssertEqual(before, [])
@@ -1020,6 +1023,44 @@ final class UploadListTests: XCTestCase {
         let there = try await names()
         XCTAssertEqual(there, ["one.txt"])
         XCTAssertEqual(try shelf.written().rows, [])
+    }
+
+    /// The person's Cancel takes what is signed in, also a file whose key is gone.
+    func testACancelTakesWhatIsSignedIn() async throws {
+        let notes = Notes(), between = try await self.between(notes), session = self.session(between)
+        defer { between.stop() }
+        notes.away = true
+        let runner = UploadRunner(in: home)
+        _ = try await runner.take([file()], session, to: folder, device: "Test")
+        _ = await runner.drainOnce(nil).value
+        let shelf = try Shelf<UploadQueue>("uploads", empty: UploadQueue(), in: home), row = try XCTUnwrap(shelf.written().rows.first)
+        SharedKeychain.delete(row.key)
+        await runner.cancel { $0 == session.account }
+        XCTAssertEqual(try shelf.written().rows, [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("outbox/" + row.id).path))
+    }
+
+    /// iOS ends an app that opens the camera for a video without saying what the microphone is for.
+    func testTheCameraAndItsSoundSayWhatFor() {
+        for name in ["NSCameraUsageDescription", "NSMicrophoneUsageDescription"] {
+            XCTAssertFalse((Bundle.main.object(forInfoDictionaryKey: name) as? String ?? "").isEmpty, name)
+        }
+    }
+
+    /// The page never has the microphone, and what the web view asks besides is answered as before.
+    @MainActor
+    func testThePageHasNoMicrophone() {
+        final class Before: NSObject, WKUIDelegate {
+            func webViewDidClose(_ webView: WKWebView) {}
+        }
+        XCTAssertEqual(NoMicrophone.decision(.camera), .grant)
+        XCTAssertEqual(NoMicrophone.decision(.microphone), .deny)
+        XCTAssertEqual(NoMicrophone.decision(.cameraAndMicrophone), .deny)
+        let before = Before(), guarded = NoMicrophone(before)
+        XCTAssertTrue(guarded.responds(to: NSSelectorFromString("webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:")))
+        XCTAssertTrue(guarded.responds(to: #selector(WKUIDelegate.webViewDidClose(_:))))
+        XCTAssertTrue(guarded.forwardingTarget(for: #selector(WKUIDelegate.webViewDidClose(_:))) as AnyObject === before)
+        XCTAssertFalse(NoMicrophone(nil).responds(to: #selector(WKUIDelegate.webViewDidClose(_:))))
     }
 
     /// The next file for the same folder does not get the key that ended, and takes the one that waits along.

@@ -127,13 +127,16 @@ IP address and the piece's version, not the file or its name. The next release c
   code the app carries, and is not kept or sent. Without the camera you type
   the server's address. On an iPhone you can also take a photo or video when
   you choose files to upload; it goes to your own filex server.
-  The camera window opens when an app your server's administrator installed
+- **Microphone**, on an iPhone only: asked when the camera opens for a photo or
+  video to upload. Sound is recorded only in a video you take, and goes with it
+  only to your own filex server. The app's pages never get the microphone. On
+  Android the app does not ask for it.
+- The **camera window** opens when an app your server's administrator installed
   asks for pictures (a document scanner, say) and you agree. Only the pictures
   you take and keep there go to that app, which runs in the file view and
   saves to your own filex server.
 
-The app asks for nothing else: no contacts, no location of the phone, no
-microphone.
+The app asks for nothing else: no contacts, no location of the phone.
 
 Questions: open an [issue](https://github.com/BRF-Tech/filex-mobile/issues) or
 email **security@brf.sh**.

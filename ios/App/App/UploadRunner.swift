@@ -321,18 +321,9 @@ actor UploadRunner {
         return outcomes
     }
 
-    /// Its account was signed out: its key went, and it waits for the same one. ⚠ A Keychain that is out of reach says nothing.
-    private static func isLeft(_ row: UploadQueue.Row) -> Bool {
-        do { return try SharedKeychain.find(row.key) == nil } catch { return false }
-    }
-
-    /// ⚠ Not what another account left here when it was signed out: that has no key.
-    func cancel() async {
-        let rows = (try? shelf().current().rows) ?? []
-        for account in Set(rows.map(\.account)) {
-            let mine = rows.filter { $0.account == account }
-            if mine.contains(where: { !Self.isLeft($0) }) { await forget(account, token: nil) }
-        }
+    /// The person's Cancel. ⚠ Not what another account left here when it was signed out.
+    func cancel(signedIn: (String) -> Bool) async {
+        for account in accounts() where signedIn(account) { await forget(account, token: nil) }
     }
 
     /// The account goes, or the person's Cancel: what has not gone up is forgotten.
@@ -550,6 +541,6 @@ extension FilexNativePlugin {
     }
 
     @objc func cancelUploads(_ call: CAPPluginCall) {
-        answer(call) { await UploadRunner.shared.cancel(); return [:] }
+        answer(call) { [self] in await UploadRunner.shared.cancel(signedIn: isSignedIn); return [:] }
     }
 }

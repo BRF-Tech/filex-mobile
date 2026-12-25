@@ -55,7 +55,7 @@ class FolderCredentialsTest {
 
     @Test
     fun mintRefusalsKeepTheirReason() {
-        for ((code, reason) in listOf(401 to "refused", 403 to "forbidden", 500 to "failed")) {
+        for ((code, reason) in listOf(401 to "refused", 403 to "forbidden", 400 to "failed", 429 to "busy", 500 to "busy", 503 to "busy")) {
             server.enqueue(MockResponse().setResponseCode(code).setBody("""{"error":"no"}"""))
             try {
                 credentials.mint(base(), "account-key", folder, "label")

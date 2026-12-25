@@ -227,3 +227,18 @@ test('the shell wires every new control it names', () => {
   }
   for (const event of ['backButton', 'appStateChange', 'appUrlOpen']) assert.match(main, new RegExp(`'${event}'`));
 });
+
+test('iOS is told why, in every language, for each permission the app can ask', () => {
+  const app = 'ios/App/App/';
+  // The system's camera takes a video with its sound: without the microphone's text iOS ends the app there.
+  assert.match(read(`${app}UploadRunner.swift`), /picker\.mediaTypes = \[UTType\.image\.identifier, UTType\.movie\.identifier\]/);
+  const plist = [...read(`${app}Info.plist`).matchAll(/<key>(NS\w+UsageDescription)<\/key>\s*<string>([^<]+)<\/string>/g)];
+  const names = plist.map((m) => m[1]).sort();
+  for (const name of ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription']) assert.ok(names.includes(name), name);
+  for (const lang of ['en', 'tr']) {
+    const said = [...read(`${app}${lang}.lproj/InfoPlist.strings`).matchAll(/^"(NS\w+UsageDescription)" = "[^"]+";$/gm)].map((m) => m[1]).sort();
+    assert.deepEqual(said, names, lang);
+  }
+  // Android's picker is the system's own, and the app asks for no microphone there.
+  assert.doesNotMatch(read('android/app/src/main/AndroidManifest.xml'), /RECORD_AUDIO/);
+});

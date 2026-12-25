@@ -274,8 +274,9 @@ it, update it first.
 
 ### Permission texts in the build
 
-Face ID, camera, photo library and local network: `Info.plist` says why in English and
-Turkish. A reviewer must meet each one from the feature it names.
+Face ID, camera, microphone, photo library and local network: `Info.plist` says why in
+English and Turkish. The microphone is asked for when "Take Photo or Video" opens: sound is
+recorded only in a video the person takes, and goes only to their own server. A reviewer must meet each one from the feature it names.
 
 ### The rest
 
@@ -317,7 +318,10 @@ When asked about the camera, or beside the steps above:
 > server's address can be typed instead. If the administrator of that server
 > installed an app that takes pictures, such as a document scanner, the file
 > view opens a camera window when the person asks for it; the pictures they take
-> and keep go to their own server. It records no video.
+> and keep go to their own server; that window records no video and no sound. On
+> an iPhone the person can also take a photo or video to upload with the
+> system's camera. Only then is the microphone used, for the sound of that
+> video, which goes only to their own server.
 
 *Full build only:* add "Menu, camera backup: choose a folder and tap Back up now".
 Check the names in steps 3 and 4 against the server on the day.

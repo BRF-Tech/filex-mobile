@@ -214,6 +214,15 @@ public final class FilexNativePlugin: CAPPlugin, CAPBridgedPlugin, ASWebAuthenti
          kSecAttrService as String: "sh.brf.filex.token", kSecAttrAccount as String: account]
     }
 
+    /// Whether the account's own key is on this phone, behind a lock or not; nobody is asked to open it.
+    func isSignedIn(_ account: String) -> Bool {
+        let silent = LAContext()
+        silent.interactionNotAllowed = true
+        var key = query(account)
+        key[kSecUseAuthenticationContext as String] = silent
+        return SecItemCopyMatching(key as CFDictionary, nil) != errSecItemNotFound
+    }
+
     private struct Credential: Codable {
         let server: String
         let token: String

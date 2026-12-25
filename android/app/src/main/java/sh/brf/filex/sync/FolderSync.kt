@@ -482,8 +482,8 @@ class FolderSync private constructor(context: Context) {
             try {
                 resume(account, server, token, pin.id, device)
             } catch (error: FolderSyncException) {
-                // Out of reach: the next time. Turned down for this folder: it says so, and offers the same.
-                if (error.code == "unreachable") again = true
+                // Out of reach or busy: the next time. Turned down for this folder: it says so, and offers the same.
+                if (error.code == "unreachable" || error.code == "busy") again = true
                 Log.i(TAG, "no new key for a kept folder: ${error.code}")
             }
         }

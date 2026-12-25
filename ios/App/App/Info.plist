@@ -63,6 +63,8 @@
 	<string>Reach your filex server when it is on your local network.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan a code to connect this phone to your filex, or take a photo or video and upload it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record the sound of a video you take to upload. It goes only to your own filex server.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

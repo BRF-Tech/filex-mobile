@@ -164,7 +164,8 @@ class UploadTest {
     @Test
     fun anotherFileForThatFolderGetsANewKey() = withAnEndedKey("endedtoo") { account, address, person, folder ->
         center.take(account, address, person.token, folder.toString(), listOf(shared("next.txt", text("next"))))
-        eventually("the next one too", 240, step = 1000) { if ("next.txt" in person.names(folder)) true else null }
+        eventually<Boolean>("the next one too", 240, step = 1000) { if ("next.txt" in person.names(folder)) true else null }
+        Unit
     }
 
     /** Signed out while a file waits: it stays without a key, survives another account's Cancel, and goes only once the same person is back. */

@@ -99,7 +99,9 @@ policy applies.
   The picture is looked at on the phone and is neither kept nor sent. You can
   type the server's address instead. Also when an app on your server, such as a
   document scanner, asks for pictures and you take them: those you keep go to
-  your server.
+  your server. On an iPhone also when you take a photo or video to upload; the
+  microphone is asked for then. Sound is recorded only in a video you take, and
+  goes only to your server. On Android the app asks for no microphone.
 - **Photos and videos**, and the place stored in a photo: only for the camera
   backup, asked when you turn it on.
 - Granted at install: internet and network state, and what background work needs
@@ -207,7 +209,9 @@ kendi gizlilik politikası geçerlidir.
   Görüntü telefonda incelenir; saklanmaz, gönderilmez. Kod okutmak yerine
   sunucunun adresini yazabilirsiniz. Bir de sunucunuzdaki bir uygulama, örneğin
   bir belge tarayıcı, fotoğraf istediğinde ve siz çektiğinizde: sakladıklarınız
-  sunucunuza gider.
+  sunucunuza gider. iPhone'da ayrıca yüklemek için fotoğraf ya da video
+  çektiğinizde; o sırada mikrofon izni de sorulur. Ses yalnız çektiğiniz videoda
+  kaydedilir ve yalnız sunucunuza gider. Android'de uygulama mikrofon istemez.
 - **Fotoğraflar ve videolar** ile fotoğrafın içindeki konum: yalnız kamera yedeği
   için, siz yedeği açarken sorulur.
 - Kurulumda verilenler: internet ve ağ durumu, bir de arka plan işlerinin
@@ -250,9 +254,11 @@ part with the running relay's logs first.
   kilitli hesapta görünmez; telefonda tuttuğunuz klasörler hesap kilitliyken de
   oradadır.
 - Permissions: Face ID, only to unlock an account you chose to lock; camera, also
-  when you take a photo or video to upload, which goes to your server. / Face ID,
+  when you take a photo or video to upload, which goes to your server; microphone,
+  only for the sound of a video you take, which goes only to your server. / Face ID,
   yalnız kilitlemeyi seçtiğiniz hesabı açmak için; kamera, ayrıca yüklemek üzere
-  fotoğraf veya video çekerken; çektiğiniz dosya sunucunuza gider.
+  fotoğraf veya video çekerken; çektiğiniz dosya sunucunuza gider; mikrofon,
+  yalnız çektiğiniz videonun sesi için; o da yalnız sunucunuza gider.
 - Notifications:
 
 - **iPhone and iPad:** Apple delivers notifications only from the app's
