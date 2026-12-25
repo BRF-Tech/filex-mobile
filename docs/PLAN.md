@@ -426,6 +426,9 @@ In 1.0 on both platforms (decided).
   minute with an unsent file in the place (measured, iOS simulator, server out
   of reach), so the files are asked one by one too. Where neither can tell, the
   app says that, and asks all the same; it never counts as none.
+  Signing out also cancels uploads that wait, on both platforms: the question
+  says how many. On Android a folder is written down only once the server gave
+  its key: it takes in folders kept inside it, and is never taken back.
 - **Open: a deletion in the Files app.** The code behind it is tested against
   a live server, but the way through the Files app is not proven: in the
   simulator iOS once turned the place on by itself, showed it as "Syncing
