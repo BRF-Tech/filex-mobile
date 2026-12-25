@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import sh.brf.filex.backup.BackupCenter
 import sh.brf.filex.backup.BackupSettings
 import sh.brf.filex.sync.FolderCredentials
+import sh.brf.filex.sync.FolderSync
 import sh.brf.filex.sync.FolderSyncException
 import sh.brf.filex.sync.Revocation
 import sh.brf.filex.transfer.BackgroundStore
@@ -145,6 +146,25 @@ class KeyRaceTest {
         race("resumekey", before = ::keep) { account, server, person, _ ->
             val id = requireNotNull(sync.accountId(account))
             sync.resume(account, server, person.token, sync.keys.pins(id.value).single(), "Device test")
+        }
+    }
+
+    /** The app ended between the key and the folder: the key goes when the account is opened next. */
+    @Test
+    fun aKeyWithoutItsFolderIsGivenBack() {
+        val person = Person.create("nofolder")
+        try {
+            val kept = person.keep(unique("dt-nofolder"), emptyMap())
+            val id = kept.accountId.value
+            val minted = sync.credentials.mint(DeviceEnv.server, person.token, kept.folder, "device test")
+            sync.keys.put(id, FolderSync.NEW_KEYS.first, DeviceEnv.server, minted.token, minted.id)
+            assertNull("the key works", refusal(minted.token))
+            runBlocking { sync.sweepKeys(person.account, person.token) }
+            assertEquals(401, refusal(minted.token))
+            assertEquals("the folder's own key stays", listOf(kept.pinId), sync.keys.pins(id))
+            assertNull(refusal(requireNotNull(sync.keys.read(id, kept.pinId, DeviceEnv.server)).token))
+        } finally {
+            person.forgetHere()
         }
     }
 

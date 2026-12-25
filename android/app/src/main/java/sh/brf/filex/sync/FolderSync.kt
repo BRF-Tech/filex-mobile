@@ -269,32 +269,55 @@ class FolderSync private constructor(context: Context) {
             ?: throw FolderSyncException("failed", "not a folder path")
         val since = signOuts(account)
         val id = ensureAccount(account, server, token, since = since)
-        val entry = RemoteEntry(folder, EntryType.DIR, size = 0, lastModified = 0, nodeId = 0, mimeType = null, thumbUrl = null)
         val result = JSObject()
-        when (val pinned = pins.pin(id, entry)) {
-            is PinResult.AlreadyPinned -> {
-                if (keys.read(id.value, pinned.pinId, server) == null) mintFor(account, since, id, pinned.pinId, server, token, folder, device)
-                result.put("outcome", "already").put("pinId", pinned.pinId)
-            }
-            is PinResult.CoveredByParent -> result.put("outcome", "covered").put("parent", pinned.parentPath)
-            is PinResult.Error -> throw FolderSyncException("failed", pinned.message)
-            is PinResult.Pinned -> {
-                try {
-                    mintFor(account, since, id, pinned.pinId, server, token, folder, device)
-                } catch (error: Exception) {
-                    // Signed out meanwhile, the folder is gone already.
-                    try { pins.unpin(id, pinned.pinId, discardLocalChanges = true) } catch (gone: Exception) { error.addSuppressed(gone) }
-                    throw error
-                }
-                // Folders inside this one are synced with it from now on: their keys go.
-                for (inner in pinned.absorbedPinIds) letGoKey(id, inner, server, token)
-                result.put("outcome", "kept").put("pinId", pinned.pinId)
-                FolderSchedule.enqueue(context, id, pinned.pinId, RunMode.MANUAL)
-                FolderSchedule.ensurePeriodic(context, wanted = true)
-                rootsChanged()
-            }
+        val kept = pins.exactPin(id, path)?.takeIf { it.offlineEnabled }
+        if (kept != null) {
+            if (keys.read(id.value, kept.id, server) == null) mintFor(account, since, id, kept.id, server, token, folder, device)
+            return@runBlocking result.put("outcome", "already").put("pinId", kept.id)
         }
-        result
+        pins.coveringPin(id, path)?.let { return@runBlocking result.put("outcome", "covered").put("parent", it.remotePath) }
+        // ⚠ The key first: the new folder takes in those kept inside it, with changes that may be only
+        // here, so once it is written down it is not taken back.
+        sweepKeys(account, token)
+        val minted = credentials.mint(server, token, folder, FolderCredentials.label(device, folder))
+        val pinned = whileSignedIn(account, since, server, token, minted) { pinWith(minted, id, server, folder) }
+        // Folders inside this one are synced with it from now on: their keys go.
+        for (inner in pinned.absorbedPinIds) letGoKey(id, inner, server, token)
+        FolderSchedule.enqueue(context, id, pinned.pinId, RunMode.MANUAL)
+        FolderSchedule.ensurePeriodic(context, wanted = true)
+        rootsChanged()
+        result.put("outcome", "kept").put("pinId", pinned.pinId)
+    }
+
+    /** Written under a slot of its own before the folder is, so that [sweepKeys] finds it when the app ends in between. */
+    private suspend fun pinWith(minted: FolderCredentials.Minted, id: AccountId, server: String, folder: RemotePath): PinResult.Pinned {
+        val taken = keys.pins(id.value).toSet()
+        val slot = NEW_KEYS.first { it !in taken }
+        keys.put(id.value, slot, server, minted.token, minted.id)
+        try {
+            val entry = RemoteEntry(folder, EntryType.DIR, size = 0, lastModified = 0, nodeId = 0, mimeType = null, thumbUrl = null)
+            val pinned = pins.pin(id, entry)
+            if (pinned !is PinResult.Pinned) throw FolderSyncException("failed", (pinned as? PinResult.Error)?.message ?: "kept meanwhile")
+            // Should this fail, the folder stays, says that it has no key and asks for one (resume).
+            keys.put(id.value, pinned.pinId, server, minted.token, minted.id, from = slot)
+            return pinned
+        } catch (error: Throwable) {
+            keys.remove(id.value, slot)
+            throw error
+        }
+    }
+
+    /** Ends keys that were made for a folder the app did not come to write down. */
+    internal suspend fun sweepKeys(account: String, token: String) {
+        val id = accountId(account) ?: return
+        val server = server(id) ?: return
+        // Nothing is being written now, so what is under these slots was left there.
+        val left = signOuts.keep(account, signOuts(account)) {
+            keys.pins(id.value).filter { it in NEW_KEYS }.associateWith { keys.read(id.value, it, server) }
+        }
+        for ((slot, key) in left) {
+            if (key == null || credentials.revoke(server, key.token, key.serverId, token) == Revocation.REVOKED) keys.remove(id.value, slot)
+        }
     }
 
     private suspend fun mintFor(account: String, since: Int, id: AccountId, pinId: Long, server: String, token: String, folder: RemotePath, device: String) {
@@ -496,6 +519,9 @@ class FolderSync private constructor(context: Context) {
     companion object {
         private const val KEYS = "filex.sync.keys"
         private const val REGISTRY = "filex.sync"
+
+        /** Slots for keys whose folder is not written yet, between the camera backup's and the uploads'. */
+        internal val NEW_KEYS = -2L downTo UploadCenter.FIRST_SLOT + 1
 
         // Holds only the application context, which lives as long as the process.
         @SuppressLint("StaticFieldLeak")

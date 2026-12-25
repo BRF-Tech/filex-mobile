@@ -44,13 +44,14 @@ data class FolderKey(val token: String, val serverId: Long?)
  */
 class SyncKeys(private val store: KeyValueStore, private val sealer: Sealer) {
 
-    fun put(accountId: String, pinId: Long, server: String, token: String, serverId: Long?) {
-        store.put(
-            mapOf(
-                keyName(accountId, pinId) to sealer.seal(token.toByteArray(Charsets.UTF_8), aad(accountId, pinId, server)),
-                idName(accountId, pinId) to serverId?.toString(),
-            ),
+    /** [from]: the slot the same key was under until now; it is empty afterwards. */
+    fun put(accountId: String, pinId: Long, server: String, token: String, serverId: Long?, from: Long? = null) {
+        val values = mutableMapOf<String, String?>(
+            keyName(accountId, pinId) to sealer.seal(token.toByteArray(Charsets.UTF_8), aad(accountId, pinId, server)),
+            idName(accountId, pinId) to serverId?.toString(),
         )
+        if (from != null) values += mapOf(keyName(accountId, from) to null, idName(accountId, from) to null)
+        store.put(values)
     }
 
     fun read(accountId: String, pinId: Long, server: String): FolderKey? {

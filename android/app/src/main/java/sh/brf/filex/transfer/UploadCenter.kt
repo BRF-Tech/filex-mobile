@@ -167,6 +167,7 @@ class UploadCenter private constructor(private val context: Context) {
     /** An older server lets only the account's own key revoke another: what a batch left behind goes when it is at hand. */
     fun opened(account: String, token: String) = background.execute {
         runCatching { runBlocking { sweepKeys(account, token) } }
+        runCatching { runBlocking { sync.sweepKeys(account, token) } }
     }
 
     /** Whether a run is going on in this process. */
