@@ -1522,6 +1522,17 @@ final class UpdateTests: XCTestCase {
         return (folder, FolderDomains.domain(folder, among: []))
     }
 
+    /// An app started moments after it was installed again may not find its own place for as long as it runs:
+    /// iOS says so to that one process, while the place and its extension go on. Such a process ends here, and
+    /// build.sh starts the test in a new one, without installing the app again.
+    /// ⚠ Only this is tried again: what failed after it once is not.
+    private func ready(_ folder: KeptFolder, _ test: String = #function) async throws {
+        let begun = FileManager.default.temporaryDirectory.appendingPathComponent("begun-" + test.filter(\.isLetter))
+        guard !FileManager.default.fileExists(atPath: begun.path) else { throw XCTestError(.failureWhileWaiting, userInfo: [NSLocalizedDescriptionKey: "it failed in the try before"]) }
+        _ = try await root(folder, within: 20)
+        try Data().write(to: begun)
+    }
+
     /// The server is out of reach, as without a connection, or back.
     private func server(away: Bool) async throws {
         let url = try XCTUnwrap(URL(string: XCTUnwrap(env["FILEX_QR"]) + "/stand-in/" + (away ? "away" : "here")))
@@ -1530,8 +1541,8 @@ final class UpdateTests: XCTestCase {
 
     /// After the app was installed again iOS may take more than a minute to know its new extension. Until then
     /// it drops the call (4097) or the whole connection (4099), or knows no such place (-2001): asked again.
-    private func root(_ folder: KeptFolder) async throws -> URL {
-        let end = Date().addingTimeInterval(180)
+    private func root(_ folder: KeptFolder, within seconds: TimeInterval = 180) async throws -> URL {
+        let end = Date().addingTimeInterval(seconds)
         while true {
             let manager = try XCTUnwrap(FolderDomains.manager(folder))
             do { return try await manager.getUserVisibleURL(for: .rootContainer) } catch let error as NSError {
@@ -1563,6 +1574,7 @@ final class UpdateTests: XCTestCase {
 
     func testBefore() async throws {
         let (folder, domain) = try place()
+        try await ready(folder)
         let now = try await listed(domain)
         XCTAssertEqual(now?.userEnabled, true, "turned on")
         let photo = try await read("photo.txt", folder)
@@ -1681,6 +1693,7 @@ final class UpdateTests: XCTestCase {
 
     func testAfter() async throws {
         let (folder, domain) = try place()
+        try await ready(folder)
         // Right after an update iOS may not know the app's extension yet and names no place at all (-2001).
         let stands = try await within(180) { await FolderDomains.standing(domain) == .there }
         XCTAssertTrue(stands, "the place outlived the update")

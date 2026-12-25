@@ -165,6 +165,19 @@ run_tests() {
     -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 600 "${SIM_SIGNING[@]}" "$@" test-without-building
 }
 
+# After a failure: whether the app, an extension or iOS's file service crashed or was ended, and what iOS says of the install.
+crashes() {
+  local dir="$OUT/logs/crashes" reports=~/Library/Logs/DiagnosticReports
+  mkdir -p "$dir"
+  find "$reports" "$HOME/Library/Developer/CoreSimulator/Devices/$SIM_ID/data/Library/Logs/CrashReporter" -type f \
+    \( -name 'App*' -o -name 'Files*' -o -name 'fileproviderd*' -o -name 'PhotoBackup*' -o -name 'Notify*' -o -name 'Share*' \) \
+    -newer "$OUT/server-data" -exec cp {} "$dir/" \; 2>/dev/null || true
+  echo "crash reports: $(find "$dir" -type f | wc -l | tr -d ' ')"
+  xcrun simctl spawn "$SIM_ID" log show --last 30m --style compact --info --predicate \
+    'process IN {"lsd", "installd", "installcoordinationd", "pkd", "runningboardd", "ReportCrash", "SpringBoard", "launchd_sim"} AND eventMessage CONTAINS "sh.brf.filex"' \
+    2>/dev/null | tail -20000 > "$OUT/logs/installs.log" || true
+}
+
 simulator_test() {
   local code=0 model=${FILEX_IOS_DEVICE:-iPhone 17} old
   trap finish EXIT
@@ -188,13 +201,16 @@ simulator_test() {
   run_tests screen -only-testing:FilexUITests -retry-tests-on-failure -test-iterations 3 || code=$?
   run_tests photos "-only-testing:$photos" || code=$?
   # Each run installs the app again, as an update does: over the place the last
-  # screen test turned on.
-  run_tests before "-only-testing:$update/testBefore" || code=$?
-  run_tests after "-only-testing:$update/testAfter" || code=$?
+  # screen test turned on. A process iOS does not tell of that place is ended
+  # and started again (UpdateTests.ready); no other failure is tried again.
+  local again=(-retry-tests-on-failure -test-iterations 6 -test-repetition-relaunch-enabled YES)
+  run_tests before "-only-testing:$update/testBefore" "${again[@]}" || code=$?
+  run_tests after "-only-testing:$update/testAfter" "${again[@]}" || code=$?
   # What the extensions said, as they have no screen.
   xcrun simctl spawn "$SIM_ID" log show --last 90m --style compact --predicate \
     'subsystem == "sh.brf.filex" OR (subsystem CONTAINS "FileProvider" AND (messageType >= 16 OR eventMessage CONTAINS "sh.brf.filex"))' \
     2>/dev/null | tail -20000 > "$OUT/logs/extensions.log" || true
+  [ "$code" = 0 ] || crashes
   xcrun xcresulttool export attachments --path "$OUT/screen.xcresult" --output-path "$OUT/screenshots" >/dev/null || true
   return "$code"
 }
