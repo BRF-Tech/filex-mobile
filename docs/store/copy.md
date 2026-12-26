@@ -11,7 +11,7 @@ the Turkish lines are the Turkish listing's text.
 
 > Beta of filex for Android. Connect to your own filex server (filex 0.54.0
 > or later): the app opens the server's own web interface in an isolated
-> view, and a built-in backup explorer handles sharing from other apps and
+> view, and a built-in explorer handles sharing from other apps and
 > offline files.
 >
 > Install `filex-<version>.apk`, or add this repository to Obtainium with
@@ -55,7 +55,7 @@ iOS release.
 
 1. Enter your server address and sign in directly on the site. Close and
    reopen. Is a fresh web login required?
-2. Pair separately in the backup explorer. Preview a sample image. Share a
+2. Pair separately in the app's own explorer. Preview a sample image. Share a
    small file to filex from another app. Does it appear exactly once in the
    folder you chose?
 3. Sign out and reopen the app. Do you see the sign-in screen?

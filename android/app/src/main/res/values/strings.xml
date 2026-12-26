@@ -9,7 +9,7 @@
     <string name="live_refresh">Refresh</string>
     <string name="live_close">Close</string>
     <string name="live_confirm">Leave this page? Active transfers may stop.</string>
-    <string name="live_error">Server page unavailable. Close to use the backup explorer.</string>
+    <string name="live_error">Server page unavailable. Close it to use the app\'s own explorer.</string>
     <string name="live_insecure">Connection not encrypted</string>
     <string name="live_stay">Stay</string>
     <string name="live_confirm_refresh">Reload this page? Active transfers may stop.</string>

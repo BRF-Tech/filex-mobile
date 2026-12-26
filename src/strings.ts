@@ -225,7 +225,7 @@ export const en = {
   pushServer: 'This server does not offer notifications to the app: its filex is too old, or they are turned off there.',
   pushNoDistributor: 'filex uses no Google service for this: a UnifiedPush app on the phone brings the notifications, and there is none. Install one (ntfy or Sunup, for example), then turn this on again.',
   pushPermission: 'Notifications are off for filex. Allow them in the phone’s settings, then turn this on again.',
-  pushLeft: 'Turned off here, but the server could not be told and may still send some to this phone. When it can be reached, turn them on and off again.',
+  pushLeft: 'Turned off here, but the server could not be told and may still send some to this phone. When it can be reached, turn them on once and then off again.',
   pushFailed: 'This phone could not be registered for notifications. Turn it off and on to try again.',
   setSync: 'Sync',
   setFiles: 'Files app',
