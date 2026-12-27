@@ -687,6 +687,9 @@ same script builds on any MacBook:
   without a signature. It installs nothing, writes only under `build/ios` and
   `node_modules` of the checkout, deletes the simulator it made, and
   `clean --yes` removes the rest.
+- The file view's own Upload is measured on the screen: a photo is picked, the
+  app is ended while the server has not taken it, and it arrives after the next
+  start (`test7UploadsFromTheFileView`).
 - `scripts/ios/project.rb` describes the Xcode project (targets, extensions,
   settings, versions from `package.json`) with the `xcodeproj` Ruby library.
   It runs on Linux and Windows too, always writes the same file, and CI fails

@@ -353,6 +353,13 @@ final class ScreenTests: XCTestCase {
         let before = try FileManager.default.contentsOfDirectory(atPath: storage.path)
         openAccount()
         menu("Upload in the background")
+        pickAPhoto()
+        until("the picked photo on the server", 90) { ((try? FileManager.default.contentsOfDirectory(atPath: storage.path).count) ?? 0) > before.count }
+        look("upload-picked")
+    }
+
+    /// In the phone's own question where the files come from, and in iOS's picker.
+    private func pickAPhoto() {
         let library = wait(find("Photo Library", .button))
         XCTAssertTrue(find("Choose Files", .button).exists)
         look("upload-from")
@@ -361,8 +368,6 @@ final class ScreenTests: XCTestCase {
         press(photo, 60)
         look("upload-photos")
         press(app.navigationBars.buttons["Add"].firstMatch, 20)
-        until("the picked photo on the server", 90) { ((try? FileManager.default.contentsOfDirectory(atPath: storage.path).count) ?? 0) > before.count }
-        look("upload-picked")
     }
 
     /// The server's own interface, in its separate session.
@@ -474,6 +479,39 @@ final class ScreenTests: XCTestCase {
         XCTAssertEqual(try ask("allow")["ok"] as? Bool, true)
         openFiles()
         XCTAssertEqual(try ask("state")["state"] as? String, "connected")
+    }
+
+    /// The file view's own Upload, with the app ended before the server took the file: it goes up at
+    /// the next start. An upload of the page itself ends with the page. The server is the one
+    /// test7ConnectsFromACode left open, whose stand-in can hold a file back.
+    func test7UploadsFromTheFileView() throws {
+        let server = try XCTUnwrap(URL(string: env["FILEX_QR"] ?? ""), "scripts/ios/build.sh starts it")
+        func ask(_ path: String) throws -> Int {
+            let answer = try Data(contentsOf: server.appendingPathComponent("stand-in/" + path))
+            return try XCTUnwrap((JSONSerialization.jsonObject(with: answer) as? [String: Any])?["held"] as? Int)
+        }
+        func files() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: storage.path) }
+        let host = try XCTUnwrap(server.host), port = try XCTUnwrap(server.port)
+        start()
+        openFiles()
+        // The account test7ConnectsFromACode connected.
+        wait(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "\(host):\(port)")).firstMatch, 10)
+        let before = try files()
+        addTeardownBlock { _ = try? ask("release") }
+        _ = try ask("hold")
+        press(find("Upload", .button))
+        pickAPhoto()
+        until("the photo on its way", 90) { ((try? ask("hold")) ?? 0) > 0 }
+        look("upload-on-its-way")
+        app.terminate()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 20))
+        XCTAssertEqual(try files().count, before.count, "nothing reached the server yet")
+        _ = try ask("release")
+        start()
+        until("the photo on the server", 90) { ((try? files().count) ?? 0) > before.count }
+        openFiles()
+        look("upload-after-restart")
+        XCTAssertEqual(try files().count, before.count + 1, "it arrived once")
     }
 
     /// A place that is turned on, for UpdateTests: the app is installed again over it.

@@ -12,6 +12,8 @@
 // of the phone's number. The first answer with a key and the first to its
 // confirmation are lost on the way, once each; /moved/* leads elsewhere. After
 // GET /stand-in/away nothing but the stand-in answers, until /stand-in/here.
+// After GET /stand-in/hold a file that comes gets no answer and goes nowhere,
+// until /stand-in/release; both say how many were `held`.
 // The account is FILEX_EMAIL with FILEX_PASSWORD there.
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, request } from 'node:http';
@@ -27,6 +29,8 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
   const api = serverApi(upstream);
   let codes = [];
   let away = false;
+  let holding = false;
+  let held = [];
   const newest = () => codes[codes.length - 1];
 
   function code({ expired = false } = {}) {
@@ -89,6 +93,16 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
       away = path.endsWith('away');
       return json(200, { away });
     }
+    if (path === '/stand-in/hold') {
+      if (!holding) held = [];
+      holding = true;
+      return json(200, { held: held.length });
+    }
+    if (path === '/stand-in/release') {
+      holding = false;
+      for (const one of held) one.destroy();
+      return json(200, { held: held.length });
+    }
     if (away && !path.startsWith('/stand-in/')) return res.destroy();
     if (path.startsWith('/moved/')) {
       res.writeHead(302, { Location: address });
@@ -107,6 +121,12 @@ export async function deviceQrServer(upstream, port, who, address = `http://127.
     if (path === '/stand-in/code') return json(200, code());
     if (path === '/stand-in/state') return json(200, newest() ? { state: newest().state, name: newest().name, check: newest().check } : {});
     if (path === '/stand-in/allow') return json(200, { ok: allow() });
+    const file = path.startsWith('/api/files/upload') || (path === '/api/files/manager' && /[?&]action=upload(&|$)/.test(req.url));
+    if (holding && file && req.method !== 'OPTIONS') {
+      held.push(res);
+      req.resume();
+      return undefined;
+    }
     const up = request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: req.headers }, (from) => {
       res.writeHead(from.statusCode, from.headers);
       from.pipe(res);
