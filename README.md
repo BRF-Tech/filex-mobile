@@ -13,7 +13,7 @@ your files.
 > file is not sent). 0.2.0-beta.3 and later carry that piece themselves:
 > [PRIVACY.md](PRIVACY.md).
 >
-> **Beta.** This is `0.2.0-beta.3`. It works for daily use against a filex
+> **Beta.** This is `0.2.0-beta.4`. It works for daily use against a filex
 > server, and it changes between betas. Every beta and every later release is
 > signed with the same key, so updates install over each other without losing
 > your accounts. iOS follows after the Android beta.
