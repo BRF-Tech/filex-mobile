@@ -618,9 +618,18 @@ if (wants('upgrade')) {
     // A fresh start: the list as the server has it now.
     sh('am', 'force-stop', APP);
     sh('am', 'start', '-W', '-n', `${APP}/.MainActivity`);
-    const row = await until(`${big.name} in the list`, appNode((n) => n.text === big.name), 60);
+    const named = appNode((n) => n.text === big.name && n.h > 0);
+    await until(`${big.name} in the list`, appNode((n) => n.text === big.name), 60);
+    // A row below the list's edge is reported at the edge, as near to the box of the row above: scrolled to first.
+    await inPage((page) => page.evaluate(`document.querySelector('[data-fe-path="Files://${big.name}"]').scrollIntoView({ block: 'center' })`));
+    await sleep(1500);
+    const row = await until(`${big.name} on the screen`, named, 10);
     const download = appNode((n) => /^(Download|İndir)$/.test(n.text.trim() || n.desc.trim()));
-    const box = await until('its check box', appNode((n) => n.cls === 'CheckBox' && Math.abs(n.y - row.y) < 60), 8).catch(() => null);
+    const box = await until('its check box', (nodes) => {
+      const at = named(nodes);
+      const away = (n) => Math.abs(n.y - at.y);
+      return at && nodes.filter((n) => n.pkg === APP && n.cls === 'CheckBox' && n.h > 0 && away(n) < 60).sort((a, b) => away(a) - away(b))[0];
+    }, 8).catch(() => null);
     if (box) tap(box);
     else longPress(row);
     await sleep(1000);
@@ -629,8 +638,12 @@ if (wants('upgrade')) {
       longPress(row);
       return until('Download in the menu', (nodes) => { const n = download(nodes); return shown(n) && n; }, 10);
     }));
-    tap(await until('the save dialog', (nodes) => nodes.find((n) => /documentsui/.test(n.pkg) && n.cls === 'Button'
-      && /^(save|kaydet)$/i.test(n.text)), 20));
+    tap(await until('the save dialog', (nodes) => {
+      const save = nodes.find((n) => /documentsui/.test(n.pkg) && n.cls === 'Button' && /^(save|kaydet)$/i.test(n.text));
+      const offered = save && nodes.find((n) => /documentsui/.test(n.pkg) && n.cls === 'EditText')?.text;
+      if (offered && offered !== big.name) throw new Error(`the save dialog offers ${offered}, not ${big.name}`);
+      return save;
+    }, 20));
     const t0 = Date.now();
     const saved = `/sdcard/Download/${big.name}`;
     const size = () => Number(sh('stat', '-c', '%s', saved).trim()) || 0;
