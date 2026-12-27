@@ -179,4 +179,13 @@ public class OfflineFilesTest {
         assertFalse(old.exists());
         assertTrue(fresh.exists());
     }
+
+    @Test public void theLogSaysWhyWithoutNamesOrAddresses() {
+        assertEquals("IOException: truncated", OfflineFiles.why(new IOException("truncated")));
+        assertEquals("NoSuchFileException", OfflineFiles.why(new java.nio.file.NoSuchFileException("/data/private name.txt")));
+        assertEquals("IOException: unexpected end of stream",
+            OfflineFiles.why(new IOException("unexpected end of stream on Connection{files.example.org:443}")));
+        assertEquals("IOException: write failed: ENOSPC (No space left < FileNotFoundException",
+            OfflineFiles.why(new IOException("write failed: ENOSPC (No space left on device)", new FileNotFoundException("/data/x"))));
+    }
 }

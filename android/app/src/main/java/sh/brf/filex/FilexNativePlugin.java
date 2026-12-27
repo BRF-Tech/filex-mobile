@@ -25,6 +25,7 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.MimeTypeMap;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
@@ -792,7 +793,10 @@ public class FilexNativePlugin extends Plugin {
                 JSObject result = new JSObject();
                 result.put("fileId", item.fileId());
                 call.resolve(result);
-            } catch (Exception e) { call.reject("download failed"); }
+            } catch (Exception e) {
+                Log.w("filex-files", "not downloaded: " + OfflineFiles.why(e));
+                call.reject("download failed");
+            }
         });
     }
 
@@ -968,6 +972,7 @@ public class FilexNativePlugin extends Plugin {
                 done.put("bytes", written);
                 call.resolve(done);
             } catch (Exception e) {
+                Log.w("filex-files", "not saved: " + OfflineFiles.why(e));
                 try { DocumentsContract.deleteDocument(getContext().getContentResolver(), target); }
                 catch (Exception ignored) { /* the provider keeps it */ }
                 call.reject("save failed");

@@ -218,6 +218,24 @@ final class OfflineFiles {
         erase(entry);
     }
 
+    /**
+     * Why a download ended, for the phone's log: the kinds of the exception and
+     * of its causes. The words of a plain I/O error too, up to the address some
+     * of them name; those of the others can be a file's name.
+     */
+    static String why(Throwable error) {
+        StringBuilder said = new StringBuilder();
+        for (Throwable e = error; e != null && said.length() < 300; e = e.getCause()) {
+            String kind = e.getClass().getSimpleName();
+            if (said.length() > 0) said.append(" < ");
+            said.append(kind);
+            if (e.getMessage() != null && (e.getClass() == IOException.class || kind.equals("ErrnoException"))) {
+                said.append(": ").append(e.getMessage().split(" on ", 2)[0]);
+            }
+        }
+        return said.toString();
+    }
+
     private static void erase(File file) throws IOException {
         File[] children = file.listFiles();
         if (children != null) for (File child : children) erase(child);
