@@ -54,6 +54,10 @@
 //                  hands the same bytes to another app
 //   PREVIEWS       a 3D model packed with Draco and a Lottie animation opened
 //                  from the list: again no address but the server's
+//   UPLOAD         the explorer's own Upload button opens the phone's picker
+//                  through the app, for the folder on the screen, so that the
+//                  upload goes on without the page; closed without a choice,
+//                  the next Upload asks again
 //   PUSH           notifications turned on in the settings of the release build,
 //                  the app's process killed, a message encrypted for the phone
 //                  sent through the stand-in UnifiedPush app: the notification
@@ -729,6 +733,31 @@ if (wants('upgrade')) {
     } finally {
       page.close();
     }
+  }, { needs: ['UPGRADE'] });
+
+  await step('UPLOAD', async () => {
+    await until('the menu button', byId('menu-button'), 40);
+    await inPage(async (page) => {
+      // What the page asks of the app: its own file input opens the same system picker.
+      await page.evaluate(`(() => {
+        const { nativePromise } = window.Capacitor;
+        window.pickedFor = [];
+        window.Capacitor.nativePromise = (plugin, method, options) => {
+          if (method === 'pickUploads') window.pickedFor.push(options.path);
+          return nativePromise(plugin, method, options);
+        };
+      })()`);
+      for (const times of [1, 2]) {
+        tap(await spot(dev, page, '.fe-fab'));
+        await until("the phone's picker", (nodes) => nodes.some((n) => /documentsui/.test(n.pkg)), 20);
+        const asked = await page.evaluate('window.pickedFor');
+        if (asked.length !== times || asked.some((path) => path !== 'Files://')) throw new Error(`the app was asked to pick for ${JSON.stringify(asked)}`);
+        sh('input', 'keyevent', '4');
+        await until('the app again', byId('menu-button'), 20);
+        await sleep(1000);
+      }
+    });
+    return 'picker=phone folder=Files:// asked=2';
   }, { needs: ['UPGRADE'] });
 
   /** Stays up after PUSH: the account it added has this address. */

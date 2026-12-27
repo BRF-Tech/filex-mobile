@@ -24,9 +24,9 @@ OUT="$ROOT/build/ios"
 SIM_NAME="filex tests"
 PROJECT="$ROOT/ios/App/App.xcodeproj"
 # The server the tests run against; both architectures of one release.
-FILEX_VERSION=0.74.1
-FILEX_SHA_arm64=070fcaeb69e3bce8b4ee94a46d881eb87b17a87021da79efac82f339bdc7d21b
-FILEX_SHA_amd64=145df0b86561933046fa5593d808ffc28f220158691855b2ffed26fd1f4ce0ce
+FILEX_VERSION=0.75.0
+FILEX_SHA_arm64=26f11644127f84261d0f36ff82cd62ea5f05ad05e5f3538e7f42db8189ef0cd0
+FILEX_SHA_amd64=7c84dbd480d3044ecf5437f8e7a956464aaf4cb683011b48ae359c5e751ad085
 SERVER_PID=''
 SIM_ID=''
 PUSH_PID=''

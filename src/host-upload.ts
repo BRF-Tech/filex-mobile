@@ -2,10 +2,10 @@
  * The file view's own Upload, in the background: a large file goes on with
  * the app closed, as "Upload in the background" does.
  *
- * The explorer asks its host before it uploads (`config.startUpload`, filex
- * after 0.74.1; an older one never asks and uploads in the page). ⚠ It wants
- * the answer at once: true, and the phone's own picker opens. It never asks
- * for an encrypted folder, whose files only the page can encrypt.
+ * The explorer asks its host before it uploads (`config.startUpload`, since
+ * filex 0.75.0). ⚠ It wants the answer at once: true, and the phone's own
+ * picker opens. It never asks for an encrypted folder, whose files only the
+ * page can encrypt.
  *
  * Files that are in the page already (dropped on it) stay the explorer's:
  * the phone cannot read them again once the page is gone.

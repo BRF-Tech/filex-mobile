@@ -73,9 +73,8 @@ dark theme.</sub>
   is not sent again.
 - **Share to filex** from any app, then pick the folder and upload. The upload,
   or one started with *Upload in the background*, goes on with the app closed.
-  So does the file view's own **Upload**, once the app carries the filex release
-  after 0.74.1. On an iPhone you choose from the photo library, the camera or
-  the Files app.
+  So does the file view's own **Upload**. On an iPhone you choose from the photo
+  library, the camera or the Files app.
 - **Notifications** from your server with the app closed, without Google:
   through a [UnifiedPush](https://unifiedpush.org/) app you choose, encrypted
   for your phone. Needs a filex server that offers it.
