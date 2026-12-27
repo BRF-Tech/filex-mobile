@@ -162,6 +162,11 @@ no Firebase, no Google Play Services, no advertising ID. Details:
 4. To upload from another app, share the file to **filex**, open the folder
    and tap **Upload here**.
 5. **Back** closes what is open, then goes up a folder, then leaves the app.
+6. When the server ends this phone's sign-in (you disconnected it in the
+   browser, or changed your password and signed your devices out), the app says
+   **Signed out**. Offline files, kept folders and waiting uploads stay. Sign
+   in again with the same account and they go on; so does the file view, with
+   a text you had not saved, unless the app was closed meanwhile.
 
 ## Feedback and contributing
 
@@ -197,6 +202,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `src/settings.ts` | The settings sheet: camera backup, notifications, only on Wi-Fi |
 | `src/notification.ts` | Where a tapped notification leads |
 | `src/revoke.ts` | Sign out: revokes the phone's key on the server when the server can |
+| `src/key-check.ts` | Whether the server ended the phone's key while the file view was open: asked after a failed request and when the app is back in front |
 | `src/offline.ts` | Open in another app, share, offline copies, kept folders |
 | `src/theme.ts` | Light and dark, from the phone's setting, for the shell and the system bars |
 | `src/native.ts` | The one native bridge (`FilexNative`) |
@@ -212,6 +218,7 @@ Capacitor; [docs/store](docs/store/README.md) has the release channels.
 | `android/app/src/androidTest/` | The instrumented device tests (`sh.brf.filex.device`) and the stand-in browser they sign in with |
 | `scripts/look-android.mjs` | Screenshots of every screen of the shell on an emulator, for review |
 | `scripts/make-icons.py` | Draws the launcher, themed, legacy and iOS icons and the iOS start screen from the filex mark, `src/mark.svg`, which the app's own screens show too; `--check` compares them; needs Pillow and fontTools |
+| `scripts/real-server-test.sh`, `scripts/real-server-test.mjs` | The app's page in Chromium against released filex servers and their own web page, in one container: connecting from a code, a password change that signs the phone out, a server or a proxy in trouble, a language pack; the native side is a stand-in |
 | `scripts/local-network-test.mjs` | Android 17's local network permission on an emulator: when it is asked, a refusal, taking it away and giving it back |
 | `scripts/language-test.mjs` | The app's language on an emulator, with language packs on the server: the account's, the phone's, the server's default, without a network, on the lock and right to left |
 | `scripts/i18n-source.mjs` | Every text of the app a language pack can translate, for filex's catalogue |

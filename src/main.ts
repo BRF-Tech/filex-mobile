@@ -27,6 +27,7 @@ import { claim, collect, confirmOrEnd, ConnectError, leave, parseConnectLink, sh
 import { CameraError, scan } from './qr-scan';
 import { storagePath } from './folder-path';
 import { startUploadWith } from './host-upload';
+import { keyEnded, oneAtATime, watchRefusals } from './key-check';
 import { askedBefore, askToReach, mayReach } from './local-network';
 import { isPlainHttp, serverLabel, serverUrl } from './server-url';
 import { checkServer, MINIMUM_SERVER, reachServer, type ServerCheck } from './server-version';
@@ -59,8 +60,21 @@ let pending: PendingSignIn | null = loadPending();
 let explorerLoaded: Promise<ExplorerModule> | null = null;
 /** The folder on screen, as "storage://path" (src/folder-path.ts); '' on the list of storages. */
 let folder = '';
+interface Workspace {
+  account: Account;
+  token: string;
+  tools: OfflineTools;
+  /** What the explorer and the tools read the key from, at each request. */
+  key: { kind: 'bearer'; token: string };
+}
 /** The account the file view is open on, with its key; null outside the file view. */
-let current: { account: Account; token: string; tools: OfflineTools } | null = null;
+let current: Workspace | null = null;
+/**
+ * A file view whose key the server ended while it was open. It waits behind
+ * the other screens, with an unsaved text say, and goes on when the same
+ * account signs in again.
+ */
+let paused: Workspace | null = null;
 /** The saved account the lock screen opens when no file view is behind it (after a restart). */
 let lockedFor: Account | null = null;
 
@@ -201,16 +215,46 @@ let signedOutWhy: 'refused' | 'invalidated' = 'refused';
 
 function signedOut(why: 'refused' | 'invalidated'): void {
   signedOutWhy = why;
-  if (current) closeWorkspace();
+  if (current && why === 'refused' && explorerElement()) {
+    paused = current;
+    current = null;
+    // A question about the file view is over with it.
+    answer?.(false);
+  } else if (current) closeWorkspace();
   $('#signedout-reason').textContent = why === 'refused' ? s.signedOut : s.biometricChanged;
   const account = loadAccount();
   $('#signedout-account').replaceChildren(...(account ? accountLine(account) : []));
   show('signedout');
 }
 
+/**
+ * After a request failed, and when the app is back in front: is the key still
+ * good? Only the server's own "no" leads to "Signed out" (src/key-check.ts).
+ */
+const askAboutKey = oneAtATime(async () => {
+  const mine = current;
+  if (!mine || view !== 'explorer') return;
+  if (!(await keyEnded(mine.account.serverUrl, mine.token))) return;
+  // Locked or left meanwhile: the unlock asks again.
+  if (current === mine && view === 'explorer') signedOut('refused');
+});
+
+/** The file view that waited goes on, where it was, with the new key. */
+function goOn(left: Workspace, account: Account, token: string): void {
+  paused = null;
+  left.key.token = token;
+  current = { ...left, account, token };
+  setAppBar(account);
+  show('explorer');
+  void explorerElement()?.reload?.();
+  if (supportsPins()) void settings.name();
+  void followNotification();
+}
+
 /** Leaves the file view: the explorer and its key are dropped. */
 function closeWorkspace(): void {
   current = null;
+  paused = null;
   adoptExplorerTheme(null);
   $('#fx').replaceChildren();
   $('#offline-list').replaceChildren();
@@ -253,7 +297,7 @@ async function signOut(account: Account, token: string | null, why: 'refused' | 
   // Its server's words go with it.
   if (speaking === keyOf(account)) speakFor(null);
   keepLanguage(keyOf(account), null);
-  if (current && current.account.serverUrl === account.serverUrl && current.account.email === account.email) closeWorkspace();
+  if ([current, paused].some((one) => one && keyOf(one.account) === keyOf(account))) closeWorkspace();
   sayError('connect', null);
   show('connect');
   const said = {
@@ -493,6 +537,8 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   ]);
   const refused = refusal(check, false);
   if (refused) return refuse(refused);
+  const left = paused && keyOf(paused.account) === keyOf(account) ? paused : null;
+  if (left && !('value' in listed && listed.value instanceof Response)) return goOn(left, account, token);
   let storages: Response | { name: string }[];
   try {
     if ('error' in listed) throw listed.error;
@@ -519,7 +565,9 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   // Server-side language packs, with a limit, as the desktop app does.
   await mod.loadLocales?.({ base: account.serverUrl, timeoutMs: 10000 }).catch(() => undefined);
   const slot = $('#fx');
+  paused = null;
   slot.replaceChildren();
+  const key: Workspace['key'] = { kind: 'bearer', token };
   const el = document.createElement('filex-explorer') as FilexExplorerElement;
   el.style.cssText = 'display:block;height:100%';
   // ⚠ config BEFORE the element is attached: attaching mounts it and the
@@ -527,7 +575,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
   // The same choices as the desktop app (desktop/ui/app.html mountExplorer).
   el.config = {
     apiBase: account.serverUrl,
-    auth: { kind: 'bearer', token },
+    auth: key,
     storages,
     multiStorageRoot: storages.length > 1,
     initialPath: storages.length === 1 ? `${storages[0].name}://` : undefined,
@@ -553,7 +601,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     // Upload, with the phone's own picker and in the background (src/host-upload.ts).
     startUpload: startUploadWith(supportsFolders, pickUploads),
   };
-  const tools = mountOfflineTools(offlineUi(), account, token, el);
+  const tools = mountOfflineTools(offlineUi(), account, key, el);
   // The first folder is not announced, only each change.
   const names = storages.map((storage) => storage.name);
   folder = storages.length === 1 ? `${storages[0].name}://` : '';
@@ -561,6 +609,10 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     const detail = (ev as CustomEvent<unknown>).detail;
     const said = (Array.isArray(detail) ? detail[0] : detail) as { path?: string } | undefined;
     if (typeof said?.path === 'string') folder = storagePath(said.path, names);
+  });
+  // What failed without a 401 too: an upload is not a fetch of the page.
+  el.addEventListener('error', () => {
+    if (current?.key === key) void askAboutKey();
   });
   // A PDF the explorer's own viewer cannot draw (damaged, or behind a
   // password) is offered in a new tab, which carries no key. The phone's own
@@ -575,7 +627,7 @@ async function openExplorer(account: Account, token: string): Promise<void> {
     void tools.view(path, baseName(path)).catch(() => transfer(s.fileFailed, true));
   }, true);
   slot.append(el);
-  current = { account, token, tools };
+  current = { account, token, tools, key };
   adoptExplorerTheme(el);
   setAppBar(account);
   show('explorer');
@@ -627,9 +679,11 @@ async function followNotification(): Promise<void> {
 /** The file view without the server; `localNetwork`: Android keeps the app from it. */
 function openUnreachable(account: Account, token: string, localNetwork = false): void {
   setAppBar(account);
-  const tools = mountOfflineTools(offlineUi(), account, token);
+  const key: Workspace['key'] = { kind: 'bearer', token };
+  const tools = mountOfflineTools(offlineUi(), account, key);
+  paused = null;
   $('#fx').replaceChildren(unreachableState(account, token, tools, localNetwork));
-  current = { account, token, tools };
+  current = { account, token, tools, key };
   adoptExplorerTheme(null);
   show('explorer');
   if (!localNetwork) void tools.showPins();
@@ -1051,6 +1105,7 @@ async function startSignIn(server: string, biometric = false): Promise<void> {
 
 function wire(): void {
   window.addEventListener('filex:embed-locale', (ev) => void followPick(String((ev as CustomEvent).detail ?? '')));
+  watchRefusals(window, () => current?.account.serverUrl ?? null, () => void askAboutKey());
   $('#menu-button').addEventListener('click', () => ($('#app-menu').hidden ? openMenu() : closeMenu()));
   // Escape closes the menu or the sheet and goes no further, so the file
   // view keeps its selection.
@@ -1180,6 +1235,7 @@ function wire(): void {
     // Back from the phone's settings, say, with the local network allowed: the list says what holds now.
     if (view === 'explorer' && !$('#offline-sheet').hidden) void current?.tools.showPins();
     if (view === 'explorer' && current?.account.biometric && away >= RELOCK_AFTER_MS) lock(current.account);
+    else void askAboutKey(true);
   });
 }
 
@@ -1219,6 +1275,7 @@ async function unlock(): Promise<void> {
   lockedFor = null;
   if (current) {
     show('explorer');
+    void askAboutKey(true);
     return followNotification();
   }
   return openSaved(account);
@@ -1300,6 +1357,7 @@ async function saveFromServer(path: string, name: string): Promise<void> {
     transfer(saved ? s.saved(name) : '', true);
   } catch {
     transfer(s.fileFailed, true);
+    void askAboutKey();
   }
 }
 
@@ -1332,6 +1390,7 @@ async function pickUploads(into: string): Promise<string | null> {
     const code = errorCode(err);
     transfer(code === 'encrypted' ? s.uploadEncrypted : code === 'place' ? s.uploadNoFolder
       : code === 'forbidden' ? s.uploadForbidden : code === 'unreachable' ? s.folderUnreachable : s.fileFailed, true);
+    if (code === 'refused') void askAboutKey();
     return code ?? 'failed';
   }
 }

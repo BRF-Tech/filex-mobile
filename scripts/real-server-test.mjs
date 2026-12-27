@@ -52,6 +52,7 @@ async function filex(name, binary, port, publicURL, listen = '127.0.0.1') {
   mkdirSync(`${dir}/data`, { recursive: true });
   mkdirSync(`${dir}/files/Docs`, { recursive: true });
   writeFileSync(`${dir}/files/readme.txt`, `${name}\n`);
+  writeFileSync(`${dir}/files/note.md`, 'as it was\n');
   const log = createWriteStream(`${OUT}/${name}.log`);
   const child = spawn(binary, ['serve'], {
     env: {
@@ -67,7 +68,7 @@ async function filex(name, binary, port, publicURL, listen = '127.0.0.1') {
     if ((await fetch(`${base}/healthz`).catch(() => null))?.ok) {
       const cap = await (await fetch(`${base}/api/files/capabilities`)).json();
       console.log(`SERVER ${name} ${publicURL} release=${cap.release}`);
-      return { name, base, url: publicURL, child, api: api(base) };
+      return { name, base, dir, url: publicURL, child, api: api(base) };
     }
     await sleep(500);
   }
@@ -94,11 +95,14 @@ function api(base) {
     tokens: async () => { const { status, json } = await call('GET', '/api/tokens'); if (status !== 200) throw new Error(`tokens ${status}`); return Array.isArray(json) ? json : json.tokens ?? json.items ?? json.data ?? []; },
   };
 }
-/** What a reverse proxy in front of filex does, and nothing more. */
+/** Set by a step: answers a request in the server's place and returns true. */
+let instead = null;
+/** What a reverse proxy in front of filex does, and nothing more, unless a step says otherwise. */
 function front(port, to, host) {
   const target = new URL(to);
   const headers = (req) => ({ ...req.headers, 'x-forwarded-proto': 'https', 'x-forwarded-host': host, 'x-forwarded-for': req.socket.remoteAddress });
   const server = https.createServer(tls, (req, res) => {
+    if (instead?.(req, res)) return;
     const up = http.request({ host: target.hostname, port: target.port, method: req.method, path: req.url, headers: headers(req) }, (from) => { res.writeHead(from.statusCode, from.rawHeaders); from.pipe(res); });
     up.on('error', () => res.destroy());
     req.pipe(up);
@@ -578,6 +582,102 @@ await step('PASSWORD_TICKED', async () => {
 
 await step('PASSWORD_TICKED_WHILE_OPEN', async () => {
   is('the screen after the refused request', live, 'signedout');
+});
+
+/** An answer of someone else than the server, readable by the app's page as the server's own are. */
+const say = (status, body, headers = {}) => (req, res) => {
+  if (!req.url.startsWith('/api/') || req.method === 'OPTIONS') return false;
+  res.writeHead(status, { 'Access-Control-Allow-Origin': req.headers.origin ?? '*', 'Content-Type': typeof body === 'string' ? 'text/html' : 'application/json', ...headers });
+  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+  return true;
+};
+const reload = (p, times = 1) => p.page.evaluate(async (n) => { for (let i = 0; i < n; i++) await document.querySelector('filex-explorer').reload().catch(() => undefined); }, times);
+
+await step('SERVER_TROUBLE_KEEPS_THE_SCREEN', async () => {
+  const { p, token } = await connected(A, 'filex Android - Trouble');
+  await p.page.evaluate(() => { window.__errors = 0; document.querySelector('filex-explorer').addEventListener('error', () => { window.__errors++; }); });
+  let questions = 0;
+  p.page.on('request', (r) => { if (r.url().endsWith('/api/auth/me')) questions++; });
+  const said = [];
+  const cases = {
+    'no network': (req, res) => { res.destroy(); return true; },
+    403: say(403, { error: 'forbidden' }),
+    500: say(500, { error: 'internal' }),
+    502: say(502, '<h1>Bad gateway</h1>'),
+    'a proxy sign-in page': say(401, '<!doctype html><title>Sign in</title>'),
+    'a proxy that refuses all': say(401, { error: 'unauthorized' }),
+    'a proxy that leads away': say(302, '', { Location: 'https://filex.test:8443/login' }),
+  };
+  for (const [what, answer] of Object.entries(cases)) {
+    // Past the rest after the last question.
+    await sleep(3200);
+    questions = 0;
+    const errors = await p.page.evaluate(() => window.__errors);
+    instead = answer;
+    try {
+      await reload(p, 5);
+      await sleep(1500);
+    } finally { instead = null; }
+    const failed = (await p.page.evaluate(() => window.__errors)) - errors;
+    if (!failed) throw new Error(`${what}: the file view did not fail`);
+    is(`${what}: the screen`, await p.view(), 'explorer');
+    is(`${what}: questions`, questions, 1);
+    said.push(`${what}: ${failed} failures`);
+  }
+  await reload(p);
+  await p.files();
+  is('the same key', [[...p.keys.values()][0] === token, await A.api.me(token)], [true, 200]);
+  return said.join('; ');
+});
+
+await step('BACK_IN_FRONT', async () => {
+  const { d, p, token } = await connected(A, 'filex Android - Return');
+  const away = async () => {
+    await p.page.evaluate(() => { window.__fire('appStateChange', { isActive: false }); });
+    await sleep(300);
+    p.wire.length = 0;
+    await p.page.evaluate(() => { window.__fire('appStateChange', { isActive: true }); });
+  };
+  await away();
+  await sleep(1500);
+  has('asked', p.wire.join(), 'GET /api/auth/me 200');
+  is('a good key', await p.view(), 'explorer');
+  await d.disconnect('filex Android - Return');
+  is('the key after Disconnect', await A.api.me(token), 401);
+  is('nothing asked yet', await p.view(), 'explorer');
+  p.asked.length = 0;
+  await away();
+  await p.on('signedout', 10);
+  is('given up on this phone', p.asked.filter((a) => GIVES_UP.test(a)), []);
+});
+
+await step('UNSAVED_TEXT_STAYS', async () => {
+  const { d, p, token } = await connected(A, 'filex Android - Unsaved');
+  const note = `${A.dir}/files/note.md`;
+  await p.page.locator('[data-fe-path="Files://note.md"]').first().click({ button: 'right' });
+  await p.page.locator('.fe-ctx, .fe-sheet').last().getByRole('menuitem', { name: /^Open$/ }).click();
+  const text = p.page.locator('.fe-preview__md-split-input');
+  await text.fill('written on the phone');
+  await d.disconnect('filex Android - Unsaved');
+  const save = p.page.locator('.fe-preview__md-split-bar button');
+  await save.click();
+  await p.on('signedout', 10);
+  is('not saved', readFileSync(note, 'utf8'), 'as it was\n');
+  await p.shot('unsaved-signed-out');
+  // Signed in again by a code, as the phone's camera app opens it.
+  await d.devices();
+  const link = await d.code();
+  await p.page.evaluate((url) => { window.__fire('appUrlOpen', { url }); }, link);
+  const n = await askedOf(p, A);
+  await d.numbers();
+  await d.pick(n);
+  await p.on('explorer');
+  is('the text', await text.inputValue(), 'written on the phone');
+  await p.shot('unsaved-again');
+  await save.click();
+  for (const t0 = Date.now(); Date.now() - t0 < 10000 && readFileSync(note, 'utf8') !== 'written on the phone';) await sleep(200);
+  is('saved with the new key', readFileSync(note, 'utf8'), 'written on the phone');
+  is('a new key', [...p.keys.values()][0] !== token, true);
 });
 
 await step('PASSWORD_UNTICKED', async () => {

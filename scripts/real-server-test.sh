@@ -38,4 +38,4 @@ exec docker run --rm --init --ulimit core=0 --name "$NAME" --add-host filex.test
   echo "{\"type\":\"module\"}" > package.json
   npm i --no-audit --no-fund "playwright@$PLAYWRIGHT" 2>&1 | tail -1
   openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost,DNS:filex.test 2>/dev/null
-  timeout 780 node test.mjs'
+  timeout 1200 node test.mjs'

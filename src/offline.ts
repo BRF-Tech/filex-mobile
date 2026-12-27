@@ -216,8 +216,8 @@ function emptyPins(failed?: string): HTMLElement {
   return box;
 }
 
-/** Called only after local unlock, even when the server is unreachable. */
-export function mountOfflineTools(ui: OfflineUi, account: Account, token: string, explorer?: HTMLElement): OfflineTools {
+/** Called only after local unlock, even when the server is unreachable. `key` is read at each use: a new sign-in changes it. */
+export function mountOfflineTools(ui: OfflineUi, account: Account, key: { token: string }, explorer?: HTMLElement): OfflineTools {
   const id = keyOf(account);
   ui.list.replaceChildren();
   ui.actions.replaceChildren();
@@ -228,7 +228,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
   const fetchFile = async (path: string, name: string, pin: boolean) => {
     ui.notify(s.downloading(name));
     try {
-      const { fileId } = await FilexNative.download({ account: id, serverUrl: account.serverUrl, token, path, name, pin });
+      const { fileId } = await FilexNative.download({ account: id, serverUrl: account.serverUrl, token: key.token, path, name, pin });
       return fileId;
     } finally {
       ui.notify('');
@@ -264,7 +264,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
       wireButton(sync, syncNow, ui),
       wireButton(remove, async () => {
         if (!(await ui.ask(s.folderRemoveConfirm(folder.name), s.folderRemove, 'danger'))) return;
-        const base = { account: id, serverUrl: account.serverUrl, token, pinId: folder.pinId };
+        const base = { account: id, serverUrl: account.serverUrl, token: key.token, pinId: folder.pinId };
         let result = await FilexNative.releaseFolder(base);
         if (!result.removed) {
           if (!(await ui.ask(pendingWords(result), s.removeAnyway, 'danger'))) return;
@@ -283,7 +283,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
         const label = { delete: s.folderDeleteThere, restore: s.folderBringBack, upload: s.folderUpload, resume: s.folderResume }[choice];
         decide.append(wireButton(choiceButton(label, choice === 'delete' ? undefined : 'secondary'), async () => {
           if (choice === 'resume') {
-            await FilexNative.resumeFolder({ account: id, serverUrl: account.serverUrl, token, pinId: folder.pinId });
+            await FilexNative.resumeFolder({ account: id, serverUrl: account.serverUrl, token: key.token, pinId: folder.pinId });
           } else {
             await FilexNative.settleFolder({ account: id, pinId: folder.pinId, action: choice });
           }
@@ -399,7 +399,7 @@ export function mountOfflineTools(ui: OfflineUi, account: Account, token: string
       ui.actions.append(wireButton(barButton('pin', s.keepFolder), async () => {
         // Android 13 and later ask once, here: the sync's progress and problems are notifications.
         await FilexNative.notificationPermission().catch(() => undefined);
-        const kept = await FilexNative.keepFolder({ account: id, serverUrl: account.serverUrl, token, path: folder.path });
+        const kept = await FilexNative.keepFolder({ account: id, serverUrl: account.serverUrl, token: key.token, path: folder.path });
         if (!live()) return;
         const parent = kept.parent ? kept.parent.replace(/^.*?:\/\//, '').split('/').filter(Boolean).pop() || kept.parent : '';
         ui.notify(kept.outcome === 'covered' ? s.folderCovered(parent) : kept.outcome === 'already' ? s.folderAlready(folder.basename) : s.folderKept(folder.basename), true);
